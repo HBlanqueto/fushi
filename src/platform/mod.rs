@@ -58,9 +58,7 @@ pub struct Volume {
     pub id: String,
 }
 
-/// What another app asks through `org.freedesktop.FileManager1`.
-// Only the Linux D-Bus server builds these; macOS serves no FileManager1.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+/// What another app asks through `org.freedesktop.FileManager1`, or a folder a second `fushi` hands over.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Show {
     /// Open each folder in a window.
@@ -68,6 +66,8 @@ pub enum Show {
     /// Open each item's folder with the item selected.
     Items,
     /// Open Get Info for each item.
+    // Only the Linux D-Bus server asks for it; macOS serves no FileManager1.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     ItemProperties,
 }
 

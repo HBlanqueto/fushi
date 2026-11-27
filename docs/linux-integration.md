@@ -713,15 +713,18 @@ Fushi ships these files:
    It works once the session exports `X-Malaysia` ([M-roadmap],
    [onlyshowin]).
 
-**BK gaps.** These are BK backend work and go straight into BK.
+**Start-up.** BK's `launch` (barrierkit 5dea78f7, `docs/barrierkit/13-app.md`,
+single instance) covers both start-up needs.
 
-- **Second run.** BK's `launch` forwards only `Activate` from a second run, so
-  `fushi ~/Downloads` loses its path. It must forward argv URIs as `Open`
-  (`docs/barrierkit/13-app.md`, single instance, step 3).
-- **Start without a window.** A process started by D-Bus activation must wait
-  for `Activate` or `Open` instead of opening a first window. BK's single
-  instance chapter describes no such start. The `--gapplication-service` flag
-  above names that mode, as GLib does ([N-service]).
+- **Second run.** `src/main.rs` calls `launch`; a second `fushi ~/Downloads`
+  sends `Open` with the folder, and the window shows it through `on_open_url`,
+  as a FileManager1 `ShowFolders` does.
+- **Start without a window.** With `--gapplication-service`, `run` opens no
+  window until a request asks, and quits 10 s after the last window closes.
+- **Not on yet.** `DBusActivatable=true`, `org.malaysia.Fushi.service` and the
+  flag in `org.freedesktop.FileManager1.service` wait for two things: a check in
+  a Linux session, and a FileManager1 server that starts before any window
+  (today the window starts it).
 
 **Later.** Nautilus also serves `org.freedesktop.impl.portal.FileChooser` at
 `/org/freedesktop/portal/desktop` on its own name ([N-portal]). Malaysia's own
@@ -746,7 +749,7 @@ BK's "Who provides what" table ([BK-platform]).
 | Command undo (`registerUndo`) | `app/undo.rs` | Fushi first |
 | Recents writer (`recently-used.xbel`) | `document.rs` | Fushi first |
 | `file_uri` escapes `;` as GLib does | `ctappearance` | Straight into BK |
-| Second run forwards argv URIs; D-Bus-activated start without a window | `platform/linux/instance.rs`, app | Straight into BK |
+| Second run forwards argv URIs; D-Bus-activated start without a window | `platform/linux/instance.rs`, app | Done (barrierkit 5dea78f7) |
 
 ## Order of work
 

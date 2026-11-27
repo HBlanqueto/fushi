@@ -14,7 +14,9 @@ mod toolbar;
 mod views;
 mod window;
 
-use bk::app::{Settings, WindowGroup};
+use std::sync::OnceLock;
+
+use bk::app::{Instance, Launch, Settings, WindowGroup, launch};
 use bk::prelude::*;
 
 use crate::info::{Info, InfoWindow};
@@ -23,8 +25,19 @@ use crate::window::FinderWindow;
 
 const ID: &str = "org.malaysia.Fushi";
 
+/// The running instance, which takes the folders a second `fushi` or D-Bus hands over.
+static INSTANCE: OnceLock<Instance> = OnceLock::new();
+
 fn main() -> Result<(), RunError> {
     bk::i18n::use_app_language(ID);
+    match launch(ID) {
+        Ok(Launch::Forwarded) => return Ok(()),
+        Ok(Launch::Primary(instance)) => {
+            let _ = INSTANCE.set(instance);
+        }
+        // Without a session bus Fushi runs as a process of its own.
+        Err(_) => {}
+    }
     Application::new(ID)
         .window("Fushi", || FinderWindow)
         .options(|window| {

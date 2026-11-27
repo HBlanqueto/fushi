@@ -293,6 +293,24 @@ impl Component for FinderWindow {
                 files.show(request, &shower);
             }
         });
+        // A second `fushi <path>`, and `Application.Open`, hand their files over through BK's `launch`.
+        use_hook(|| {
+            if let Some(instance) = crate::INSTANCE.get() {
+                instance.listen();
+            }
+        });
+        let opener = open_window.clone();
+        let opened = move |url: OpenedUrl| {
+            if let OpenedUrl::File(path) = url {
+                let show = if path.is_dir() { Show::Folders } else { Show::Items };
+                let request = ShowRequest {
+                    show,
+                    paths: vec![path],
+                    startup_id: String::new(),
+                };
+                files.show(request, &opener);
+            }
+        };
         let trash_folder = sidebar::place_of(&places, PlaceKind::Trash);
         let in_trash = trash_folder.as_ref() == Some(history.read().current());
 
@@ -671,6 +689,7 @@ impl Component for FinderWindow {
                     .sidebar_width(229.0)
                     .sidebar_visible(*sidebar_shown.read() && *toolbar_shown.read()),
             )
+            .on_open_url(opened)
             .alert(files.alert_shown, move || files.alert_view())
     }
 }
