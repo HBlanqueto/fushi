@@ -297,6 +297,14 @@ impl Component for FinderWindow {
             QUICK_LOOK.id,
             tr!("quick-look-item", name = platform::display_name(&current)),
         );
+        use_menu_label(
+            SLIDESHOW.id,
+            tr!("slideshow", name = platform::display_name(&current)),
+        );
+        use_menu_label(
+            COPY_PATHNAME.id,
+            tr!("copy-pathname", name = platform::display_name(&current)),
+        );
         let selected: Vec<Item> = {
             let listed = items.read();
             selection

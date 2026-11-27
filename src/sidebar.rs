@@ -25,7 +25,7 @@ pub const RECENTS: &str = "recents:";
 
 fn place_symbol(kind: PlaceKind) -> Symbol {
     match kind {
-        PlaceKind::Applications => Symbol::SquareGrid,
+        PlaceKind::Applications => Symbol::AppStore,
         PlaceKind::Desktop => Symbol::MenubarDockRectangle,
         PlaceKind::Documents => Symbol::Document,
         PlaceKind::Downloads => Symbol::ArrowDownCircle,
@@ -70,6 +70,7 @@ pub fn sidebar(places: &[Place], preferences: &Preferences, place: State<PathBuf
             .tag(place, entry.path)
     });
     let mut volumes = use_state(platform::volumes);
+    let tags_expanded = use_state(|| false);
     let mounted: Vec<(platform::Volume, PathBuf)> = volumes
         .read()
         .iter()
@@ -112,6 +113,8 @@ pub fn sidebar(places: &[Place], preferences: &Preferences, place: State<PathBuf
         )
         .child(SidebarSection::new(tr!("favorites")).children(favorites))
         .child(SidebarSection::new(tr!("locations")).children(locations))
+        // shortcut: Finder's tag rows need tag storage (user.xdg.tags); the section shows folded and empty until then.
+        .child(SidebarSection::new(tr!("tags")).is_expanded(tags_expanded))
 }
 
 // Finder tints the Favorites symbols with the accent and leaves the Locations ones gray.
