@@ -87,6 +87,23 @@ bench`):
 | `bench menus PID` | Prints the menu bar as in `fushi-menus.txt` |
 | `bench docmenus FILE es\|en` | Prints `docs/finder-menus.md` as in `reference-menus.txt` |
 | `bench compose LEFT RIGHT SIDE DIFF` | Writes the side-by-side and diff images of two PNGs |
+| `bench clip MOV Y X0 X1 THRESHOLD` | Prints, per frame of a recording, the time and the edges and brightest pixel of a span of one row |
+
+## Comparing an animation
+
+1. Put Finder's bench window and Fushi's side by side at the same size and
+   raise the one to record (`bench raise PID`).
+2. Record the part that moves, for example the toolbar, while one real click or
+   key starts the animation: `screencapture -v -V 3 -R X,Y,W,H clip.mov`.
+   Record each app in its own clip, with the same click.
+3. Read the moving edge frame by frame: `bench clip clip.mov Y X0 X1 THRESHOLD`
+   prints each frame's time in ms, the first and last x on row `Y` brighter than
+   `THRESHOLD`, and the brightest pixel there. A glass edge reads at a
+   threshold just above the bar (about 37 in Dark), a glyph's fade from the
+   brightest pixel.
+4. Turn each edge into a fraction of its travel and compare the two curves at
+   the same times from the first changed frame (±17 ms at 60 fps). Chapter 14
+   of BarrierKit records the curve each token was fitted to.
 
 `bench tree` is the quickest check of a layout bug: Fushi's AccessKit tree
 gives each control's frame, so a control drawn away from its frame shows at

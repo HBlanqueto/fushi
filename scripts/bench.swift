@@ -1,5 +1,6 @@
 // The test bench's macOS helper: window lookup, resize, menu dump and image diff (docs/testing.md).
 // Build: swiftc -O scripts/bench.swift -o <dir>/bench. Needs the Accessibility permission of the terminal.
+import AVFoundation
 import AppKit
 import ApplicationServices
 import CoreGraphics
@@ -253,6 +254,33 @@ func compose(_ leftPath: String, _ rightPath: String, _ sidePath: String, _ diff
     print(String(format: "%.1f%% of pixels differ", 100.0 * Double(differing) / Double(width * tall)))
 }
 
+// For each frame of a screen recording: its time in ms, then the first and last x in [x0, x1) on row y brighter
+// than `threshold`, and the brightest pixel in that span; a glass capsule's edges and a glyph's fade read off it.
+func clip(_ path: String, _ y: Int, _ x0: Int, _ x1: Int, _ threshold: Int) {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    guard let track = asset.tracks(withMediaType: .video).first, let reader = try? AVAssetReader(asset: asset) else { fail("cannot read \(path)") }
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+    reader.add(output)
+    reader.startReading()
+    var start: Double?
+    while let sample = output.copyNextSampleBuffer(), let buffer = CMSampleBufferGetImageBuffer(sample) {
+        let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+        start = start ?? time
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+        let row = base + y * CVPixelBufferGetBytesPerRow(buffer)
+        let width = CVPixelBufferGetWidth(buffer)
+        var first = -1, last = -1, brightest = 0
+        for x in max(0, x0)..<min(width, x1) {
+            let luma = (Int(row[x * 4]) + Int(row[x * 4 + 1]) + Int(row[x * 4 + 2])) / 3
+            if luma > threshold { if first < 0 { first = x }; last = x }
+            brightest = max(brightest, luma)
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, .readOnly)
+        print(Int((time - start!) * 1000), first, last, brightest)
+    }
+}
+
 let args = CommandLine.arguments
 switch (args.count > 1 ? args[1] : "", args.count) {
 case ("window", 3): window(pid_t(args[2])!)
@@ -267,5 +295,6 @@ case ("view", 3): view(pid_t(args[2])!, nil)
 case ("view", 4): view(pid_t(args[2])!, Int(args[3])!)
 case ("docmenus", 4): docMenus(args[2], args[3])
 case ("compose", 6): compose(args[2], args[3], args[4], args[5])
-default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | title PID | up PID | close PID | view PID [N] | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF")
+case ("clip", 7): clip(args[2], Int(args[3])!, Int(args[4])!, Int(args[5])!, Int(args[6])!)
+default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | title PID | up PID | close PID | view PID [N] | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF | clip MOV Y X0 X1 THRESHOLD")
 }
