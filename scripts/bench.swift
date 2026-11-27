@@ -75,8 +75,10 @@ let glyphs: [Int: String] = [23: "⌫", 10: "⌦", 104: "▲", 106: "↓", 100: 
 
 func shortcut(_ item: AXUIElement) -> String {
     let char = attribute(item, "AXMenuItemCmdChar") as? String ?? ""
-    let glyph = (attribute(item, "AXMenuItemCmdGlyph") as? Int).flatMap { glyphs[$0] } ?? ""
-    let printable = char.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value != 0x7f }
+    let virtualKeys: [Int: String] = [126: "↑", 125: "↓", 123: "←", 124: "→", 51: "⌫", 117: "⌦", 36: "↩", 48: "⇥", 53: "⎋"]
+    let glyph = (attribute(item, "AXMenuItemCmdGlyph") as? Int).flatMap { glyphs[$0] }
+        ?? (attribute(item, "AXMenuItemCmdVirtualKey") as? Int).flatMap { virtualKeys[$0] } ?? ""
+    let printable = char.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value != 0x7f && !(0xF700...0xF8FF).contains($0.value) }
     let key = char.isEmpty || !printable ? glyph : char.uppercased()
     if key.isEmpty { return "" }
     let mods = attribute(item, "AXMenuItemCmdModifiers") as? Int ?? 0

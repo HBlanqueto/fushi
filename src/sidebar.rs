@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use bk::prelude::*;
 use bk::sidebar::SidebarSection;
+use torin::prelude::Gaps;
 
 use crate::localize::tr;
 use crate::places::{Place, PlaceKind};
@@ -101,7 +102,13 @@ pub fn sidebar(places: &[Place], preferences: &Preferences, place: State<PathBuf
         .child(
             SidebarItem::new(tr!("recents"))
                 .symbol(Symbol::Clock)
-                .tag(place, PathBuf::from(RECENTS)),
+                .tag(place, PathBuf::from(RECENTS))
+                .margin(Gaps::new(
+                    0.0,
+                    0.0,
+                    SidebarSectionStyle::tengen().margin_bottom,
+                    0.0,
+                )),
         )
         .child(SidebarSection::new(tr!("favorites")).children(favorites))
         .child(SidebarSection::new(tr!("locations")).children(locations))
