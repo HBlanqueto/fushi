@@ -18,6 +18,7 @@ The reader is an engineer who builds Fushi's views, file operations or window ch
 | [item-flows.md](item-flows.md) | New Folder, Duplicate, Make Alias, inline rename, invalid names, trash, Undo titles, drag modifiers |
 | [animations.md](animations.md) | Transitions and the toolbar in a narrow window |
 | [micro-animations.md](micro-animations.md) | Frame-by-frame motion of the search field, toolbar buttons, menus, overflow button, sidebar, selection, active look and bars |
+| [feature-catalogue.md](feature-catalogue.md) | Every Finder function, hidden ones included: trigger, source, Linux mapping and Fushi's status |
 | [get-info.md](get-info.md) | Info window, Inspector and summary window |
 | [quick-look.md](quick-look.md) | Quick Look panel |
 | [status-bar.md](status-bar.md) | Status bar text formats and the icon-size slider |
