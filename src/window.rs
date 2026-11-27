@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -987,6 +987,7 @@ impl Component for FinderWindow {
             (&current, expanded, *content_size.read()),
             *grouped.read(),
             open_with_menu,
+            Callback::new(move |(sources, folder)| files.drop_into(sources, folder)),
         );
 
         let detail = VStack::new()
@@ -2036,6 +2037,47 @@ impl Files {
             all: None,
             name,
         });
+    }
+
+    /// A drop into `folder`, as Finder's: a move within a volume and a copy across one; ⌥ copies, ⌘ moves
+    /// and ⌥⌘ makes aliases there. Items dropped into themselves are left out.
+    fn drop_into(self, sources: Vec<PathBuf>, folder: PathBuf) {
+        let sources: Vec<PathBuf> = sources
+            .into_iter()
+            .filter(|source| !ops::inside(&folder, source))
+            .collect();
+        let Some(first) = sources.first() else {
+            return;
+        };
+        let same_volume = first
+            .symlink_metadata()
+            .and_then(|from| fs::metadata(&folder).map(|to| from.dev() == to.dev()))
+            .unwrap_or(false);
+        let name = platform::display_name(first);
+        match views::drop_operation(bk::platform::modifier_flags(), same_volume) {
+            views::DropOperation::Alias => self.apply(
+                "alias",
+                sources,
+                |_| tr!("operation-failed").to_owned(),
+                |from| {
+                    let (name, is_dir) = name_and_kind(from)?;
+                    ops::create_free(
+                        &folder,
+                        |n| ops::renamed(&name, is_dir, n, alias_stem),
+                        |to| symlink(from, to),
+                    )
+                    .map(Change::Created)
+                },
+            ),
+            operation => self.transfer(Transfer {
+                moving: operation == views::DropOperation::Move,
+                folder,
+                left: sources,
+                changes: Vec::new(),
+                all: None,
+                name,
+            }),
+        }
     }
 
     /// Places the items left on a thread until one's name is taken here; then asks as Finder does.

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use bk::app::{Action, COPY};
+use bk::drag::DragPayload;
 use bk::menu::MenuItem;
 use bk::prelude::*;
 use bk::views::collection::{CollectionView, FieldEditor};
@@ -67,6 +68,7 @@ pub fn content(
     (current, expanded, content_size): (&Path, State<HashSet<PathBuf>>, (f32, f32)),
     grouped: bool,
     open_with_menu: Callback<Vec<usize>, Vec<MenuItem>>,
+    drop_into: Callback<(Vec<PathBuf>, PathBuf), ()>,
 ) -> Element {
     let menu =
         Rc::new(move |targets: Vec<usize>| context_menu(selection, targets, &open_with_menu));
@@ -80,7 +82,9 @@ pub fn content(
             let menu = menu.clone();
             let view = icon_view(items, selection, open, icon_size, grouped)
                 .context_menu(move |targets| menu(targets), on_action)
-                .rename_action(on_start_rename);
+                .rename_action(on_start_rename)
+                .draggable(drag_payload(items))
+                .drop_destination(accepts_drops(items), drop_action(items, current, drop_into));
             match editor {
                 Some((index, editor)) => view.editing(index, editor),
                 None => view,
@@ -90,6 +94,8 @@ pub fn content(
         ViewMode::List => {
             let menu = menu.clone();
             let view = list_view(items, selection, open, sort_order)
+                .draggable(drag_payload(items))
+                .drop_destination(accepts_drops(items), drop_action(items, current, drop_into))
                 .context_menu(move |targets| menu(targets), on_action)
                 .disclosure_rows(disclosure_rows(items, current, &expanded.read()), {
                     let paths: Vec<PathBuf> = items.iter().map(|item| item.path.clone()).collect();
@@ -320,6 +326,68 @@ fn item_image(item: &Item, size: f32) -> Image {
         }),
     }
     .size(size)
+}
+
+/// What a drop of items does (docs/finder-behavior/item-flows.md, "Drag and drop").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DropOperation {
+    Move,
+    Copy,
+    Alias,
+}
+
+/// Finder moves within a volume and copies across volumes; ⌥ copies, ⌘ moves and ⌥⌘ makes aliases.
+pub fn drop_operation(held: Modifiers, same_volume: bool) -> DropOperation {
+    let command = held.intersects(Modifiers::META | Modifiers::CONTROL);
+    match (held.contains(Modifiers::ALT), command) {
+        (true, true) => DropOperation::Alias,
+        (true, false) => DropOperation::Copy,
+        (false, true) => DropOperation::Move,
+        (false, false) if same_volume => DropOperation::Move,
+        (false, false) => DropOperation::Copy,
+    }
+}
+
+// Items drag out as their files.
+fn drag_payload(items: &[Item]) -> impl Fn(Vec<usize>) -> DragPayload + 'static {
+    let paths: Vec<PathBuf> = items.iter().map(|item| item.path.clone()).collect();
+    move |chosen: Vec<usize>| {
+        DragPayload::Files(
+            chosen
+                .iter()
+                .filter_map(|&index| paths.get(index).cloned())
+                .collect(),
+        )
+    }
+}
+
+// Folders take drops; packages, which open as one item, do not.
+fn accepts_drops(items: &[Item]) -> impl Fn(usize) -> bool + 'static {
+    let folders: Vec<(PathBuf, bool)> = items
+        .iter()
+        .map(|item| (item.path.clone(), item.is_dir))
+        .collect();
+    move |index| {
+        folders
+            .get(index)
+            .is_some_and(|(path, is_dir)| *is_dir && !platform::is_package(path))
+    }
+}
+
+// A drop lands in the folder under the pointer, or in the folder shown.
+fn drop_action(
+    items: &[Item],
+    current: &Path,
+    drop_into: Callback<(Vec<PathBuf>, PathBuf), ()>,
+) -> impl Fn((Vec<PathBuf>, Option<usize>)) + 'static {
+    let paths: Vec<PathBuf> = items.iter().map(|item| item.path.clone()).collect();
+    let here = current.to_path_buf();
+    move |(dropped, target)| {
+        let folder = target
+            .and_then(|index| paths.get(index).cloned())
+            .unwrap_or_else(|| here.clone());
+        drop_into.call((dropped, folder));
+    }
 }
 
 // Finder's context menus for items and for the folder's background (docs/finder-menus.md).
@@ -834,5 +902,19 @@ mod tests {
             }),
         );
         assert_eq!(names(&folders), ["z", "x", "y"]);
+    }
+
+    #[test]
+    fn drop_operation_moves_within_a_volume_copies_across_and_follows_the_modifiers() {
+        use DropOperation::*;
+        let none = Modifiers::empty();
+        assert_eq!(drop_operation(none, true), Move);
+        assert_eq!(drop_operation(none, false), Copy);
+        assert_eq!(drop_operation(Modifiers::ALT, true), Copy);
+        assert_eq!(drop_operation(Modifiers::META, false), Move);
+        assert_eq!(
+            drop_operation(Modifiers::ALT | Modifiers::META, true),
+            Alias
+        );
     }
 }
