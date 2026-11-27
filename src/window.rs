@@ -1346,13 +1346,19 @@ impl Files {
     }
 
     fn record(mut self, step: Step) {
-        if step.action == "alias" {
-            // Finder registers no Undo for Make Alias, and Undo reads disabled after it (item-flows.md).
-            self.undo.write().clear();
-            self.redo.write().clear();
-        } else if !step.changes.is_empty() {
-            self.undo.write().push(step);
-            self.redo.write().clear();
+        match step.action {
+            // Finder registers no Undo for Make Alias or Compress, and Undo reads disabled after them (item-flows.md).
+            "alias" | "compress" => {
+                self.undo.write().clear();
+                self.redo.write().clear();
+            }
+            // Archive Utility expands an archive, so Finder's own Undo stays as it was.
+            "expand" => {}
+            _ if !step.changes.is_empty() => {
+                self.undo.write().push(step);
+                self.redo.write().clear();
+            }
+            _ => {}
         }
     }
 

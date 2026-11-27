@@ -213,6 +213,7 @@ All read from the open Edit menu right after the action, in the same lock hold.
 | Rename | Deshacer renombrar | Undo Rename | RN2 |
 | Duplicate (1 / 2) | Deshacer duplicado de “nota.txt” / Deshacer duplicado de 2 elementos | Undo Duplicate of “^1” / of ^0 Items | DU2_V1 / DU2_V2 |
 | Make Alias | Deshacer (disabled) | Undo | ME13 |
+| Compress (1 file) | Deshacer (disabled); the archive is «uno.txt.zip» (read 2026-11-27) | Undo | ME13 |
 | Move to Trash | Deshacer transferencia de “fxlab-basurero.txt” | Undo Move of “^1” | MV2_V1 |
 | Move by drag | Deshacer transferencia de “^1” (strings only) | Undo Move of “^1” | MV2_V1 / MV2_V2 **(not measured)** |
 | Copy by drag | Deshacer copia de “^1” (strings only) | Undo Copy of “^1” | CP2_V1 / CP2_V2 **(not measured)** |
