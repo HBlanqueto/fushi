@@ -19,7 +19,6 @@ use bk::prelude::*;
 use bk::views::feedback::Alert;
 use bk::views::navigation::History;
 use bk::views::table::SortOrder;
-use torin::prelude::Content;
 
 use crate::folder::{self, Item};
 use crate::go_to;
@@ -990,24 +989,14 @@ impl Component for FinderWindow {
             Callback::new(move |(sources, folder)| files.drop_into(sources, folder)),
         );
 
-        let detail = VStack::new()
-            .expanded()
-            .child(toolbar::toolbar(
-                sidebar::place_name(&places, &current),
-                history,
-                *mode.read(),
-                has_selection,
-                on_action,
-                *toolbar_shown.read(),
-                search,
-                *grouped.read(),
-                search_presented,
-            ))
-            .content(Content::flex())
+        // Finder's toolbar and bottom bars float over the views, which scroll behind them blurred.
+        let detail = rect()
+            .width(Size::fill())
+            .height(Size::fill())
             .child(
                 rect()
                     .width(Size::fill())
-                    .height(Size::flex(1.0))
+                    .height(Size::fill())
                     .on_key_down({
                         let toggle_quick_look = toggle_quick_look.clone();
                         move |event: Event<KeyboardEventData>| {
@@ -1044,6 +1033,7 @@ impl Component for FinderWindow {
                             .height(Size::fill())
                             .child(content)
                             .safe_area_inset(
+                                VerticalEdge::Bottom,
                                 VStack::new()
                                     .maybe_child(
                                         path_bar_shown
@@ -1059,6 +1049,20 @@ impl Component for FinderWindow {
                                     })),
                             ),
                     ),
+            )
+            .safe_area_inset(
+                VerticalEdge::Top,
+                toolbar::toolbar(
+                    sidebar::place_name(&places, &current),
+                    history,
+                    *mode.read(),
+                    has_selection,
+                    on_action,
+                    *toolbar_shown.read(),
+                    search,
+                    *grouped.read(),
+                    search_presented,
+                ),
             );
 
         rect()
