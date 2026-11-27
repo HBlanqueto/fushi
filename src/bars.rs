@@ -3,48 +3,91 @@ use std::path::{Path, PathBuf};
 use bk::path_control::PathControl;
 use bk::prelude::*;
 use bk::views::navigation::History;
+use torin::prelude::Position;
 
 use crate::localize::tr;
-use crate::{folder, format, platform};
+use crate::{folder, format, icons, platform, sidebar};
 
 pub fn path_bar(current: &Path, mut history: State<History<PathBuf>>) -> Element {
     let ancestors: Vec<PathBuf> = current
         .ancestors()
+        .filter(|path| !path.as_os_str().is_empty())
         .map(Path::to_path_buf)
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
         .collect();
     let targets = ancestors.clone();
+    let style = finder_path_style(PathControlStyle::tengen());
     let control = ancestors
         .iter()
         .fold(PathControl::new(tr!("path")), |control, path| {
-            let symbol = if path.parent().is_none() {
-                Symbol::InternalDrive
-            } else {
-                Symbol::Folder
-            };
-            control.item(symbol, platform::display_name(path))
+            if path == Path::new(sidebar::RECENTS) {
+                return control.item(Symbol::Clock, tr!("recents"));
+            }
+            let name = platform::display_name(path);
+            match icons::icon(path, style.icon_size) {
+                Some(icon) => control.image_item(icon, name),
+                None => control.item(Symbol::Folder, name),
+            }
         });
     rect()
         .width(Size::fill())
         .height(Size::px(30.0))
-        .padding((0.0, SPACE_2))
+        .padding((0.0, SPACE_3))
         .main_align(Alignment::Center)
-        .child(control.on_select(move |index: usize| {
-            if let Some(path) = targets.get(index) {
-                history.write().push(path.clone());
-            }
-        }))
+        // Finder opens a path bar folder on a double click; a single click does nothing.
+        .child(
+            control
+                .style(finder_path_style)
+                .primary_action(move |index: usize| {
+                    if let Some(path) = targets.get(index) {
+                        history.write().push(path.clone());
+                    }
+                }),
+        )
         .into_element()
 }
 
-pub fn status_bar(current: &Path, count: usize) -> Element {
+// Finder's path bar is small and gray (docs/reference/finder-window-dark.png): 11 pt secondary text, icons and chevrons scaled with it.
+fn finder_path_style(style: PathControlStyle) -> PathControlStyle {
+    let scale = SUBHEADLINE.size as f32 / style.font.size as f32;
+    PathControlStyle {
+        icon_size: style.icon_size * scale,
+        chevron_size: style.chevron_size * scale,
+        label: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
+        chevron: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
+        font: SUBHEADLINE,
+        ..style
+    }
+}
+
+// Finder's icon size slider (docs/finder-window.md, "Status bar").
+const ICON_SLIDER_WIDTH: f32 = 82.0;
+const ICON_SIZES: std::ops::RangeInclusive<f32> = 16.0..=512.0;
+
+// The slider shows in icon view only; it edits the icon size the icon view reads.
+pub fn status_bar(current: &Path, count: usize, icon_size: Option<State<f32>>) -> Element {
     let space = folder::available_space(current).map_or_else(String::new, format::byte_count);
     rect()
         .width(Size::fill())
         .height(Size::px(28.0))
         .center()
         .child(Text::new(tr!("status", count = count, space = space)).font(FOOTNOTE))
+        .maybe_child(icon_size.map(|size| {
+            rect()
+                .position(Position::new_absolute().right(SPACE_4))
+                .height(Size::fill())
+                .center()
+                .child(
+                    Slider::new(tr!("icon-size"), size)
+                        .range(ICON_SIZES)
+                        .size(ControlSize::Mini)
+                        .style(|style: SliderStyle| SliderStyle {
+                            width: ICON_SLIDER_WIDTH,
+                            ..style
+                        }),
+                )
+        }))
         .into_element()
 }

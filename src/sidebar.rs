@@ -19,6 +19,9 @@ const FAVORITES: [PlaceKind; 7] = [
 ];
 const LOCATIONS: [PlaceKind; 3] = [PlaceKind::Home, PlaceKind::Computer, PlaceKind::Trash];
 
+// Finder's Recents is a search, not a folder: the sidebar and Go ▸ Recents select this relative path, which no folder is.
+pub const RECENTS: &str = "recents:";
+
 fn place_symbol(kind: PlaceKind) -> Symbol {
     match kind {
         PlaceKind::Applications => Symbol::SquareGrid,
@@ -36,6 +39,9 @@ fn place_symbol(kind: PlaceKind) -> Symbol {
 
 // The Trash folder is named by its role: its path ends in "files" on Linux and ".Trash" on macOS.
 pub fn place_name(places: &[Place], path: &Path) -> String {
+    if path == Path::new(RECENTS) {
+        return tr!("recents").to_owned();
+    }
     match places.iter().find(|place| place.path == path) {
         Some(place) if place.kind == PlaceKind::Trash => place.kind.title().to_owned(),
         _ => platform::display_name(path),
@@ -62,11 +68,41 @@ pub fn sidebar(places: &[Place], preferences: &Preferences, place: State<PathBuf
             .symbol(place_symbol(entry.kind))
             .tag(place, entry.path)
     });
-    let locations = shown(&LOCATIONS)
+    let mut volumes = use_state(platform::volumes);
+    let mounted: Vec<(platform::Volume, PathBuf)> = volumes
+        .read()
+        .iter()
+        .filter(|volume| volume.ejectable)
+        .filter_map(|volume| Some((volume.clone(), volume.path.clone()?)))
+        .collect();
+    let drives = mounted.into_iter().map(|(volume, path)| {
+        SidebarItem::new(volume.name.clone())
+            .symbol(Symbol::ExternalDrive)
+            .tag(place, path)
+            .on_eject(move |_| {
+                if platform::eject(&volume).is_ok() {
+                    volumes.set(platform::volumes());
+                }
+            })
+            .style(gray_symbol)
+    });
+    let (before_trash, trash) = shown(&LOCATIONS)
         .into_iter()
-        .map(|entry| location(place_name(places, &entry.path), entry, place));
+        .partition::<Vec<_>, _>(|entry| entry.kind != PlaceKind::Trash);
+    let row = |entry: Place| location(place_name(places, &entry.path), entry, place);
+    let locations = before_trash
+        .into_iter()
+        .map(row)
+        .chain(drives)
+        .chain(trash.into_iter().map(row));
+    // Finder 27 puts Recents first, outside any section (docs/finder-window.md, "Rows in order").
     Sidebar::new()
         .traffic_lights(true)
+        .child(
+            SidebarItem::new(tr!("recents"))
+                .symbol(Symbol::Clock)
+                .tag(place, PathBuf::from(RECENTS)),
+        )
         .child(SidebarSection::new(tr!("favorites")).children(favorites))
         .child(SidebarSection::new(tr!("locations")).children(locations))
 }
@@ -76,8 +112,12 @@ fn location(name: String, entry: Place, place: State<PathBuf>) -> SidebarItem {
     SidebarItem::new(name)
         .symbol(place_symbol(entry.kind))
         .tag(place, entry.path)
-        .style(|style: SidebarItemStyle| SidebarItemStyle {
-            symbol: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
-            ..style
-        })
+        .style(gray_symbol)
+}
+
+fn gray_symbol(style: SidebarItemStyle) -> SidebarItemStyle {
+    SidebarItemStyle {
+        symbol: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
+        ..style
+    }
 }

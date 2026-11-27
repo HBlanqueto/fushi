@@ -73,6 +73,9 @@ impl Component for FinderWindow {
         let sidebar_shown = use_state(|| true);
         let path_bar_shown = use_state(|| true);
         let status_bar_shown = use_state(|| false);
+        let toolbar_shown = use_state(|| true);
+        let search = use_state(String::new);
+        let icon_size = use_state(|| CollectionViewStyle::tengen().icon_size);
         let revision = use_state(|| 0u64);
         let items = use_memo(move || {
             revision.read();
@@ -162,6 +165,7 @@ impl Component for FinderWindow {
             let (mut history, mut mode, mut selection) = (history, mode, selection);
             let (mut sidebar_shown, mut path_bar_shown, mut status_bar_shown) =
                 (sidebar_shown, path_bar_shown, status_bar_shown);
+            let mut toolbar_shown = toolbar_shown;
             let go = move |path: Option<PathBuf>| {
                 if let Some(path) = path {
                     let mut history = history;
@@ -175,12 +179,14 @@ impl Component for FinderWindow {
                 _ if id == TOGGLE_SIDEBAR.id => sidebar_shown.toggle(),
                 _ if id == TOGGLE_PATH_BAR.id => path_bar_shown.toggle(),
                 _ if id == TOGGLE_STATUS_BAR.id => status_bar_shown.toggle(),
+                _ if id == TOGGLE_TOOLBAR.id => toolbar_shown.toggle(),
                 _ if id == BACK.id => history.write().back(),
                 _ if id == FORWARD.id => history.write().forward(),
                 _ if id == ENCLOSING_FOLDER.id => {
                     let parent = history.read().current().parent().map(Path::to_path_buf);
                     go(parent);
                 }
+                _ if id == RECENTS.id => go(Some(PathBuf::from(sidebar::RECENTS))),
                 _ if id == DOCUMENTS.id => go(place(PlaceKind::Documents)),
                 _ if id == DESKTOP.id => go(place(PlaceKind::Desktop)),
                 _ if id == DOWNLOADS.id => go(place(PlaceKind::Downloads)),
@@ -360,6 +366,14 @@ impl Component for FinderWindow {
             },
         );
         use_menu_label(
+            TOGGLE_TOOLBAR.id,
+            if *toolbar_shown.read() {
+                tr!("hide-toolbar")
+            } else {
+                tr!("show-toolbar")
+            },
+        );
+        use_menu_label(
             TOGGLE_STATUS_BAR.id,
             if *status_bar_shown.read() {
                 tr!("hide-status-bar")
@@ -387,6 +401,8 @@ impl Component for FinderWindow {
                 *mode.read(),
                 has_selection,
                 on_action,
+                *toolbar_shown.read(),
+                search,
             ))
             .content(Content::flex())
             .child(
@@ -400,11 +416,13 @@ impl Component for FinderWindow {
                     .read()
                     .then(|| bars::path_bar(&current, history)),
             )
-            .maybe_child(
-                status_bar_shown
-                    .read()
-                    .then(|| bars::status_bar(&current, items.read().len())),
-            );
+            .maybe_child(status_bar_shown.read().then(|| {
+                bars::status_bar(
+                    &current,
+                    items.read().len(),
+                    (*mode.read() == ViewMode::Icons).then_some(icon_size),
+                )
+            }));
 
         rect()
             .width(Size::fill())
@@ -412,7 +430,7 @@ impl Component for FinderWindow {
             .child(
                 SplitView::new(sidebar, detail)
                     .sidebar_width(229.0)
-                    .sidebar_visible(*sidebar_shown.read()),
+                    .sidebar_visible(*sidebar_shown.read() && *toolbar_shown.read()),
             )
             .alert(files.alert_shown, move || files.alert_view())
     }

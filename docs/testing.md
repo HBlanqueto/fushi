@@ -1,0 +1,75 @@
+# Comparing Fushi with Finder
+
+## Goal and scope
+
+This document runs the test bench: one command opens Finder and Fushi on the
+same folder at the same window size, captures both windows, and diffs both
+menu bars. It starts with a built checkout and ends with images and text diffs
+in a scratch folder. It does not judge the result; a person or an agent reads
+the images.
+
+## Reader
+
+An engineer or agent who changes Fushi's window or menus and wants to see what
+still differs from Finder. macOS only: the bench drives Finder.
+
+## Inputs and outputs
+
+- **Inputs:** a folder (default `$HOME`), a window width and height (default
+  907 × 859, the size of `docs/reference/finder-window-dark.png`), and
+  `docs/finder-menus.md`.
+- **Outputs**, in `$BENCH_OUT` (default `$TMPDIR/fushi-bench`):
+
+| File | What it holds |
+|---|---|
+| `finder.png`, `fushi.png` | Each window, captured with `screencapture -l` (no shadow) |
+| `side-by-side.png` | Finder on the left, Fushi on the right |
+| `diff.png` | Pixels that differ by more than 24 levels in red, the rest dimmed |
+| `finder-menus.txt`, `fushi-menus.txt` | Each menu bar read through Accessibility, one line per item: `Menu > Item⇥Shortcut`, `---` for a separator |
+| `reference-menus.txt` | `docs/finder-menus.md` in the same format, from its es-419 column when the system language is Spanish, else from its English column |
+| `menus-vs-reference.diff`, `menus-vs-finder.diff` | Unified diffs of Fushi's menu bar against the document and against the live Finder |
+
+The command also prints the share of differing pixels and how many menu lines
+differ.
+
+## Steps
+
+1. Give the terminal that runs the bench the **Accessibility** and **Screen
+   Recording** permissions (System Settings ▸ Privacy & Security). The bench
+   reads and resizes windows through Accessibility and posts no mouse or
+   keyboard events.
+2. Run it from the repository root:
+
+   ```sh
+   scripts/bench.sh ~/src 907 859
+   ```
+
+   It compiles `scripts/bench.swift` into the output folder once, builds
+   Fushi, bundles it there as `Fushi.app` (with the `Info.plist` of
+   `src/platform/macos/run.sh`), starts that copy on the folder and quits it
+   when it ends.
+3. It opens the folder in Finder (`open -a Finder`), then sets both windows to
+   the same size through `AXSize`: Finder at (40, 60), Fushi to its right.
+4. It captures both windows, writes `side-by-side.png` and `diff.png`, dumps
+   both menu bars and the document, and writes the two diffs.
+5. Read `side-by-side.png` first, then `diff.png` for small offsets. Finder's
+   view settings (icon size, grouping, sidebar items) are the user's, so a
+   difference there may be a setting, not a bug.
+
+## The helper on its own
+
+`scripts/bench.swift` also works alone (`swiftc -O scripts/bench.swift -o
+bench`):
+
+| Command | Does |
+|---|---|
+| `bench window PID` | Prints `id x y width height` of the pid's frontmost window |
+| `bench frame PID X Y W H` | Moves and resizes the pid's main window |
+| `bench tree PID` | Prints the main window's Accessibility tree with frames relative to the window |
+| `bench menus PID` | Prints the menu bar as in `fushi-menus.txt` |
+| `bench docmenus FILE es\|en` | Prints `docs/finder-menus.md` as in `reference-menus.txt` |
+| `bench compose LEFT RIGHT SIDE DIFF` | Writes the side-by-side and diff images of two PNGs |
+
+`bench tree` is the quickest check of a layout bug: Fushi's AccessKit tree
+gives each control's frame, so a control drawn away from its frame shows at
+once.
