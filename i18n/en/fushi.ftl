@@ -373,3 +373,6 @@ folders-count = { $count ->
    *[other] { $count } folders
 }
 show-package-contents = Show Package Contents
+go-to-placeholder = Enter a Path
+cancel-button = Cancel
+folder-not-found = The folder “{ $name }” can’t be found.

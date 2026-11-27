@@ -1,6 +1,7 @@
 mod bars;
 mod folder;
 mod format;
+mod go_to;
 mod icons;
 mod info;
 mod live;

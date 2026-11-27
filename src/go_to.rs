@@ -1,0 +1,199 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use bk::prelude::*;
+use torin::prelude::Gaps;
+
+use crate::folder::natural_order;
+use crate::localize::tr;
+use crate::platform;
+
+const ROWS_SHOWN: usize = 10;
+
+/// The path Go to Folder means by `typed`: `~` is the home folder, and a relative path starts in `current`.
+pub fn resolve(typed: &str, home: &Path, current: &Path) -> PathBuf {
+    let typed = typed.trim();
+    match typed.strip_prefix('~') {
+        Some("") => home.to_path_buf(),
+        Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        _ if typed.starts_with('/') => PathBuf::from(typed),
+        _ => current.join(typed),
+    }
+}
+
+/// The folders that complete `typed`: inside the folder before its last "/", those whose name starts with what follows,
+/// ignoring case, hidden ones only when that starts with "."; in Finder's name order.
+pub fn completions(typed: &str, home: &Path, current: &Path) -> Vec<PathBuf> {
+    let cut = typed.rfind('/').map_or(0, |slash| slash + 1);
+    let (folder, prefix) = typed.split_at(cut);
+    let base = match folder {
+        "" => current.to_path_buf(),
+        folder => resolve(folder, home, current),
+    };
+    let wanted = prefix.to_lowercase();
+    let mut found: Vec<PathBuf> = fs::read_dir(base)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            path.is_dir()
+                && name.to_lowercase().starts_with(&wanted)
+                && (!name.starts_with('.') || prefix.starts_with('.'))
+        })
+        .collect();
+    found.sort_by(|a, b| natural_order(&a.to_string_lossy(), &b.to_string_lossy()));
+    found
+}
+
+/// What Tab makes of `typed`: its folder part and the longest name start the completions share, ending in "/" when
+/// one folder is left.
+pub fn complete(typed: &str, completions: &[PathBuf]) -> Option<String> {
+    let folder = &typed[..typed.rfind('/').map_or(0, |slash| slash + 1)];
+    let names: Vec<String> = completions
+        .iter()
+        .filter_map(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect();
+    let first = names.first()?;
+    if let [only] = names.as_slice() {
+        return Some(format!("{folder}{only}/"));
+    }
+    let shared = first
+        .char_indices()
+        .map(|(at, letter)| at + letter.len_utf8())
+        .take_while(|&end| names.iter().all(|name| name.get(..end) == first.get(..end)))
+        .last()
+        .map_or("", |end| &first[..end]);
+    Some(format!("{folder}{shared}"))
+}
+
+/// Finder's Go to Folder panel: the path field, then the folders that complete it, or the recent ones while it is empty.
+#[derive(PartialEq)]
+pub struct GoToPanel {
+    pub text: State<String>,
+    pub chosen: State<Option<usize>>,
+    pub rows: Vec<PathBuf>,
+    pub on_key: Callback<NamedKey, ()>,
+    pub go: Callback<PathBuf, ()>,
+    pub close: Callback<(), ()>,
+}
+
+impl Component for GoToPanel {
+    fn render(&self) -> impl IntoElement {
+        let chosen = *self.chosen.read();
+        let shown = self
+            .rows
+            .iter()
+            .take(ROWS_SHOWN)
+            .enumerate()
+            .map(|(index, path)| {
+                let (go, path) = (self.go.clone(), path.clone());
+                let name = path.file_name().map_or_else(
+                    || path.to_string_lossy().into_owned(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                rect()
+                    .width(Size::fill())
+                    .direction(Direction::Horizontal)
+                    .cross_align(Alignment::Center)
+                    .spacing(6.0)
+                    .padding(Gaps::new_all(4.0))
+                    .corner_radius(5.0)
+                    .background_style(match chosen == Some(index) {
+                        true => ShapeStyle::Role(Role::SelectedContent),
+                        false => ShapeStyle::Clear,
+                    })
+                    .child(Image::system(Symbol::Folder).size(16.0))
+                    .child(Text::new(name).line_limit(1))
+                    .on_press(move |_| go.call(path.clone()))
+                    .into_element()
+            });
+        let close = self.close.clone();
+        VStack::new()
+            .width(Size::px(460.0))
+            .spacing(8.0)
+            .child(
+                SearchField::new(self.text, tr!("go-to-placeholder"))
+                    .width(Size::fill())
+                    .auto_focus(true)
+                    .on_navigate(self.on_key.clone()),
+            )
+            .children(shown)
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .direction(Direction::Horizontal)
+                    .main_align(Alignment::End)
+                    .child(Button::new(tr!("cancel-button")).on_press(move |_| close.call(()))),
+            )
+    }
+}
+
+/// The folder Go to Folder shows for `target` and what it selects there: a folder itself, or a file's folder with it.
+pub fn destination(target: &Path) -> Option<(PathBuf, Vec<PathBuf>)> {
+    match fs::metadata(target).ok()? {
+        metadata if metadata.is_dir() => Some((target.to_path_buf(), Vec::new())),
+        _ => Some((target.parent()?.to_path_buf(), vec![target.to_path_buf()])),
+    }
+}
+
+/// The name a missing path gets in Finder's alert: the path as typed, or the home folder's name for "~".
+pub fn shown_name(typed: &str, home: &Path) -> String {
+    match typed.trim() {
+        "~" => platform::display_name(home),
+        typed => typed.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_expands_the_home_folder_and_relative_paths() {
+        let (home, current) = (Path::new("/home/ana"), Path::new("/srv/data"));
+        assert_eq!(resolve("~", home, current), home);
+        assert_eq!(
+            resolve("~/Documentos", home, current),
+            home.join("Documentos")
+        );
+        assert_eq!(resolve("/etc", home, current), Path::new("/etc"));
+        assert_eq!(resolve("logs", home, current), current.join("logs"));
+    }
+
+    #[test]
+    fn completions_and_tab_follow_the_typed_prefix() {
+        let dir = std::env::temp_dir().join(format!("fushi-goto-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for folder in ["Documentos", "Descargas", "Desktop", ".oculta"] {
+            fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        fs::write(dir.join("Deberes.txt"), "").unwrap();
+        let typed = format!("{}/de", dir.display());
+        let found = completions(&typed, &dir, &dir);
+        assert_eq!(found, vec![dir.join("Descargas"), dir.join("Desktop")]);
+        assert_eq!(
+            complete(&typed, &found).unwrap(),
+            format!("{}/Des", dir.display())
+        );
+        let doc = completions(&format!("{}/doc", dir.display()), &dir, &dir);
+        assert_eq!(
+            complete(&format!("{}/doc", dir.display()), &doc).unwrap(),
+            format!("{}/Documentos/", dir.display())
+        );
+        assert!(
+            completions(&format!("{}/", dir.display()), &dir, &dir)
+                .iter()
+                .all(|path| !path.ends_with(".oculta"))
+        );
+        assert_eq!(
+            destination(&dir.join("Deberes.txt")).unwrap(),
+            (dir.clone(), vec![dir.join("Deberes.txt")])
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

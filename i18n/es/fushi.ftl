@@ -370,3 +370,6 @@ folders-count = { $count ->
    *[other] { $count } carpetas
 }
 show-package-contents = Mostrar contenido del paquete
+go-to-placeholder = Ingresa una ruta
+cancel-button = Cancelar
+folder-not-found = No se encuentra la carpeta “{ $name }”.

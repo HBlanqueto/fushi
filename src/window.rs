@@ -22,6 +22,7 @@ use bk::views::table::SortOrder;
 use torin::prelude::Content;
 
 use crate::folder::{self, Item};
+use crate::go_to;
 use crate::info::{Info, Summary};
 use crate::localize::tr;
 use crate::menus::*;
@@ -327,6 +328,10 @@ impl Component for FinderWindow {
             }
         });
         let open_window = use_open_window();
+        let go_to_shown = use_state(|| false);
+        let go_to_text = use_state(String::new);
+        let go_to_row = use_state(|| None::<usize>);
+        let go_to_recents = use_app_storage("go_to_folder", Vec::<PathBuf>::new());
         let dismiss = use_dismiss_window();
         let (quick_look_key, quick_look_steps) = quick_look::use_steps();
         // Space and File ▸ Quick Look open the shared panel on the selection, or close it.
@@ -494,6 +499,12 @@ impl Component for FinderWindow {
                     }
                 }
                 _ if id == GET_INFO.id => files.get_info(&open_window),
+                _ if id == GO_TO_FOLDER.id => {
+                    let (mut text, mut row, mut shown) = (go_to_text, go_to_row, go_to_shown);
+                    text.set(String::new());
+                    row.set(None);
+                    shown.set(true);
+                }
                 _ if id == QUICK_LOOK.id => menu_quick_look(),
                 _ if id == COMPRESS.id => files.compress(),
                 _ if id == GET_SUMMARY_INFO.id => {
@@ -637,6 +648,7 @@ impl Component for FinderWindow {
                 && *mode.read() != ViewMode::Gallery,
         );
         use_menu_enabled(DUPLICATE.id, writable);
+        use_menu_enabled(GO_TO_FOLDER.id, true);
         use_menu_enabled(COMPRESS.id, writable && real_folder);
         use_menu_enabled(GET_SUMMARY_INFO.id, has_selection);
         use_menu_label(
@@ -865,6 +877,87 @@ impl Component for FinderWindow {
                     .sidebar_visible(*sidebar_shown.read() && *toolbar_shown.read()),
             )
             .on_open_url(opened)
+            .sheet(go_to_shown, {
+                let (home, current) = (home.clone(), current.clone());
+                move || {
+                    let typed = go_to_text.read().clone();
+                    let rows = match typed.is_empty() {
+                        true => go_to_recents.read().clone(),
+                        false => go_to::completions(&typed, &home, &current),
+                    };
+                    let go = Callback::new({
+                        let home = home.clone();
+                        move |target: PathBuf| {
+                            let mut shown = go_to_shown;
+                            shown.set(false);
+                            match go_to::destination(&target) {
+                                Some((folder, select)) => {
+                                    let mut recents = go_to_recents;
+                                    let mut kept = recents.peek().clone();
+                                    kept.retain(|known| *known != folder);
+                                    kept.insert(0, folder.clone());
+                                    kept.truncate(RECENT_FOLDERS_KEPT);
+                                    recents.set(kept);
+                                    files.select_in(folder, select);
+                                }
+                                None => files.notice(
+                                    tr!(
+                                        "folder-not-found",
+                                        name = go_to::shown_name(&go_to_text.peek(), &home)
+                                    ),
+                                    "",
+                                ),
+                            }
+                        }
+                    });
+                    let on_key = Callback::new({
+                        let (rows, go, home, current) =
+                            (rows.clone(), go.clone(), home.clone(), current.clone());
+                        move |key: NamedKey| {
+                            let (mut text, mut row) = (go_to_text, go_to_row);
+                            let shown = rows.len().min(10);
+                            match key {
+                                NamedKey::ArrowDown if shown > 0 => {
+                                    let next = row.peek().map_or(0, |at| (at + 1).min(shown - 1));
+                                    row.set(Some(next));
+                                }
+                                NamedKey::ArrowUp => {
+                                    let previous = row.peek().and_then(|at| at.checked_sub(1));
+                                    row.set(previous);
+                                }
+                                NamedKey::Tab => {
+                                    let typed = text.peek().clone();
+                                    if let Some(completed) = go_to::complete(&typed, &rows) {
+                                        text.set(completed);
+                                        row.set(None);
+                                    }
+                                }
+                                NamedKey::Enter => {
+                                    let chosen = row.peek().and_then(|at| rows.get(at).cloned());
+                                    let typed = text.peek().clone();
+                                    go.call(chosen.unwrap_or_else(|| {
+                                        go_to::resolve(&typed, &home, &current)
+                                    }));
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
+                    let close = Callback::new(move |()| {
+                        let mut shown = go_to_shown;
+                        shown.set(false);
+                    });
+                    go_to::GoToPanel {
+                        text: go_to_text,
+                        chosen: go_to_row,
+                        rows,
+                        on_key,
+                        go,
+                        close,
+                    }
+                    .into_element()
+                }
+            })
             .alert(files.alert_shown, move || files.alert_view())
     }
 }
