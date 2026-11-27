@@ -277,7 +277,8 @@ impl Component for FinderWindow {
                 tr!("new-folder-with-selection").to_owned()
             },
         );
-        use_menu_enabled(RENAME.id, selected.len() == 1 && !in_trash);
+        // shortcut: Rename stays off and New Folder skips renaming until fushi-views draws `ops::Rename`, since a rename with no editor would block Move to Trash; then enable it for one selected item outside the Trash and call `edit_name` after both New Folders.
+        use_menu_enabled(RENAME.id, false);
         use_menu_enabled(DUPLICATE.id, writable);
         use_menu_enabled(MAKE_ALIAS.id, writable);
         use_menu_enabled(
@@ -561,7 +562,6 @@ impl Files {
         );
         match made {
             Ok(folder) => {
-                self.edit_name(&folder);
                 self.finish(
                     Step {
                         action: "new-folder",
@@ -602,7 +602,6 @@ impl Files {
             .into_iter()
             .chain(moved)
             .collect();
-        self.edit_name(&folder);
         self.finish(
             Step {
                 action: "new-folder-with",
