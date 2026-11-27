@@ -15,6 +15,15 @@ use crate::views::ViewMode;
 const VIEW_POPUP_WIDTH: f32 = 47.0;
 // Finder's Group pull-down capsule (docs/finder-window.md, toolbar item 3).
 const GROUP_MENU_WIDTH: f32 = 49.0;
+// Finder's Back/Forward and Share/Tags/Action capsules (docs/finder-window.md, toolbar items 1 and 4–6).
+const BACK_FORWARD_WIDTH: f32 = 75.0;
+const SHARE_CAPSULE_WIDTH: f32 = 113.0;
+
+// The slot that makes a group of `count` items `width` wide, separators included.
+fn slot_width(style: &ToolGroupStyle, width: f32, count: usize) -> f32 {
+    let count = count as f32;
+    (width - 2.0 * style.padding - (count - 1.0) * style.separator_size.0) / count
+}
 
 pub fn toolbar(
     title: String,
@@ -36,6 +45,7 @@ pub fn toolbar(
             ToolGroup::new()
                 .style(|style: ToolGroupStyle| ToolGroupStyle {
                     separator: Some(StateValue::new(ShapeStyle::Role(Role::Separator))),
+                    item_size: (slot_width(&style, BACK_FORWARD_WIDTH, 2), style.item_size.1),
                     ..style
                 })
                 .child(
@@ -90,7 +100,14 @@ pub fn toolbar(
                 ToolbarItemPlacement::PrimaryAction,
                 ToolGroup::new()
                     .style(|style: ToolGroupStyle| ToolGroupStyle {
-                        separator: style.separator.map(|_| StateValue::new(ShapeStyle::Clear)),
+                        separator: style
+                            .separator
+                            .as_ref()
+                            .map(|_| StateValue::new(ShapeStyle::Clear)),
+                        item_size: (
+                            slot_width(&style, SHARE_CAPSULE_WIDTH, 3),
+                            style.item_size.1,
+                        ),
                         ..style
                     })
                     .child(

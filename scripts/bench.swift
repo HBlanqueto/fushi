@@ -37,6 +37,12 @@ func window(_ pid: pid_t) {
     print(id, Int(bounds["X"]!), Int(bounds["Y"]!), Int(bounds["Width"]!), Int(bounds["Height"]!))
 }
 
+// Makes the pid's app frontmost and its main window key, so a capture shows the active look.
+func activate(_ pid: pid_t) {
+    AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    AXUIElementPerformAction(mainWindow(pid), kAXRaiseAction as CFString)
+}
+
 func frame(_ pid: pid_t, _ x: Double, _ y: Double, _ width: Double, _ height: Double) {
     let window = mainWindow(pid)
     var origin = CGPoint(x: x, y: y)
@@ -198,7 +204,8 @@ case ("window", 3): window(pid_t(args[2])!)
 case ("frame", 7): frame(pid_t(args[2])!, Double(args[3])!, Double(args[4])!, Double(args[5])!, Double(args[6])!)
 case ("menus", 3): menus(pid_t(args[2])!)
 case ("tree", 3): tree(pid_t(args[2])!)
+case ("raise", 3): activate(pid_t(args[2])!)
 case ("docmenus", 4): docMenus(args[2], args[3])
 case ("compose", 6): compose(args[2], args[3], args[4], args[5])
-default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF")
+default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF")
 }

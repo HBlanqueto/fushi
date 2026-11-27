@@ -31,20 +31,27 @@ pub fn path_bar(current: &Path, mut history: State<History<PathBuf>>) -> Element
                 None => control.item(Symbol::Folder, name),
             }
         });
+    // Finder draws a separator along the path bar's top edge (docs/reference/finder-window-dark.png).
     rect()
         .width(Size::fill())
         .height(Size::px(30.0))
-        .padding((0.0, SPACE_3))
-        .main_align(Alignment::Center)
-        // Finder opens a path bar folder on a double click; a single click does nothing.
+        .child(Divider::new())
         .child(
-            control
-                .style(finder_path_style)
-                .primary_action(move |index: usize| {
-                    if let Some(path) = targets.get(index) {
-                        history.write().push(path.clone());
-                    }
-                }),
+            rect()
+                .width(Size::fill())
+                .height(Size::fill())
+                .padding((0.0, SPACE_3))
+                .main_align(Alignment::Center)
+                // Finder opens a path bar folder on a double click; a single click does nothing.
+                .child(
+                    control
+                        .style(finder_path_style)
+                        .primary_action(move |index: usize| {
+                            if let Some(path) = targets.get(index) {
+                                history.write().push(path.clone());
+                            }
+                        }),
+                ),
         )
         .into_element()
 }

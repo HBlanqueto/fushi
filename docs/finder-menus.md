@@ -150,7 +150,7 @@ Menu bar title x=104, width 67. Open menu frame: x=99, y=31, 314×629 pt.
 | 5 | New Tab | Nueva pestaña | ⌘T | action |  |
 | 6 | Open | Abrir | ⌘O | action |  |
 | 7 | Open in New Tab | Abrir en una pestaña nueva | ⌃⌘O | alternate (hold ⌃) | Alternate of “Open”. Nib title “Open in New Window”. Title follows the “open folders in tabs” setting: “Open in New Tab” (FV17) / “Open in New Window” (FV7). |
-| 8 | Open in New Window and Close | Abrir en una ventana nueva y cerrar | ⌥⌘O | alternate (hold ⌥) | Alternate of “Open”. Disabled. Variants: “Open in New Window and Close” (FV15) / “Open in New Tab and Close” (FV18) / “Open and Close Window” (FV16). |
+| 8 | Open and Close Window | Abrir y cerrar ventana | ⌥⌘O | alternate (hold ⌥) | Alternate of “Open”. Disabled. The live Finder showed “Abrir y cerrar ventana” (FV16) in the 2026-11-27 bench run; the title follows the selection and the tabs setting: “Open in New Window and Close” (FV15) / “Open in New Tab and Close” (FV18) / “Open and Close Window” (FV16). |
 | 9 | Open With | Abrir con |  | submenu | Disabled. Filled with apps for the selection. Only a placeholder “Item” now. |
 
 > **Submenu of #9 “Open With” (Abrir con)**

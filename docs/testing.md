@@ -50,7 +50,9 @@ differ.
    when it ends.
 3. It opens the folder in Finder (`open -a Finder`), then sets both windows to
    the same size through `AXSize`: Finder at (40, 60), Fushi to its right.
-4. It captures both windows, writes `side-by-side.png` and `diff.png`, dumps
+4. It raises each window (frontmost app, key window) before capturing it, so
+   both show the active look. It captures both windows, writes
+   `side-by-side.png` and `diff.png`, dumps
    both menu bars and the document, and writes the two diffs.
 5. Read `side-by-side.png` first, then `diff.png` for small offsets. Finder's
    view settings (icon size, grouping, sidebar items) are the user's, so a
@@ -65,6 +67,7 @@ bench`):
 |---|---|
 | `bench window PID` | Prints `id x y width height` of the pid's frontmost window |
 | `bench frame PID X Y W H` | Moves and resizes the pid's main window |
+| `bench raise PID` | Makes the pid's app frontmost and raises its main window |
 | `bench tree PID` | Prints the main window's Accessibility tree with frames relative to the window |
 | `bench menus PID` | Prints the menu bar as in `fushi-menus.txt` |
 | `bench docmenus FILE es\|en` | Prints `docs/finder-menus.md` as in `reference-menus.txt` |

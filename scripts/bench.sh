@@ -29,6 +29,8 @@ sleep 2
 sleep 1
 for side in finder fushi; do
     eval pid=\$$side
+    "$helper" raise "$pid"
+    sleep 1
     set -- $("$helper" window "$pid")
     screencapture -x -o -l "$1" "$out/$side.png"
     "$helper" menus "$pid" >"$out/$side-menus.txt"
