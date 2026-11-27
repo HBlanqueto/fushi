@@ -15,9 +15,8 @@ use crate::views::ViewMode;
 const VIEW_POPUP_WIDTH: f32 = 47.0;
 // Finder's Group pull-down capsule (docs/finder-window.md, toolbar item 3).
 const GROUP_MENU_WIDTH: f32 = 49.0;
-// Finder's Back/Forward and Share/Tags/Action capsules (docs/finder-window.md, toolbar items 1 and 4–6).
+// Finder's Back/Forward capsule (docs/finder-window.md, toolbar item 1).
 const BACK_FORWARD_WIDTH: f32 = 75.0;
-const SHARE_CAPSULE_WIDTH: f32 = 113.0;
 
 // The slot that makes a group of `count` items `width` wide, separators included.
 fn slot_width(style: &ToolGroupStyle, width: f32, count: usize) -> f32 {
@@ -95,38 +94,37 @@ pub fn toolbar(
                 on_action.clone(),
             ),
         )
+        // Finder's Share, Edit Tags and Action are three items in one capsule, and overflow one at a time.
         .toolbar(
             ToolbarItem::new(
                 ToolbarItemPlacement::PrimaryAction,
-                ToolGroup::new()
-                    .style(|style: ToolGroupStyle| ToolGroupStyle {
-                        separator: style
-                            .separator
-                            .as_ref()
-                            .map(|_| StateValue::new(ShapeStyle::Clear)),
-                        item_size: (
-                            slot_width(&style, SHARE_CAPSULE_WIDTH, 3),
-                            style.item_size.1,
-                        ),
-                        ..style
-                    })
-                    .child(
-                        IconButton::new(Symbol::SquareAndArrowUp, tr!("share"))
-                            .disabled(!has_selection),
-                    )
-                    .child(
-                        IconButton::new(Symbol::Tag, tr!("toolbar-edit-tags"))
-                            .disabled(!has_selection),
-                    )
-                    .child(action_menu(on_action.clone())),
+                IconButton::new(Symbol::SquareAndArrowUp, tr!("share")).disabled(!has_selection),
+            )
+            .menu_form(
+                vec![MenuItem::action("share", tr!("share")).with_enabled(has_selection)],
+                on_action.clone(),
+            ),
+        )
+        .toolbar(
+            ToolbarItem::new(
+                ToolbarItemPlacement::PrimaryAction,
+                IconButton::new(Symbol::Tag, tr!("toolbar-edit-tags")).disabled(!has_selection),
             )
             .menu_form(
                 vec![
-                    MenuItem::action("share", tr!("share")).with_enabled(has_selection),
                     MenuItem::action(EDIT_TAGS.id, tr!("toolbar-edit-tags"))
                         .with_enabled(has_selection),
-                    MenuItem::submenu(tr!("action"), action_items()),
                 ],
+                on_action.clone(),
+            ),
+        )
+        .toolbar(
+            ToolbarItem::new(
+                ToolbarItemPlacement::PrimaryAction,
+                action_menu(on_action.clone()),
+            )
+            .menu_form(
+                vec![MenuItem::submenu(tr!("action"), action_items())],
                 on_action,
             ),
         )
