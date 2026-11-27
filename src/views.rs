@@ -13,8 +13,9 @@ use bk::views::tree::{Browser, TreeNode};
 use crate::folder::{self, Item};
 use crate::localize::tr;
 use crate::menus::{
-    DUPLICATE, GET_INFO, MAKE_ALIAS, MOVE_TO_TRASH, NEW_FOLDER, OPEN, QUICK_LOOK, RENAME,
-    SHOW_VIEW_OPTIONS, SORT_BY_KIND, SORT_BY_MODIFIED, SORT_BY_NAME, SORT_BY_SIZE,
+    DUPLICATE, GET_INFO, MAKE_ALIAS, MOVE_TO_TRASH, NEW_FOLDER, OPEN, OPEN_IN_NEW_WINDOW,
+    QUICK_LOOK, RENAME, SHOW_VIEW_OPTIONS, SORT_BY_KIND, SORT_BY_MODIFIED, SORT_BY_NAME,
+    SORT_BY_SIZE,
 };
 use crate::ops::Rename;
 use crate::{format, icons, platform};
@@ -296,6 +297,7 @@ fn context_menu(mut selection: State<Vec<usize>>, targets: Vec<usize>) -> Vec<Me
     selection.set_if_modified(targets);
     vec![
         OPEN.item(true),
+        OPEN_IN_NEW_WINDOW.item(true).with_alternate(true),
         MenuItem::Separator,
         MOVE_TO_TRASH.item(true),
         MenuItem::Separator,
