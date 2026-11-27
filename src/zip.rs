@@ -149,7 +149,11 @@ fn central_header(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
 
 /// Writes `items` into the new ZIP file `archive`, each under its own name, folders with all they hold and symlinks as
 /// links; Unix modes and UTF-8 names are kept. A partial archive is removed when writing fails.
-pub fn compress(items: &[PathBuf], archive: &Path) -> io::Result<()> {
+pub fn compress(
+    items: &[PathBuf],
+    archive: &Path,
+    keep_going: &dyn Fn(u64) -> bool,
+) -> io::Result<()> {
     let file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -163,7 +167,13 @@ pub fn compress(items: &[PathBuf], archive: &Path) -> io::Result<()> {
         .iter()
         .try_for_each(|item| {
             let name = item.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-            add(&mut out, &mut entries, item, name.as_bytes().to_vec())
+            add(
+                &mut out,
+                &mut entries,
+                item,
+                name.as_bytes().to_vec(),
+                keep_going,
+            )
         })
         .and_then(|()| finish(&mut out, &entries));
     if written.is_err() {
@@ -177,6 +187,7 @@ fn add(
     entries: &mut Vec<Entry>,
     path: &Path,
     name: Vec<u8>,
+    keep_going: &dyn Fn(u64) -> bool,
 ) -> io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
     let mut entry = Entry {
@@ -207,14 +218,14 @@ fn add(
         return children.iter().try_for_each(|child| {
             let mut name = parent.clone();
             name.extend_from_slice(child.file_name().as_bytes());
-            add(out, entries, &child.path(), name)
+            add(out, entries, &child.path(), name, keep_going)
         });
     } else if metadata.is_file() {
         entry.flags |= WITH_DESCRIPTOR;
         entry.method = DEFLATED;
         local_header(out, &entry)?;
         let start = out.written;
-        let (crc, size) = deflate_file(path, &mut *out)?;
+        let (crc, size) = deflate_file(path, &mut *out, keep_going)?;
         entry.crc = crc;
         entry.size = small(size)?;
         entry.compressed = small(out.written - start)?;
@@ -236,14 +247,28 @@ fn add(
 }
 
 /// Deflates the file at `path` into `out` and returns its CRC-32 and its size.
-fn deflate_file(path: &Path, out: &mut impl Write) -> io::Result<(u32, u64)> {
+fn deflate_file(
+    path: &Path,
+    out: &mut impl Write,
+    keep_going: &dyn Fn(u64) -> bool,
+) -> io::Result<(u32, u64)> {
     let mut file = File::open(path)?;
     let mut deflate = Hashing {
         inner: DeflateEncoder::new(out, Compression::default()),
         hasher: Hasher::new(),
         size: 0,
     };
-    io::copy(&mut file, &mut deflate)?;
+    let mut buffer = vec![0; 1 << 20];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        deflate.write_all(&buffer[..read])?;
+        if !keep_going(read as u64) {
+            return Err(crate::ops::stopped());
+        }
+    }
     let Hashing {
         inner,
         hasher,
@@ -428,8 +453,13 @@ mod tests {
         symlink("año.txt", dir.join("carpeta/enlace")).unwrap();
         fs::write(dir.join("nota.txt"), "").unwrap();
         let archive = dir.join("Archivo.zip");
-        compress(&[dir.join("carpeta"), dir.join("nota.txt")], &archive).unwrap();
-        assert!(compress(&[dir.join("nota.txt")], &archive).is_err());
+        compress(
+            &[dir.join("carpeta"), dir.join("nota.txt")],
+            &archive,
+            &|_| true,
+        )
+        .unwrap();
+        assert!(compress(&[dir.join("nota.txt")], &archive, &|_| true).is_err());
         let out = dir.join("out");
         fs::create_dir(&out).unwrap();
         extract(&archive, &out).unwrap();

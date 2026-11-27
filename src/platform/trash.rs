@@ -215,8 +215,10 @@ pub fn forget(trashed: &Path) -> io::Result<()> {
 
 /// Deletes every item of a trash folder, each before its `.trashinfo`, then the stale `directorysizes`.
 pub fn empty(files: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(files)? {
-        let path = entry?.path();
+    let listed: Vec<PathBuf> = fs::read_dir(files)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<io::Result<_>>()?;
+    for path in listed {
         ops::remove_item(&path)?;
         forget(&path)?;
     }

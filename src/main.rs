@@ -8,8 +8,10 @@ mod live;
 mod localize;
 mod menus;
 mod ops;
+mod panels;
 mod places;
 mod platform;
+mod progress;
 mod quick_look;
 mod settings;
 mod sidebar;
@@ -81,6 +83,14 @@ fn main() -> Result<(), RunError> {
                 |summary: Summary| SummaryWindow(summary.0),
             )
             .options(|window| window.size((265, 600))),
+        )
+        .scene(
+            WindowGroup::for_value(
+                progress::PROGRESS_ID,
+                localize::tr!("progress-title"),
+                |_: progress::Progress| progress::ProgressWindow,
+            )
+            .options(|window| window.size((420, 240))),
         )
         .scene(
             WindowGroup::for_value(

@@ -1,5 +1,4 @@
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::cell::RefCell;
 use std::ffi::CStr;
 use std::fs;
 use std::mem::MaybeUninit;
@@ -15,7 +14,7 @@ use bk::views::table::Table;
 
 use crate::localize::tr;
 use crate::menus::SHOW_INSPECTOR;
-use crate::{format, icons, platform};
+use crate::{format, icons, panels, platform};
 
 const LABEL_WIDTH: f32 = 77.0;
 const VALUE_WIDTH: f32 = 160.0;
@@ -541,13 +540,10 @@ pub const INSPECTOR_ID: &str = "inspector";
 #[derive(Clone, PartialEq)]
 pub struct Inspector;
 
-// The inspector shows what the browser window whose selection changed last has selected; every browser window
-// learns when it opens or closes, for its menu item.
+// The inspector shows what the browser window whose selection changed last has selected.
 thread_local! {
     static INSPECTED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
     static INSPECTOR: RefCell<Option<Publisher<Vec<PathBuf>>>> = const { RefCell::new(None) };
-    static WATCHERS: RefCell<HashMap<u64, Publisher<bool>>> = RefCell::new(HashMap::new());
-    static NEXT_WATCHER: Cell<u64> = const { Cell::new(0) };
 }
 
 pub fn inspector_open() -> bool {
@@ -567,41 +563,17 @@ pub fn inspect(items: Vec<PathBuf>) {
     });
 }
 
-/// Whether the inspector is open, kept current in a browser window.
-pub fn use_inspector_open() -> State<bool> {
-    let key = use_hook(|| NEXT_WATCHER.replace(NEXT_WATCHER.get() + 1));
-    let open = use_published(inspector_open(), move |publisher| {
-        WATCHERS.with(|watchers| watchers.borrow_mut().insert(key, publisher));
-    });
-    use_drop(move || {
-        WATCHERS.with(|watchers| watchers.borrow_mut().remove(&key));
-    });
-    open
-}
-
-fn tell_watchers(open: bool) {
-    WATCHERS.with(|watchers| {
-        watchers
-            .borrow()
-            .values()
-            .for_each(|publisher| publisher.send(open))
-    });
-}
-
 #[derive(PartialEq)]
 pub struct InspectorWindow;
 
 impl Component for InspectorWindow {
     fn render(&self) -> impl IntoElement {
+        panels::use_panel(INSPECTOR_ID);
         let shown = INSPECTED.with(|inspected| inspected.borrow().clone());
         let items = use_published(shown, |publisher| {
             INSPECTOR.with(|inspector| *inspector.borrow_mut() = Some(publisher));
-            tell_watchers(true);
         });
-        use_drop(|| {
-            INSPECTOR.with(|inspector| *inspector.borrow_mut() = None);
-            tell_watchers(false);
-        });
+        use_drop(|| INSPECTOR.with(|inspector| *inspector.borrow_mut() = None));
         let dismiss = use_dismiss_window();
         use_menu_enabled(SHOW_INSPECTOR.id, true);
         use_menu_label(SHOW_INSPECTOR.id, tr!("hide-inspector"));

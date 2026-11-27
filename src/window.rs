@@ -5,11 +5,11 @@ use std::io;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
 
 use bk::app::{
-    COPY, MAIN_WINDOW, OpenWindowAction, PASTE, REDO, SELECT_ALL, UNDO, use_defaults,
+    COPY, MAIN_WINDOW, OpenWindowAction, PASTE, Publisher, REDO, SELECT_ALL, UNDO, use_defaults,
     use_dismiss_window, use_menu_action, use_open_window, use_published,
 };
 use bk::main_menu::{use_menu_checked, use_menu_enabled, use_menu_label, use_submenu_items};
@@ -29,10 +29,11 @@ use crate::menus::*;
 use crate::ops::{self, Change, Refusal, Rename, Step};
 use crate::places::{Place, PlaceKind};
 use crate::platform::{App, Show, ShowRequest, trash};
+use crate::progress::{self, Job, PROGRESS_ID, Progress};
 use crate::quick_look;
 use crate::settings::{NEW_WINDOW_TARGETS, Preferences};
 use crate::views::ViewMode;
-use crate::{ID, bars, icons, platform, sidebar, toolbar, views};
+use crate::{ID, bars, icons, panels, platform, sidebar, toolbar, views};
 
 /// The scene of the windows that open on a folder (`Open`), beside the first window's.
 pub const FOLDER_WINDOW: &str = "folder";
@@ -239,6 +240,15 @@ impl Component for FinderWindow {
             let chosen = place.read().clone();
             history.write().push(chosen);
         });
+        let (finished_sender, finished) = use_hook(|| {
+            let (sender, receiver) = mpsc::channel::<Finished>();
+            (sender, Rc::new(receiver))
+        });
+        let wake_slot = use_hook(|| Rc::new(RefCell::new(None::<Arc<Publisher<u64>>>)));
+        let woken = use_published(0, {
+            let slot = wake_slot.clone();
+            move |publisher| *slot.borrow_mut() = Some(Arc::new(publisher))
+        });
         let files = Files {
             history,
             items,
@@ -256,9 +266,17 @@ impl Component for FinderWindow {
             rename_text: use_state(String::new),
             prompt: use_state(|| Prompt::Notice(String::new(), String::new())),
             alert_shown: use_state(|| false),
-            queued: use_state(|| None),
+            queued: use_state(Vec::new),
+            pasting: use_state(|| false),
             transfer: use_state(|| None),
             apply_all: use_state(|| false),
+            runner: use_state(|| Runner {
+                finished: finished_sender.clone(),
+                wake: wake_slot
+                    .borrow()
+                    .clone()
+                    .expect("use_published starts at once"),
+            }),
         };
         // Finder shows at once what other apps change: the folders on screen are watched and listed again.
         let on_screen = use_memo(move || {
@@ -282,12 +300,12 @@ impl Component for FinderWindow {
         // BK closes an alert after its button's callback, so a prompt raised there waits until it has closed.
         use_side_effect(move || {
             let shown = *files.alert_shown.read();
-            let queued = files.queued.read().clone();
-            if let (false, Some(next)) = (shown, queued) {
+            let next = files.queued.read().first().cloned();
+            if let (false, Some(next)) = (shown, next) {
                 let (mut prompt, mut queued, mut alert_shown) =
                     (files.prompt, files.queued, files.alert_shown);
                 prompt.set(next);
-                queued.set(None);
+                queued.write().remove(0);
                 alert_shown.set(true);
             }
         });
@@ -345,7 +363,7 @@ impl Component for FinderWindow {
         let go_to_recents = use_app_storage("go_to_folder", Vec::<PathBuf>::new());
         let dismiss = use_dismiss_window();
         let (quick_look_key, quick_look_steps) = quick_look::use_steps();
-        let inspector_open = info::use_inspector_open();
+        let panels_open = panels::use_open_panels();
         // Space and File ▸ Quick Look open the shared panel on the selection, or close it.
         let toggle_quick_look = std::rc::Rc::new({
             let (open_window, dismiss) = (open_window.clone(), dismiss.clone());
@@ -361,6 +379,16 @@ impl Component for FinderWindow {
             selection.read();
             items.read();
             quick_look::follow(quick_look_key, files.selected());
+        });
+        // What the window's operations on threads finish comes back here, on the window's thread.
+        use_side_effect({
+            let open_window = open_window.clone();
+            move || {
+                woken.read();
+                while let Ok(done) = finished.try_recv() {
+                    files.take(done, &open_window);
+                }
+            }
         });
         // The inspector follows the selection the user changes, or the folder when nothing is selected.
         use_side_effect(move || {
@@ -541,6 +569,10 @@ impl Component for FinderWindow {
                     }
                 }
                 _ if id == GET_INFO.id => files.get_info(&open_window),
+                _ if id == SHOW_PROGRESS_WINDOW.id => match panels::is_open(PROGRESS_ID) {
+                    true => dismiss.dismiss_id(PROGRESS_ID),
+                    false => open_window.open_value(Progress),
+                },
                 _ if id == SHOW_INSPECTOR.id => match info::inspector_open() {
                     true => dismiss.dismiss_id(info::INSPECTOR_ID),
                     false => open_window.open_value(Inspector),
@@ -722,9 +754,17 @@ impl Component for FinderWindow {
         use_menu_enabled(SHOW_INSPECTOR.id, true);
         use_menu_label(
             SHOW_INSPECTOR.id,
-            match *inspector_open.read() {
+            match panels_open.read().contains(info::INSPECTOR_ID) {
                 true => tr!("hide-inspector"),
                 false => tr!("show-inspector"),
+            },
+        );
+        use_menu_enabled(SHOW_PROGRESS_WINDOW.id, true);
+        use_menu_label(
+            SHOW_PROGRESS_WINDOW.id,
+            match panels_open.read().contains(PROGRESS_ID) {
+                true => tr!("hide-progress-window"),
+                false => tr!("show-progress-window"),
             },
         );
         use_menu_label(
@@ -797,10 +837,11 @@ impl Component for FinderWindow {
         let pasteable = Pasteboard::general()
             .paste::<Vec<PathBuf>>()
             .map_or(0, |paths| paths.len());
-        use_menu_enabled(PASTE.id, pasteable > 0 && !in_trash && real_folder);
-        use_menu_enabled(MOVE_ITEM_HERE.id, pasteable > 0 && !in_trash && real_folder);
+        let pasteable_here = pasteable > 0 && !in_trash && real_folder && !*files.pasting.read();
+        use_menu_enabled(PASTE.id, pasteable_here);
+        use_menu_enabled(MOVE_ITEM_HERE.id, pasteable_here);
         // shortcut: Finder's Paste Exactly also keeps the owners, which needs an administrator; Fushi pastes as Paste does.
-        use_menu_enabled(PASTE_EXACTLY.id, pasteable > 0 && !in_trash && real_folder);
+        use_menu_enabled(PASTE_EXACTLY.id, pasteable_here);
         use_menu_label(
             PASTE_EXACTLY.id,
             tr!("paste-items-exactly", count = pasteable.max(1)),
@@ -1225,15 +1266,77 @@ fn open_with_items(apps: &[App]) -> Vec<MenuItem> {
         .collect()
 }
 
+/// Places the items left in turn, `first` answering the first one's conflict; stops at the next taken name (with
+/// whether Merge applies), at an error, or when Stop is pressed, which keeps what was placed.
+fn place_left(
+    transfer: &mut Transfer,
+    mut first: Option<Choice>,
+    job: &Job,
+) -> io::Result<Option<(PathBuf, bool)>> {
+    let sizes: Vec<u64> = transfer
+        .left
+        .iter()
+        .map(|path| info::measure(path).0)
+        .collect();
+    job.set_total(sizes.iter().sum());
+    for size in sizes {
+        let Some(from) = transfer.left.first().cloned() else {
+            break;
+        };
+        if job.stopped() {
+            break;
+        }
+        let choice = match first.take() {
+            Some(choice) => Some(choice),
+            None => {
+                let target = from.file_name().map(|name| transfer.folder.join(name));
+                let here = from.parent() == Some(transfer.folder.as_path());
+                let taken = !here && target.is_some_and(|target| target.symlink_metadata().is_ok());
+                let merge = taken && !transfer.moving && can_merge(&from, &transfer.folder);
+                match (taken, transfer.all) {
+                    (false, _) => None,
+                    (true, Some(Choice::Merge)) if !merge => return Ok(Some((from, merge))),
+                    (true, Some(choice)) => Some(choice),
+                    (true, None) => return Ok(Some((from, merge))),
+                }
+            }
+        };
+        place(transfer, &from, choice, &|bytes| job.advance(bytes))?;
+        // A move renames, so its bytes count once the item is in place.
+        if transfer.moving {
+            job.advance(size);
+        }
+        transfer.left.remove(0);
+    }
+    Ok(None)
+}
+
+/// Copies `from` beside itself under Finder's copy name ("name copy", then "name copy 2").
+fn duplicate_one(from: &Path, job: &Job) -> io::Result<Change> {
+    let (name, is_dir) = name_and_kind(from)?;
+    let parent = from.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    ops::create_free(
+        parent,
+        |n| ops::renamed(&name, is_dir, n, copy_stem),
+        |to| ops::copy_item_counted(from, to, &|bytes| job.advance(bytes)),
+    )
+    .map(Change::Created)
+}
+
 /// Puts `from` in the transfer's folder and records the change: under its name, under Finder's copy name in its own
 /// folder, as "name 2" to keep both, or in place of the item it replaces, which goes to the Trash first.
-fn place(transfer: &mut Transfer, from: &Path, choice: Option<Choice>) -> io::Result<()> {
+fn place(
+    transfer: &mut Transfer,
+    from: &Path,
+    choice: Option<Choice>,
+    keep_going: &dyn Fn(u64) -> bool,
+) -> io::Result<()> {
     let (name, is_dir) = name_and_kind(from)?;
     let here = from.parent() == Some(transfer.folder.as_path());
     let moving = transfer.moving;
     let put = |to: &Path| match moving {
         true => ops::move_item(from, to),
-        false => ops::copy_item(from, to),
+        false => ops::copy_item_counted(from, to, keep_going),
     };
     let placed = |to: PathBuf| match moving {
         true => Change::Moved(from.to_path_buf(), to),
@@ -1246,7 +1349,7 @@ fn place(transfer: &mut Transfer, from: &Path, choice: Option<Choice>) -> io::Re
             let plan = ops::merge_plan(from, &transfer.folder.join(&name))
                 .ok_or(io::ErrorKind::AlreadyExists)?;
             for (source, target) in plan {
-                ops::copy_item(&source, &target)?;
+                ops::copy_item_counted(&source, &target, keep_going)?;
                 transfer.changes.push(Change::Created(target));
             }
             Ok(())
@@ -1349,9 +1452,39 @@ struct Files {
     rename_text: State<String>,
     prompt: State<Prompt>,
     alert_shown: State<bool>,
-    queued: State<Option<Prompt>>,
+    queued: State<Vec<Prompt>>,
+    /// A paste runs in this window: one at a time, as its conflict alert answers one transfer.
+    pasting: State<bool>,
     transfer: State<Option<Transfer>>,
     apply_all: State<bool>,
+    runner: State<Runner>,
+}
+
+/// Where an operation on a thread sends what it finished, and how it wakes its window to take it.
+#[derive(Clone)]
+struct Runner {
+    finished: mpsc::Sender<Finished>,
+    wake: Arc<Publisher<u64>>,
+}
+
+/// What an operation on a thread hands back to its window.
+enum Finished {
+    /// A paste that ended (`Ok(None)`), stopped at a taken name (the item and whether Merge applies), or failed.
+    Transfer(Transfer, io::Result<Option<(PathBuf, bool)>>),
+    Step(Step, Option<(String, io::Error)>),
+    Emptied(io::Result<()>),
+    /// The operation has run for `progress::SHOWN_AFTER`: Finder opens its progress window then.
+    Slow,
+}
+
+static WAKES: AtomicU64 = AtomicU64::new(0);
+static EMPTYING: AtomicBool = AtomicBool::new(false);
+
+impl Runner {
+    fn send(&self, finished: Finished) {
+        let _ = self.finished.send(finished);
+        self.wake.send(WAKES.fetch_add(1, Ordering::Relaxed) + 1);
+    }
 }
 
 impl Files {
@@ -1369,7 +1502,7 @@ impl Files {
     }
 
     fn alert(mut self, prompt: Prompt) {
-        self.queued.set(Some(prompt));
+        self.queued.write().push(prompt);
     }
 
     // shortcut: the unmount runs on the UI thread, as the sidebar's did; move it to a worker if a slow flush shows.
@@ -1401,7 +1534,9 @@ impl Files {
             Prompt::EjectBusy(volume) => {
                 Alert::new(tr!("disk-in-use", name = volume.name.clone()), "")
                     .destructive()
-                    .confirm(tr!("force-eject"), move |_| self.eject(volume.clone(), true))
+                    .confirm(tr!("force-eject"), move |_| {
+                        self.eject(volume.clone(), true)
+                    })
             }
             Prompt::DeleteImmediately(paths) => {
                 let (count, name) = (
@@ -1459,6 +1594,47 @@ impl Files {
     }
 
     /// Records the changes that happened as one undo step, selects their items, and reports the error that stopped the rest.
+    /// Runs `work` on a thread of its own, listed as `title` in the progress window, which opens if it runs long.
+    fn background(self, title: String, work: impl FnOnce(&Job) -> Finished + Send + 'static) {
+        let runner = self.runner.peek().clone();
+        let job = progress::start(title);
+        let (watched, watcher) = (job.clone(), runner.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(progress::SHOWN_AFTER);
+            if progress::listed(&watched) {
+                watcher.send(Finished::Slow);
+            }
+        });
+        std::thread::spawn(move || {
+            let finished = work(&job);
+            progress::end(&job);
+            runner.send(finished);
+        });
+    }
+
+    /// Takes what an operation finished; Stop is no failure, so it raises no alert.
+    fn take(self, done: Finished, open_window: &OpenWindowAction) {
+        let failed = |error: &io::Error| !ops::is_stopped(error);
+        match done {
+            Finished::Transfer(transfer, Ok(Some((from, merge)))) => {
+                self.ask(transfer, &from, merge)
+            }
+            Finished::Transfer(transfer, Ok(None)) => self.end_transfer(transfer, None),
+            Finished::Transfer(transfer, Err(error)) => {
+                self.end_transfer(transfer, Some(error).filter(failed))
+            }
+            Finished::Step(step, error) => {
+                self.finish(step, error.filter(|(_, error)| failed(error)))
+            }
+            Finished::Emptied(emptied) => self.emptied(emptied),
+            Finished::Slow => {
+                if !panels::is_open(PROGRESS_ID) {
+                    open_window.open_value(Progress);
+                }
+            }
+        }
+    }
+
     fn finish(self, step: Step, error: Option<(String, io::Error)>) {
         self.refresh(
             step.changes
@@ -1474,6 +1650,7 @@ impl Files {
 
     fn record(mut self, step: Step) {
         match step.action {
+            _ if step.changes.is_empty() => {}
             // Finder registers no Undo for Make Alias or Compress, and Undo reads disabled after them (item-flows.md).
             "alias" | "compress" => {
                 self.undo.write().clear();
@@ -1481,11 +1658,10 @@ impl Files {
             }
             // Archive Utility expands an archive, so Finder's own Undo stays as it was.
             "expand" => {}
-            _ if !step.changes.is_empty() => {
+            _ => {
                 self.undo.write().push(step);
                 self.redo.write().clear();
             }
-            _ => {}
         }
     }
 
@@ -1584,21 +1760,41 @@ impl Files {
     }
 
     fn duplicate(self) {
-        self.apply(
-            "duplicate",
-            self.selected(),
-            |_| tr!("duplicate-failed").to_owned(),
-            |from| {
-                let (name, is_dir) = name_and_kind(from)?;
-                let parent = from.parent().ok_or(io::ErrorKind::InvalidInput)?;
-                ops::create_free(
-                    parent,
-                    |n| ops::renamed(&name, is_dir, n, copy_stem),
-                    |to| ops::copy_item(from, to),
-                )
-                .map(Change::Created)
-            },
+        let paths = self.selected();
+        let Some(first) = paths.first() else {
+            return;
+        };
+        let name = platform::display_name(first);
+        let title = tr!(
+            "duplicating-items",
+            count = paths.len(),
+            name = name.clone(),
+            folder = platform::display_name(&self.current())
         );
+        self.background(title, move |job| {
+            job.set_total(paths.iter().map(|path| info::measure(path).0).sum());
+            let mut error = None;
+            let changes: Vec<Change> = paths
+                .iter()
+                .take_while(|_| !job.stopped())
+                .map_while(|from| {
+                    duplicate_one(from, job)
+                        .map_err(|failed| {
+                            error = Some((tr!("duplicate-failed").to_owned(), failed))
+                        })
+                        .ok()
+                })
+                .collect();
+            Finished::Step(
+                Step {
+                    action: "duplicate",
+                    name,
+                    count: changes.len(),
+                    changes,
+                },
+                error,
+            )
+        });
     }
 
     // Finder's alias is a bookmark file; a freedesktop file manager makes a symlink, which Fushi also makes on macOS.
@@ -1698,8 +1894,7 @@ impl Files {
         }
     }
 
-    /// File ▸ Compress: the items into "name.zip", or "Archive.zip" for several, beside them.
-    // shortcut: compression runs on the UI thread with no progress; upgrade with a worker and Show Progress Window.
+    /// File ▸ Compress: the items into "name.zip", or "Archive.zip" for several, beside them, on a thread.
     fn compress(self) {
         let selected = self.selected();
         let Some(first) = selected.first() else {
@@ -1711,39 +1906,57 @@ impl Files {
                 .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
             _ => tr!("archive-name").to_owned(),
         };
-        let made = ops::create_free(
-            &self.current(),
-            |n| ops::renamed(&format!("{name}.zip"), false, n, ops::numbered),
-            |archive| crate::zip::compress(&selected, archive),
+        let (folder, first_name) = (self.current(), platform::display_name(first));
+        let title = tr!(
+            "compressing-items",
+            count = selected.len(),
+            name = first_name.clone(),
+            archive = format!("{name}.zip")
         );
-        match made {
-            Ok(archive) => self.finish(
+        self.background(title, move |job| {
+            job.set_total(selected.iter().map(|path| info::measure(path).0).sum());
+            let made = ops::create_free(
+                &folder,
+                |n| ops::renamed(&format!("{name}.zip"), false, n, ops::numbered),
+                |archive| crate::zip::compress(&selected, archive, &|bytes| job.advance(bytes)),
+            );
+            let (changes, error) = match made {
+                Ok(archive) => (vec![Change::Created(archive)], None),
+                Err(error) => (Vec::new(), Some((tr!("compress-failed").to_owned(), error))),
+            };
+            Finished::Step(
                 Step {
                     action: "compress",
-                    name: platform::display_name(first),
+                    name: first_name,
                     count: selected.len(),
-                    changes: vec![Change::Created(archive)],
+                    changes,
                 },
-                None,
-            ),
-            Err(error) => self.notice(tr!("compress-failed"), error.to_string()),
-        }
+                error,
+            )
+        });
     }
 
     /// Opening a ZIP archive expands it beside itself, as Finder hands it to Archive Utility.
     fn expand(self, archive: &Path) {
-        match ops::expand(archive) {
-            Ok(placed) => self.finish(
+        let (archive, name) = (archive.to_path_buf(), platform::display_name(archive));
+        self.background(tr!("expanding-item", name = name.clone()), move |_| {
+            let (changes, error) = match ops::expand(&archive) {
+                Ok(placed) => (vec![Change::Created(placed)], None),
+                Err(error) => (
+                    Vec::new(),
+                    Some((tr!("operation-failed").to_owned(), error)),
+                ),
+            };
+            Finished::Step(
                 Step {
                     action: "expand",
-                    name: platform::display_name(archive),
+                    name,
                     count: 1,
-                    changes: vec![Change::Created(placed)],
+                    changes,
                 },
-                None,
-            ),
-            Err(error) => self.notice(tr!("operation-failed"), error.to_string()),
-        }
+                error,
+            )
+        });
     }
 
     /// One Info window per selected item, or for the folder when nothing is selected, as Finder's ⌘I.
@@ -1785,6 +1998,8 @@ impl Files {
             .first()
             .map(|first| platform::display_name(first))
             .unwrap_or_default();
+        let mut pasting = self.pasting;
+        pasting.set(true);
         self.transfer(Transfer {
             moving,
             folder,
@@ -1795,25 +2010,23 @@ impl Files {
         });
     }
 
-    /// Places the items left until one's name is taken here; then asks as Finder does, unless a choice applies to all.
-    fn transfer(self, mut transfer: Transfer) {
-        while let Some(from) = transfer.left.first().cloned() {
-            let target = from.file_name().map(|name| transfer.folder.join(name));
-            let here = from.parent() == Some(transfer.folder.as_path());
-            let taken = !here && target.is_some_and(|target| target.symlink_metadata().is_ok());
-            let merge = taken && !transfer.moving && can_merge(&from, &transfer.folder);
-            let choice = match (taken, transfer.all) {
-                (false, _) => None,
-                (true, Some(Choice::Merge)) if !merge => return self.ask(transfer, &from, merge),
-                (true, Some(choice)) => Some(choice),
-                (true, None) => return self.ask(transfer, &from, merge),
-            };
-            if let Err(error) = place(&mut transfer, &from, choice) {
-                return self.end_transfer(transfer, Some(error));
-            }
-            transfer.left.remove(0);
-        }
-        self.end_transfer(transfer, None);
+    /// Places the items left on a thread until one's name is taken here; then asks as Finder does.
+    fn transfer(self, transfer: Transfer) {
+        self.run_transfer(transfer, None);
+    }
+
+    fn run_transfer(self, transfer: Transfer, first: Option<Choice>) {
+        let (count, name) = (transfer.left.len(), transfer.name.clone());
+        let folder = platform::display_name(&transfer.folder);
+        let title = match transfer.moving {
+            true => tr!("moving-items", count = count, name = name, folder = folder),
+            false => tr!("copying-items", count = count, name = name, folder = folder),
+        };
+        self.background(title, move |job| {
+            let mut transfer = transfer;
+            let outcome = place_left(&mut transfer, first, job);
+            Finished::Transfer(transfer, outcome)
+        });
     }
 
     /// Raises the conflict alert for `from` and keeps the transfer until it is answered.
@@ -1865,17 +2078,12 @@ impl Files {
         if *self.apply_all.peek() {
             transfer.all = Some(choice);
         }
-        let Some(from) = transfer.left.first().cloned() else {
-            return self.end_transfer(transfer, None);
-        };
-        if let Err(error) = place(&mut transfer, &from, Some(choice)) {
-            return self.end_transfer(transfer, Some(error));
-        }
-        transfer.left.remove(0);
-        self.transfer(transfer);
+        self.run_transfer(transfer, Some(choice));
     }
 
     fn end_transfer(self, transfer: Transfer, error: Option<io::Error>) {
+        let mut pasting = self.pasting;
+        pasting.set(false);
         let count = transfer
             .changes
             .iter()
@@ -1911,6 +2119,9 @@ impl Files {
     }
 
     fn put_back(self) {
+        if EMPTYING.load(Ordering::Relaxed) {
+            return self.notice(tr!("operation-in-progress"), "");
+        }
         self.apply(
             "move",
             self.selected(),
@@ -1929,12 +2140,21 @@ impl Files {
     }
 
     fn empty_trash(mut self, trash: &Path) {
-        if let Err(error) = trash::empty(trash) {
-            self.notice(tr!("operation-failed"), error.to_string());
-        }
         // A step that would put back an erased item could bring back another one trashed under its name.
         self.undo.write().retain(|step| !step.trashes());
         self.redo.write().retain(|step| !step.trashes());
+        EMPTYING.store(true, Ordering::Relaxed);
+        let trash = trash.to_path_buf();
+        self.background(tr!("emptying-trash").to_owned(), move |_| {
+            Finished::Emptied(trash::empty(&trash))
+        });
+    }
+
+    fn emptied(self, emptied: io::Result<()>) {
+        EMPTYING.store(false, Ordering::Relaxed);
+        if let Err(error) = emptied {
+            self.notice(tr!("operation-failed"), error.to_string());
+        }
         self.refresh(Vec::new());
     }
 
@@ -2097,14 +2317,21 @@ mod tests {
         fs::write(dir.join("from/nota.txt"), "new").unwrap();
         fs::write(dir.join("to/nota.txt"), "old").unwrap();
         let mut copying = transfer(&dir.join("to"), false);
-        place(&mut copying, &dir.join("from/nota.txt"), Some(Choice::Skip)).unwrap();
+        place(
+            &mut copying,
+            &dir.join("from/nota.txt"),
+            Some(Choice::Skip),
+            &|_| true,
+        )
+        .unwrap();
         place(
             &mut copying,
             &dir.join("from/nota.txt"),
             Some(Choice::KeepBoth),
+            &|_| true,
         )
         .unwrap();
-        place(&mut copying, &dir.join("from/nota.txt"), None).unwrap();
+        place(&mut copying, &dir.join("from/nota.txt"), None, &|_| true).unwrap();
         assert_eq!(fs::read_to_string(dir.join("to/nota.txt")).unwrap(), "old");
         assert_eq!(
             fs::read_to_string(dir.join("to/nota 2.txt")).unwrap(),
@@ -2118,11 +2345,12 @@ mod tests {
             ]
         );
         let mut moving = transfer(&dir.join("to"), true);
-        place(&mut moving, &dir.join("to/nota.txt"), None).unwrap();
+        place(&mut moving, &dir.join("to/nota.txt"), None, &|_| true).unwrap();
         place(
             &mut moving,
             &dir.join("from/nota.txt"),
             Some(Choice::KeepBoth),
+            &|_| true,
         )
         .unwrap();
         assert!(!dir.join("from/nota.txt").exists());

@@ -72,6 +72,44 @@ pub fn inside(folder: &Path, item: &Path) -> bool {
 /// Copies `from` to the new path `to`: a folder with its contents, a symlink as a link; it never replaces an item.
 /// Only a taken `to` fails with `AlreadyExists`, so `create_free` never loops on a clash deeper inside.
 pub fn copy_item(from: &Path, to: &Path) -> io::Result<()> {
+    copy_item_counted(from, to, &|_| true)
+}
+
+/// What a counted copy or archive ends with when its `keep_going` answers false: Stop was pressed.
+#[derive(Debug)]
+pub struct Stopped;
+
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("stopped")
+    }
+}
+
+impl std::error::Error for Stopped {}
+
+pub fn stopped() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, Stopped)
+}
+
+pub fn is_stopped(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<Stopped>())
+}
+
+/// `copy_item` that hands `keep_going` the size of each file it copies; when that answers false the copy stops with
+/// `Stopped` and what it made of `to` is removed.
+pub fn copy_item_counted(
+    from: &Path,
+    to: &Path,
+    keep_going: &dyn Fn(u64) -> bool,
+) -> io::Result<()> {
+    let copied = copy_tree(from, to, keep_going);
+    if copied.as_ref().is_err_and(is_stopped) {
+        let _ = remove_item(to);
+    }
+    copied
+}
+
+fn copy_tree(from: &Path, to: &Path, keep_going: &dyn Fn(u64) -> bool) -> io::Result<()> {
     let metadata = fs::symlink_metadata(from)?;
     if metadata.is_symlink() {
         symlink(fs::read_link(from)?, to)
@@ -82,7 +120,7 @@ pub fn copy_item(from: &Path, to: &Path) -> io::Result<()> {
         fs::create_dir(to)?;
         for entry in fs::read_dir(from)? {
             let entry = entry?;
-            copy_item(&entry.path(), &to.join(entry.file_name())).map_err(|error| {
+            copy_tree(&entry.path(), &to.join(entry.file_name()), keep_going).map_err(|error| {
                 match error.kind() {
                     io::ErrorKind::AlreadyExists => io::Error::other(error),
                     _ => error,
@@ -97,7 +135,11 @@ pub fn copy_item(from: &Path, to: &Path) -> io::Result<()> {
             .set_accessed(metadata.accessed()?)
             .set_modified(metadata.modified()?);
         // The copy may be read-only already; the owner sets times without write access.
-        fs::File::open(to)?.set_times(times)
+        fs::File::open(to)?.set_times(times)?;
+        match keep_going(metadata.len()) {
+            true => Ok(()),
+            false => Err(stopped()),
+        }
     } else {
         // Sockets, FIFOs and devices are refused, so a move across devices never deletes one it did not copy.
         Err(io::ErrorKind::Unsupported.into())
@@ -477,10 +519,14 @@ mod tests {
         let dir = scratch("expand");
         fs::write(dir.join("nota.txt"), "n").unwrap();
         fs::write(dir.join("otra.txt"), "o").unwrap();
-        crate::zip::compress(&[dir.join("nota.txt")], &dir.join("nota.txt.zip")).unwrap();
+        crate::zip::compress(&[dir.join("nota.txt")], &dir.join("nota.txt.zip"), &|_| {
+            true
+        })
+        .unwrap();
         crate::zip::compress(
             &[dir.join("nota.txt"), dir.join("otra.txt")],
             &dir.join("Archivo.zip"),
+            &|_| true,
         )
         .unwrap();
         assert_eq!(

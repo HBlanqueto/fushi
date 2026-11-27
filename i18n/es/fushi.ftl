@@ -101,6 +101,36 @@ clear-menu = Vaciar menú
 go-to-folder = Ir a la carpeta…
 connect-to-server = Conectarse al servidor…
 show-progress-window = Mostrar ventana de progreso
+hide-progress-window = Ocultar ventana de progreso
+progress-title = Copiar
+progress-status = { $done } de { $total } – { $left }
+progress-estimating = { $done } de { $total }. Calculando tiempo restante…
+about-seconds = Unos { $count } segundos
+about-a-minute = Aproximadamente un minuto
+about-minutes = Unos { $count } minutos
+about-an-hour = Aproximadamente una hora
+about-hours = Unas { $count } horas
+stopping = Deteniendo…
+stop-button = Detener
+copying-items = { $count ->
+    [one] Copiando “{ $name }” en “{ $folder }”
+   *[other] Copiando { $count } elementos en “{ $folder }”
+}
+moving-items = { $count ->
+    [one] Transfiriendo “{ $name }” a “{ $folder }”
+   *[other] Transfiriendo { $count } elementos a “{ $folder }”
+}
+duplicating-items = { $count ->
+    [one] Duplicando “{ $name }” en “{ $folder }”
+   *[other] Duplicando { $count } elementos en “{ $folder }”
+}
+compressing-items = { $count ->
+    [one] Comprimiendo “{ $name }” en “{ $archive }”
+   *[other] Comprimiendo { $count } elementos en “{ $archive }”
+}
+expanding-item = Expandiendo “{ $name }”
+emptying-trash = Vaciando el basurero…
+operation-in-progress = La operación no puede completarse por ahora porque hay otra operación en curso, como transferir o copiar un elemento o vaciar el basurero.
 icon-size = Redimensionar ícono
 path = Ruta
 folder = Carpeta

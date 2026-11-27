@@ -101,6 +101,36 @@ clear-menu = Clear Menu
 go-to-folder = Go to Folder…
 connect-to-server = Connect to Server…
 show-progress-window = Show Progress Window
+hide-progress-window = Hide Progress Window
+progress-title = Copy
+progress-status = { $done } of { $total } – { $left }
+progress-estimating = { $done } of { $total }. Estimating time remaining…
+about-seconds = About { $count } seconds
+about-a-minute = About a minute
+about-minutes = About { $count } minutes
+about-an-hour = About an hour
+about-hours = About { $count } hours
+stopping = Stopping…
+stop-button = Stop
+copying-items = { $count ->
+    [one] Copying “{ $name }” to “{ $folder }”
+   *[other] Copying { $count } items to “{ $folder }”
+}
+moving-items = { $count ->
+    [one] Moving “{ $name }” to “{ $folder }”
+   *[other] Moving { $count } items to “{ $folder }”
+}
+duplicating-items = { $count ->
+    [one] Duplicating “{ $name }” to “{ $folder }”
+   *[other] Duplicating { $count } items to “{ $folder }”
+}
+compressing-items = { $count ->
+    [one] Compressing “{ $name }” to “{ $archive }”
+   *[other] Compressing { $count } items to “{ $archive }”
+}
+expanding-item = Expanding “{ $name }”
+emptying-trash = Emptying the Trash…
+operation-in-progress = The operation can’t be completed right now because another operation is in progress, such as moving or copying an item or emptying the Trash.
 icon-size = Resize icon
 path = Path
 folder = Folder
