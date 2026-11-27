@@ -71,6 +71,7 @@ open-in-new-tab = Abrir en una pestaña nueva
 open-and-close = Abrir y cerrar ventana
 close-all = Cerrar todo
 show-inspector = Mostrar inspector
+hide-inspector = Ocultar inspector
 get-summary-info = Obtener resumen de información
 duplicate-exactly = Duplicar exactamente
 slideshow = Presentación de diapositivas “{ $name }”

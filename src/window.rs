@@ -23,7 +23,7 @@ use torin::prelude::Content;
 
 use crate::folder::{self, Item};
 use crate::go_to;
-use crate::info::{Info, Summary};
+use crate::info::{self, Info, Inspector, Summary};
 use crate::localize::tr;
 use crate::menus::*;
 use crate::ops::{self, Change, Refusal, Rename, Step};
@@ -334,6 +334,7 @@ impl Component for FinderWindow {
         let go_to_recents = use_app_storage("go_to_folder", Vec::<PathBuf>::new());
         let dismiss = use_dismiss_window();
         let (quick_look_key, quick_look_steps) = quick_look::use_steps();
+        let inspector_open = info::use_inspector_open();
         // Space and File ▸ Quick Look open the shared panel on the selection, or close it.
         let toggle_quick_look = std::rc::Rc::new({
             let (open_window, dismiss) = (open_window.clone(), dismiss.clone());
@@ -349,6 +350,15 @@ impl Component for FinderWindow {
             selection.read();
             items.read();
             quick_look::follow(quick_look_key, files.selected());
+        });
+        // The inspector follows the selection the user changes, or the folder when nothing is selected.
+        use_side_effect(move || {
+            selection.read();
+            let (selected, current) = (files.selected(), files.current());
+            info::inspect(match selected.is_empty() && current.is_dir() {
+                true => vec![current],
+                false => selected,
+            });
         });
         // The panel's arrow keys step through the window's items, and the panel follows.
         use_side_effect(move || {
@@ -499,6 +509,10 @@ impl Component for FinderWindow {
                     }
                 }
                 _ if id == GET_INFO.id => files.get_info(&open_window),
+                _ if id == SHOW_INSPECTOR.id => match info::inspector_open() {
+                    true => dismiss.dismiss_id(info::INSPECTOR_ID),
+                    false => open_window.open_value(Inspector),
+                },
                 _ if id == GO_TO_FOLDER.id => {
                     let (mut text, mut row, mut shown) = (go_to_text, go_to_row, go_to_shown);
                     text.set(String::new());
@@ -651,6 +665,14 @@ impl Component for FinderWindow {
         use_menu_enabled(GO_TO_FOLDER.id, true);
         use_menu_enabled(COMPRESS.id, writable && real_folder);
         use_menu_enabled(GET_SUMMARY_INFO.id, has_selection);
+        use_menu_enabled(SHOW_INSPECTOR.id, true);
+        use_menu_label(
+            SHOW_INSPECTOR.id,
+            match *inspector_open.read() {
+                true => tr!("hide-inspector"),
+                false => tr!("show-inspector"),
+            },
+        );
         use_menu_label(
             COMPRESS.id,
             tr!(

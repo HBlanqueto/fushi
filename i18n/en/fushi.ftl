@@ -71,6 +71,7 @@ open-in-new-tab = Open in New Tab
 open-and-close = Open and Close Window
 close-all = Close All
 show-inspector = Show Inspector
+hide-inspector = Hide Inspector
 get-summary-info = Get Summary Info
 duplicate-exactly = Duplicate Exactly
 slideshow = Slideshow “{ $name }”

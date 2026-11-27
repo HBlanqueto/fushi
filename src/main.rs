@@ -23,7 +23,9 @@ use std::sync::OnceLock;
 use bk::app::{Instance, Launch, Settings, WindowGroup, launch};
 use bk::prelude::*;
 
-use crate::info::{Info, InfoWindow, Summary, SummaryWindow};
+use crate::info::{
+    INSPECTOR_ID, Info, InfoWindow, Inspector, InspectorWindow, Summary, SummaryWindow,
+};
 use crate::settings::SettingsView;
 use crate::window::{FinderWindow, Open};
 
@@ -75,6 +77,14 @@ fn main() -> Result<(), RunError> {
                 "summary",
                 localize::tr!("get-summary-info"),
                 |summary: Summary| SummaryWindow(summary.0),
+            )
+            .options(|window| window.size((265, 600))),
+        )
+        .scene(
+            WindowGroup::for_value(
+                INSPECTOR_ID,
+                localize::tr!("show-inspector"),
+                |_: Inspector| InspectorWindow,
             )
             .options(|window| window.size((265, 600))),
         )

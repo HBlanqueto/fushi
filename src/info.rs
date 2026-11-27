@@ -1,16 +1,20 @@
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ffi::CStr;
 use std::fs;
 use std::mem::MaybeUninit;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use bk::app::use_published;
+use bk::app::{Publisher, use_dismiss_window, use_menu_action, use_published};
+use bk::main_menu::{use_menu_enabled, use_menu_label};
 use bk::platform::WindowControls;
 use bk::prelude::*;
 use bk::views::group::DisclosureGroup;
 use bk::views::table::Table;
 
 use crate::localize::tr;
+use crate::menus::SHOW_INSPECTOR;
 use crate::{format, icons, platform};
 
 const LABEL_WIDTH: f32 = 77.0;
@@ -192,6 +196,11 @@ fn row(label: &'static str, value: String) -> impl IntoElement {
 pub struct InfoWindow(pub PathBuf);
 
 impl Component for InfoWindow {
+    // The inspector shows one item after another in the same window: a new item starts the view afresh.
+    fn render_key(&self) -> DiffKey {
+        DiffKey::from(&self.0)
+    }
+
     fn render(&self) -> impl IntoElement {
         let path = self.0.clone();
         let name = platform::display_name(&path);
@@ -401,6 +410,10 @@ pub struct Summary(pub Vec<PathBuf>);
 pub struct SummaryWindow(pub Vec<PathBuf>);
 
 impl Component for SummaryWindow {
+    fn render_key(&self) -> DiffKey {
+        DiffKey::from(&self.0)
+    }
+
     fn render(&self) -> impl IntoElement {
         let paths = self.0.clone();
         let controls = WindowControls::get();
@@ -519,5 +532,87 @@ impl Component for SummaryWindow {
                         .child(Text::new(tr!("items-count", count = count))),
                 ),
         )
+    }
+}
+
+pub const INSPECTOR_ID: &str = "inspector";
+
+/// The value of the inspector: one Get Info window that follows the selection, as Finder's ⌥⌘I.
+#[derive(Clone, PartialEq)]
+pub struct Inspector;
+
+// The inspector shows what the browser window whose selection changed last has selected; every browser window
+// learns when it opens or closes, for its menu item.
+thread_local! {
+    static INSPECTED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+    static INSPECTOR: RefCell<Option<Publisher<Vec<PathBuf>>>> = const { RefCell::new(None) };
+    static WATCHERS: RefCell<HashMap<u64, Publisher<bool>>> = RefCell::new(HashMap::new());
+    static NEXT_WATCHER: Cell<u64> = const { Cell::new(0) };
+}
+
+pub fn inspector_open() -> bool {
+    INSPECTOR.with(|inspector| inspector.borrow().is_some())
+}
+
+/// Shows `items` in the inspector, or keeps them for when it opens; an empty list changes nothing.
+pub fn inspect(items: Vec<PathBuf>) {
+    if items.is_empty() {
+        return;
+    }
+    INSPECTED.with(|inspected| *inspected.borrow_mut() = items.clone());
+    INSPECTOR.with(|inspector| {
+        if let Some(publisher) = inspector.borrow().as_ref() {
+            publisher.send(items);
+        }
+    });
+}
+
+/// Whether the inspector is open, kept current in a browser window.
+pub fn use_inspector_open() -> State<bool> {
+    let key = use_hook(|| NEXT_WATCHER.replace(NEXT_WATCHER.get() + 1));
+    let open = use_published(inspector_open(), move |publisher| {
+        WATCHERS.with(|watchers| watchers.borrow_mut().insert(key, publisher));
+    });
+    use_drop(move || {
+        WATCHERS.with(|watchers| watchers.borrow_mut().remove(&key));
+    });
+    open
+}
+
+fn tell_watchers(open: bool) {
+    WATCHERS.with(|watchers| {
+        watchers
+            .borrow()
+            .values()
+            .for_each(|publisher| publisher.send(open))
+    });
+}
+
+#[derive(PartialEq)]
+pub struct InspectorWindow;
+
+impl Component for InspectorWindow {
+    fn render(&self) -> impl IntoElement {
+        let shown = INSPECTED.with(|inspected| inspected.borrow().clone());
+        let items = use_published(shown, |publisher| {
+            INSPECTOR.with(|inspector| *inspector.borrow_mut() = Some(publisher));
+            tell_watchers(true);
+        });
+        use_drop(|| {
+            INSPECTOR.with(|inspector| *inspector.borrow_mut() = None);
+            tell_watchers(false);
+        });
+        let dismiss = use_dismiss_window();
+        use_menu_enabled(SHOW_INSPECTOR.id, true);
+        use_menu_label(SHOW_INSPECTOR.id, tr!("hide-inspector"));
+        use_menu_action(move |id| {
+            if id == SHOW_INSPECTOR.id {
+                dismiss.dismiss();
+            }
+        });
+        match items.read().as_slice() {
+            [item] => InfoWindow(item.clone()).into_element(),
+            several => SummaryWindow(several.to_vec()).into_element(),
+        }
     }
 }
