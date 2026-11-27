@@ -302,7 +302,11 @@ impl Component for FinderWindow {
         let opener = open_window.clone();
         let opened = move |url: OpenedUrl| {
             if let OpenedUrl::File(path) = url {
-                let show = if path.is_dir() { Show::Folders } else { Show::Items };
+                let show = if path.is_dir() {
+                    Show::Folders
+                } else {
+                    Show::Items
+                };
                 let request = ShowRequest {
                     show,
                     paths: vec![path],
