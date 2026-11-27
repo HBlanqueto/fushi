@@ -78,3 +78,38 @@ pub fn kind(_path: &Path, is_dir: bool) -> String {
 pub fn hidden_flag(_metadata: &std::fs::Metadata) -> bool {
     false
 }
+
+/// Moves `path` into its freedesktop trash and returns where it lies there.
+pub fn trash(path: &Path) -> std::io::Result<PathBuf> {
+    let home = env::var_os("HOME").ok_or(std::io::ErrorKind::NotFound)?;
+    crate::platform::trash::put(path, &data_home(Path::new(&home)).join("Trash"))
+}
+
+/// `rename(2)` that fails with `AlreadyExists` instead of replacing `to`.
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let from_c = std::ffi::CString::new(from.as_os_str().as_bytes())?;
+    let to_c = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both paths are NUL-terminated and outlive the call; AT_FDCWD resolves relative ones.
+    let renamed = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from_c.as_ptr(),
+            libc::AT_FDCWD,
+            to_c.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    match renamed {
+        0 => Ok(()),
+        _ => match std::io::Error::last_os_error() {
+            // NFS and some FUSE file systems lack RENAME_NOREPLACE (rename(2), EINVAL).
+            error
+                if error.raw_os_error() == Some(libc::EINVAL) && to.symlink_metadata().is_err() =>
+            {
+                std::fs::rename(from, to)
+            }
+            error => Err(error),
+        },
+    }
+}

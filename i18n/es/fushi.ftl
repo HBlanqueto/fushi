@@ -98,3 +98,87 @@ general = General
 sidebar = Barra lateral
 advanced = Avanzado
 settings-item = Configuración…
+untitled-folder = carpeta sin título
+folder-with-items = Nueva carpeta con elementos
+copy-name = { $number ->
+    [1] Copia de { $name }
+   *[other] Copia de { $name } { $number }
+}
+alias-name = { $number ->
+    [1] Alias de { $name }
+   *[other] Alias de { $name } { $number }
+}
+new-folder-with = { $count ->
+    [one] Nueva carpeta con “{ $name }”
+   *[other] Nueva carpeta con la selección ({ $count } elementos)
+}
+copy-items = { $count ->
+    [one] Copiar “{ $name }”
+   *[other] Copiar { $count } elementos
+}
+paste-items = { $count ->
+    [one] Pegar elemento
+   *[other] Pegar { $count } elementos
+}
+put-back = Sacar del basurero
+undo-title = { $action ->
+    [new-folder] Deshacer nueva carpeta
+    [new-folder-with] { $count ->
+        [one] Deshacer nueva carpeta con “{ $name }”
+       *[other] Deshacer nueva carpeta con la selección de { $count } elementos
+    }
+    [rename] Deshacer renombrar
+    [duplicate] { $count ->
+        [one] Deshacer duplicado de “{ $name }”
+       *[other] Deshacer duplicado de { $count } elementos
+    }
+    [copy] { $count ->
+        [one] Deshacer copia de “{ $name }”
+       *[other] Deshacer copia de { $count } elementos
+    }
+    [move] { $count ->
+        [one] Deshacer transferencia de “{ $name }”
+       *[other] Deshacer transferencia de { $count } elementos
+    }
+   *[other] Deshacer
+}
+redo-title = { $action ->
+    [new-folder] Rehacer nueva carpeta
+    [new-folder-with] { $count ->
+        [one] Rehacer nueva carpeta con “{ $name }”
+       *[other] Rehacer nueva carpeta con la selección de { $count } elementos
+    }
+    [rename] Rehacer renombrar
+    [duplicate] { $count ->
+        [one] Rehacer duplicado de “{ $name }”
+       *[other] Rehacer duplicado de { $count } elementos
+    }
+    [copy] { $count ->
+        [one] Rehacer copia de “{ $name }”
+       *[other] Rehacer copia de { $count } elementos
+    }
+    [move] { $count ->
+        [one] Rehacer transferencia de “{ $name }”
+       *[other] Rehacer transferencia de { $count } elementos
+    }
+   *[other] Rehacer
+}
+empty-trash-question = ¿Quieres borrar permanentemente los elementos del basurero?
+cannot-undo = Esta acción no se puede deshacer.
+empty-trash-button = Vaciar basurero
+ok = OK
+name-begins-with-dot = No puedes utilizar un nombre que comience por un punto “.” porque este tipo de nombres están reservados para el sistema. Elige otro nombre.
+name-taken = El nombre “{ $name }” ya existe. Elige otro.
+name-unusable = No se puede utilizar el nombre “{ $name }”.
+name-unusable-hint = Intenta utilizar un nombre con menos caracteres o sin signos de puntuación.
+rename-failed = No se pudo renombrar el elemento.
+copy-failed = No se pudieron copiar los elementos.
+duplicate-failed = No se pudieron duplicar los elementos.
+trash-failed = No se pudieron transferir los elementos al basurero.
+operation-failed = No se puede completar la operación.
+put-back-failed = { $count ->
+    [one] No se pudo sacar “{ $name }” del basurero.
+   *[other] No se pudieron sacar { $count } elementos del basurero.
+}
+paste-into-itself = No puedes pegar “{ $name }” en esta ubicación porque un elemento no puede pegarse sobre sí mismo.
+original-missing = El alias “{ $name }” no se puede abrir porque no se encuentra el elemento original.

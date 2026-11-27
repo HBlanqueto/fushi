@@ -4,6 +4,7 @@ mod format;
 mod icons;
 mod localize;
 mod menus;
+mod ops;
 mod places;
 mod platform;
 mod settings;

@@ -98,3 +98,87 @@ general = General
 sidebar = Sidebar
 advanced = Advanced
 settings-item = Settings…
+untitled-folder = untitled folder
+folder-with-items = New Folder With Items
+copy-name = { $number ->
+    [1] { $name } copy
+   *[other] { $name } copy { $number }
+}
+alias-name = { $number ->
+    [1] { $name } alias
+   *[other] { $name } alias { $number }
+}
+new-folder-with = { $count ->
+    [one] New Folder with “{ $name }”
+   *[other] New Folder with Selection ({ $count } Items)
+}
+copy-items = { $count ->
+    [one] Copy “{ $name }”
+   *[other] Copy { $count } Items
+}
+paste-items = { $count ->
+    [one] Paste Item
+   *[other] Paste { $count } Items
+}
+put-back = Put Back
+undo-title = { $action ->
+    [new-folder] Undo New Folder
+    [new-folder-with] { $count ->
+        [one] Undo New Folder with “{ $name }”
+       *[other] Undo New Folder with Selection of { $count } Items
+    }
+    [rename] Undo Rename
+    [duplicate] { $count ->
+        [one] Undo Duplicate of “{ $name }”
+       *[other] Undo Duplicate of { $count } Items
+    }
+    [copy] { $count ->
+        [one] Undo Copy of “{ $name }”
+       *[other] Undo Copy of { $count } Items
+    }
+    [move] { $count ->
+        [one] Undo Move of “{ $name }”
+       *[other] Undo Move of { $count } Items
+    }
+   *[other] Undo
+}
+redo-title = { $action ->
+    [new-folder] Redo New Folder
+    [new-folder-with] { $count ->
+        [one] Redo New Folder with “{ $name }”
+       *[other] Redo New Folder with Selection of { $count } Items
+    }
+    [rename] Redo Rename
+    [duplicate] { $count ->
+        [one] Redo Duplicate of “{ $name }”
+       *[other] Redo Duplicate of { $count } Items
+    }
+    [copy] { $count ->
+        [one] Redo Copy of “{ $name }”
+       *[other] Redo Copy of { $count } Items
+    }
+    [move] { $count ->
+        [one] Redo Move of “{ $name }”
+       *[other] Redo Move of { $count } Items
+    }
+   *[other] Redo
+}
+empty-trash-question = Are you sure you want to permanently erase the items in the Trash?
+cannot-undo = You can’t undo this action.
+empty-trash-button = Empty Trash
+ok = OK
+name-begins-with-dot = You can’t use a name that begins with a dot “.”, because these names are reserved for the system. Please choose another name.
+name-taken = The name “{ $name }” is already taken. Please choose a different name.
+name-unusable = The name “{ $name }” can’t be used.
+name-unusable-hint = Try using a name with fewer characters, or with no punctuation marks.
+rename-failed = Could not rename the item.
+copy-failed = Could not copy the items.
+duplicate-failed = Could not duplicate the items.
+trash-failed = Could not move the items to the Trash.
+operation-failed = The operation can’t be completed.
+put-back-failed = { $count ->
+    [one] “{ $name }” could not be put back.
+   *[other] { $count } items could not be put back.
+}
+paste-into-itself = You can’t paste “{ $name }” at this location because you can’t paste an item into itself.
+original-missing = The alias “{ $name }” can’t be opened because the original item can’t be found.

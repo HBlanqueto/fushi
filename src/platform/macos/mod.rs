@@ -85,3 +85,30 @@ pub fn hidden_flag(metadata: &std::fs::Metadata) -> bool {
     use std::os::macos::fs::MetadataExt;
     metadata.st_flags() & libc::UF_HIDDEN != 0
 }
+
+/// Moves `path` to the Trash as Finder does and returns where it lies there.
+pub fn trash(path: &Path) -> std::io::Result<PathBuf> {
+    let url = NSURL::fileURLWithPath(&NSString::from_str(
+        path.to_str().ok_or(std::io::ErrorKind::InvalidInput)?,
+    ));
+    let mut resulting = None;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut resulting))
+        .map_err(|error| std::io::Error::other(error.localizedDescription().to_string()))?;
+    resulting
+        .and_then(|url| url.path())
+        .map(|trashed| PathBuf::from(trashed.to_string()))
+        .ok_or_else(|| std::io::ErrorKind::NotFound.into())
+}
+
+/// `rename(2)` that fails with `AlreadyExists` instead of replacing `to` (`renamex_np`, `RENAME_EXCL`).
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let from_c = std::ffi::CString::new(from.as_os_str().as_bytes())?;
+    let to_c = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both paths are NUL-terminated and outlive the call.
+    match unsafe { libc::renamex_np(from_c.as_ptr(), to_c.as_ptr(), libc::RENAME_EXCL) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}

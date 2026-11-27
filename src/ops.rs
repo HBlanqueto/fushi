@@ -1,0 +1,394 @@
+use std::fs::{self, OpenOptions};
+use std::io;
+use std::os::unix::fs::{MetadataExt, symlink};
+use std::path::{Path, PathBuf};
+
+use bk::prelude::{Callback, State};
+
+use crate::platform;
+
+/// The inline name editor the views draw over item `index`; `stem` chars start selected.
+// shortcut: unread until fushi-views draws the editor in views.rs; the allow goes then.
+#[allow(dead_code)]
+pub struct Rename {
+    pub index: usize,
+    pub name: State<String>,
+    pub stem: usize,
+    pub commit: Callback<(), ()>,
+    pub cancel: Callback<(), ()>,
+}
+
+/// Splits `name` where Finder keeps the extension: the last dot, unless it starts or ends the name or a space follows it; a folder keeps its whole name.
+pub fn split_extension(name: &str, is_dir: bool) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(dot) if !is_dir && dot > 0 && dot + 1 < name.len() && !name[dot..].contains(' ') => {
+            name.split_at(dot)
+        }
+        _ => (name, ""),
+    }
+}
+
+pub fn stem_len(name: &str, is_dir: bool) -> usize {
+    split_extension(name, is_dir).0.chars().count()
+}
+
+/// `name` with its stem rewritten by `stem(stem, n)` and its extension kept.
+pub fn renamed(name: &str, is_dir: bool, n: u32, stem: impl Fn(&str, u32) -> String) -> String {
+    let (base, extension) = split_extension(name, is_dir);
+    format!("{}{extension}", stem(base, n))
+}
+
+/// Finder's numbering of a taken name: "name", then "name 2", "name 3"…
+pub fn numbered(stem: &str, n: u32) -> String {
+    if n == 1 {
+        stem.to_owned()
+    } else {
+        format!("{stem} {n}")
+    }
+}
+
+/// Creates the first name `name(n)` gives that is free in `dir`, counting from 1; `create` fails with `AlreadyExists` on a taken one.
+pub fn create_free(
+    dir: &Path,
+    name: impl Fn(u32) -> String,
+    create: impl Fn(&Path) -> io::Result<()>,
+) -> io::Result<PathBuf> {
+    let mut n = 1;
+    loop {
+        let path = dir.join(name(n));
+        match create(&path) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => n += 1,
+            result => return result.map(|()| path),
+        }
+    }
+}
+
+/// Whether `folder` is `item` or lies inside it, through symlinks too.
+pub fn inside(folder: &Path, item: &Path) -> bool {
+    match (fs::canonicalize(folder), fs::canonicalize(item)) {
+        (Ok(folder), Ok(item)) => folder.starts_with(item),
+        _ => false,
+    }
+}
+
+/// Copies `from` to the new path `to`: a folder with its contents, a symlink as a link; it never replaces an item.
+/// Only a taken `to` fails with `AlreadyExists`, so `create_free` never loops on a clash deeper inside.
+pub fn copy_item(from: &Path, to: &Path) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(from)?;
+    if metadata.is_symlink() {
+        symlink(fs::read_link(from)?, to)
+    } else if metadata.is_dir() {
+        if inside(to.parent().ok_or(io::ErrorKind::InvalidInput)?, from) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        fs::create_dir(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            copy_item(&entry.path(), &to.join(entry.file_name())).map_err(|error| {
+                match error.kind() {
+                    io::ErrorKind::AlreadyExists => io::Error::other(error),
+                    _ => error,
+                }
+            })?;
+        }
+        fs::set_permissions(to, metadata.permissions())
+    } else if metadata.is_file() {
+        OpenOptions::new().write(true).create_new(true).open(to)?;
+        fs::copy(from, to)?;
+        let times = fs::FileTimes::new()
+            .set_accessed(metadata.accessed()?)
+            .set_modified(metadata.modified()?);
+        // The copy may be read-only already; the owner sets times without write access.
+        fs::File::open(to)?.set_times(times)
+    } else {
+        // Sockets, FIFOs and devices are refused, so a move across devices never deletes one it did not copy.
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+pub fn remove_item(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+/// Moves `from` to the new path `to`; across devices it copies, then deletes `from` once the whole copy succeeded.
+pub fn move_item(from: &Path, to: &Path) -> io::Result<()> {
+    match rename_item(from, to) {
+        Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
+            copy_item(from, to)?;
+            remove_item(from)
+        }
+        result => result,
+    }
+}
+
+/// Renames `from` to `to` in place; only a change of case of the same item may reuse its taken name.
+pub fn rename_item(from: &Path, to: &Path) -> io::Result<()> {
+    let same = |a: &fs::Metadata, b: &fs::Metadata| a.dev() == b.dev() && a.ino() == b.ino();
+    match (fs::symlink_metadata(from), fs::symlink_metadata(to)) {
+        (Ok(source), Ok(target)) if same(&source, &target) => fs::rename(from, to),
+        _ => platform::rename_new(from, to),
+    }
+}
+
+/// Why Finder refuses a typed name before it touches the disk.
+#[derive(Debug, PartialEq)]
+pub enum Refusal {
+    Dot,
+    Unusable,
+}
+
+pub fn refusal(name: &str) -> Option<Refusal> {
+    if name.starts_with('.') {
+        Some(Refusal::Dot)
+    } else if name.contains(['/', '\0']) {
+        Some(Refusal::Unusable)
+    } else {
+        None
+    }
+}
+
+pub fn put_back(trashed: &Path, original: &Path) -> io::Result<()> {
+    if let Some(parent) = original.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    move_item(trashed, original)?;
+    // The item is back; a stale `.trashinfo` without its file is skipped by readers.
+    let _ = platform::trash::forget(trashed);
+    Ok(())
+}
+
+/// One file system change an undo step reverts.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    Created(PathBuf),
+    Moved(PathBuf, PathBuf),
+    Trashed { original: PathBuf, trashed: PathBuf },
+}
+
+impl Change {
+    /// Reverts the change on disk and returns the change that redoes it; created items go to the Trash.
+    fn revert(&self) -> io::Result<Change> {
+        Ok(match self {
+            Change::Created(path) => Change::Trashed {
+                original: path.clone(),
+                trashed: platform::trash(path)?,
+            },
+            Change::Trashed { original, trashed } => {
+                put_back(trashed, original)?;
+                Change::Created(original.clone())
+            }
+            Change::Moved(from, to) => {
+                move_item(to, from)?;
+                Change::Moved(to.clone(), from.clone())
+            }
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        match self {
+            Change::Created(path) | Change::Moved(_, path) => path,
+            Change::Trashed { trashed, .. } => trashed,
+        }
+    }
+}
+
+/// An undoable operation: `action` names it in the Edit menu, with its first item's name and its count.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub action: &'static str,
+    pub name: String,
+    pub count: usize,
+    pub changes: Vec<Change>,
+}
+
+impl Step {
+    /// Reverts the changes in reverse order: the step that redoes what was reverted and, if a change fails, the step still to revert with the error.
+    pub fn revert(&self) -> (Step, Option<(Step, io::Error)>) {
+        let mut inverse = Vec::new();
+        for (index, change) in self.changes.iter().enumerate().rev() {
+            match change.revert() {
+                Ok(done) => inverse.push(done),
+                Err(error) => {
+                    let left = self.with(self.changes[..=index].to_vec());
+                    return (self.with(inverse), Some((left, error)));
+                }
+            }
+        }
+        (self.with(inverse), None)
+    }
+
+    fn with(&self, changes: Vec<Change>) -> Step {
+        Step {
+            changes,
+            ..self.clone()
+        }
+    }
+
+    pub fn trashes(&self) -> bool {
+        self.changes
+            .iter()
+            .any(|change| matches!(change, Change::Trashed { .. }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("fushi-ops-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn split_extension_keeps_finder_extensions_only() {
+        assert_eq!(split_extension("nota.txt", false), ("nota", ".txt"));
+        assert_eq!(
+            split_extension("v1.2 informe.pdf", false),
+            ("v1.2 informe", ".pdf")
+        );
+        assert_eq!(split_extension("mi.carpeta", true), ("mi.carpeta", ""));
+        assert_eq!(split_extension(".oculto", false), (".oculto", ""));
+        assert_eq!(split_extension("final.", false), ("final.", ""));
+        assert_eq!(split_extension("a.b c", false), ("a.b c", ""));
+        assert_eq!(stem_len("canción.mp3", false), 7);
+    }
+
+    #[test]
+    fn renamed_numbers_before_the_extension() {
+        let copy = |stem: &str, n: u32| numbered(&format!("Copia de {stem}"), n);
+        assert_eq!(renamed("nota.txt", false, 1, copy), "Copia de nota.txt");
+        assert_eq!(renamed("nota.txt", false, 2, copy), "Copia de nota 2.txt");
+        assert_eq!(
+            renamed("carpeta sin título", true, 3, numbered),
+            "carpeta sin título 3"
+        );
+    }
+
+    #[test]
+    fn create_free_takes_the_first_free_name_and_never_replaces() {
+        let dir = scratch("free");
+        fs::create_dir(dir.join("carpeta sin título")).unwrap();
+        fs::write(dir.join("carpeta sin título 3"), "keep").unwrap();
+        let name = |n| renamed("carpeta sin título", true, n, numbered);
+        let first = create_free(&dir, name, |path| fs::create_dir(path)).unwrap();
+        let second = create_free(&dir, name, |path| fs::create_dir(path)).unwrap();
+        assert_eq!(first, dir.join("carpeta sin título 2"));
+        assert_eq!(second, dir.join("carpeta sin título 4"));
+        assert_eq!(
+            fs::read_to_string(dir.join("carpeta sin título 3")).unwrap(),
+            "keep"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn copy_item_copies_trees_links_and_refuses_itself() {
+        let dir = scratch("copy");
+        let source = dir.join("src");
+        fs::create_dir_all(source.join("inner")).unwrap();
+        fs::write(source.join("inner/a.txt"), "a").unwrap();
+        symlink("inner/a.txt", source.join("link")).unwrap();
+        copy_item(&source, &dir.join("dst")).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("dst/inner/a.txt")).unwrap(),
+            "a"
+        );
+        assert_eq!(
+            fs::read_link(dir.join("dst/link")).unwrap(),
+            Path::new("inner/a.txt")
+        );
+        assert!(copy_item(&source, &source.join("inner/again")).is_err());
+        symlink(&source, dir.join("alias")).unwrap();
+        assert!(copy_item(&source, &dir.join("alias/again")).is_err());
+        fs::set_permissions(
+            source.join("inner/a.txt"),
+            fs::Permissions::from_mode(0o444),
+        )
+        .unwrap();
+        copy_item(&source.join("inner"), &dir.join("read-only")).unwrap();
+        fs::write(dir.join("taken"), "keep").unwrap();
+        assert!(copy_item(&source.join("inner/a.txt"), &dir.join("taken")).is_err());
+        assert_eq!(fs::read_to_string(dir.join("taken")).unwrap(), "keep");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rename_item_refuses_a_taken_name_but_allows_a_case_change() {
+        let dir = scratch("rename");
+        fs::write(dir.join("a"), "a").unwrap();
+        fs::write(dir.join("b"), "b").unwrap();
+        let taken = rename_item(&dir.join("a"), &dir.join("b")).unwrap_err();
+        assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(dir.join("b")).unwrap(), "b");
+        rename_item(&dir.join("a"), &dir.join("A")).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("A")).unwrap(), "a");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn refusal_matches_finder_rules() {
+        assert_eq!(refusal(".env"), Some(Refusal::Dot));
+        assert_eq!(refusal("a/b"), Some(Refusal::Unusable));
+        assert_eq!(refusal("nota.txt"), None);
+    }
+
+    #[test]
+    fn a_moved_step_reverts_and_redoes() {
+        let dir = scratch("undo");
+        fs::write(dir.join("a"), "a").unwrap();
+        fs::create_dir(dir.join("box")).unwrap();
+        move_item(&dir.join("a"), &dir.join("box/a")).unwrap();
+        let step = Step {
+            action: "move",
+            name: "a".into(),
+            count: 1,
+            changes: vec![Change::Moved(dir.join("a"), dir.join("box/a"))],
+        };
+        let (redo, failed) = step.revert();
+        assert!(failed.is_none() && dir.join("a").exists() && !dir.join("box/a").exists());
+        assert!(redo.revert().1.is_none());
+        assert!(!dir.join("a").exists() && dir.join("box/a").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_revert_keeps_what_is_left_to_undo() {
+        let dir = scratch("partial");
+        fs::write(dir.join("b"), "b").unwrap();
+        let step = Step {
+            action: "move",
+            name: "a".into(),
+            count: 2,
+            changes: vec![
+                Change::Moved(dir.join("gone"), dir.join("missing")),
+                Change::Moved(dir.join("a"), dir.join("b")),
+            ],
+        };
+        let (redo, failed) = step.revert();
+        assert_eq!(
+            redo.changes,
+            vec![Change::Moved(dir.join("b"), dir.join("a"))]
+        );
+        let (left, _) = failed.unwrap();
+        assert_eq!(left.changes, step.changes[..1]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_case_only_rename_undoes() {
+        let dir = scratch("case");
+        fs::write(dir.join("a"), "a").unwrap();
+        rename_item(&dir.join("a"), &dir.join("A")).unwrap();
+        move_item(&dir.join("A"), &dir.join("a")).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("a")).unwrap(), "a");
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

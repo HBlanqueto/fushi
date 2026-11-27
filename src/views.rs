@@ -17,6 +17,8 @@ pub fn content(
     items: &[Item],
     selection: State<Vec<usize>>,
     open: impl Fn(Vec<usize>) + 'static,
+    _rename: Option<crate::ops::Rename>,
+    _on_start_rename: Callback<usize, ()>,
 ) -> Element {
     match mode {
         ViewMode::Icons => icon_view(items, selection, open).into_element(),
