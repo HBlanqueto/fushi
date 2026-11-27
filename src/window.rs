@@ -82,6 +82,7 @@ impl Component for FinderWindow {
         let selection = use_state(Vec::<usize>::new);
         let column_path = use_state(Vec::<usize>::new);
         let expanded = use_state(HashSet::<PathBuf>::new);
+        let content_size = use_state(|| (0.0f32, 0.0f32));
         let sort_order = use_state(|| {
             Some(SortOrder {
                 column: views::NAME,
@@ -623,7 +624,7 @@ impl Component for FinderWindow {
             sort_order,
             column_path,
             *show_hidden.read(),
-            (&current, expanded),
+            (&current, expanded, *content_size.read()),
         );
 
         let detail = VStack::new()
@@ -642,6 +643,10 @@ impl Component for FinderWindow {
                 rect()
                     .width(Size::fill())
                     .height(Size::flex(1.0))
+                    .on_sized(move |event: Event<SizedEventData>| {
+                        let mut content_size = content_size;
+                        content_size.set_if_modified((event.area.width(), event.area.height()));
+                    })
                     .child(content),
             )
             .maybe_child(

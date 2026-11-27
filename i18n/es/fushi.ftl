@@ -217,6 +217,7 @@ time-am = { $hour }:{ $minute } am
 time-pm = { $hour }:{ $minute } pm
 today-at = hoy, { $time }
 yesterday-at = ayer, { $time }
+day-before-yesterday-at = antier, { $time }
 date-at = { $day } { $month ->
         [1] ene
         [2] feb
@@ -274,3 +275,11 @@ move-items-here = { $count ->
     [one] Transferir elemento aquí
    *[other] Transferir { $count } elementos aquí
 }
+# Finder's shorter kinds for a narrow Kind cell (LocalizableMerged.strings KIND_FORMATTER_<n>_<i>).
+kind-plain-text = Texto sin formato
+kind-text = Texto
+kind-rtf = RTF
+kind-pdf = PDF
+kind-zip = ZIP
+kind-jpeg = JPEG
+kind-png = PNG

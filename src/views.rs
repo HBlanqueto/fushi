@@ -36,14 +36,15 @@ pub const KIND: usize = 3;
 // 181, 97 and 121 wide, and Name takes the rest (docs/finder-behavior/list-view.md).
 const LIST_ROW_HEIGHT: f32 = 20.0;
 const LIST_COLUMN_WIDTHS: [(usize, f32); 3] = [(DATE_MODIFIED, 181.0), (SIZE, 97.0), (KIND, 121.0)];
+// Finder's Kind cell at its default width: 115 pt less 6 pt of inset on each side.
+const KIND_TEXT_WIDTH: f32 = 103.0;
 // Finder's column view, measured: 245 pt columns; the preview shows a 203 pt picture of the item.
 const BROWSER_COLUMN_WIDTH: f32 = 245.0;
 const PREVIEW_SIZE: f32 = 203.0;
-// Finder's gallery view, measured with medium thumbnails: the preview sits 32 pt inside the content;
+// Finder's gallery view, measured with medium thumbnails: the preview fills the content 32 pt in;
 // 48 pt thumbnails sit 11 pt apart, the selected one on a backing 3 pt larger on each side, over a
 // 19 pt scroller.
 const GALLERY_INSET: f32 = 32.0;
-const GALLERY_PREVIEW: f32 = 256.0;
 const THUMBNAIL: f32 = 48.0;
 const THUMBNAIL_GAP: f32 = 11.0;
 const THUMBNAIL_BACKING: f32 = 3.0;
@@ -62,7 +63,7 @@ pub fn content(
     sort_order: State<Option<SortOrder>>,
     column_path: State<Vec<usize>>,
     show_hidden: bool,
-    (current, expanded): (&Path, State<HashSet<PathBuf>>),
+    (current, expanded, content_size): (&Path, State<HashSet<PathBuf>>, (f32, f32)),
 ) -> Element {
     let editor = rename.map(|rename| {
         let editor =
@@ -112,7 +113,7 @@ pub fn content(
             }
             .into_element()
         }
-        ViewMode::Gallery => gallery_view(items, selection, open).into_element(),
+        ViewMode::Gallery => gallery_view(items, selection, open, content_size).into_element(),
         ViewMode::Columns => {
             let view = column_view(items, column_path, (*sort_order.read(), show_hidden));
             match editor {
@@ -122,6 +123,40 @@ pub fn content(
             .into_element()
         }
     }
+}
+
+/// The longest of `kinds` that fits `width`, else the shortest, as Finder shortens a Kind cell.
+fn fitting_kind(kinds: Vec<String>, width: f32, measure: impl Fn(&str) -> f32) -> String {
+    let shortest = kinds.last().cloned().unwrap_or_default();
+    kinds
+        .into_iter()
+        .find(|kind| measure(kind) <= width)
+        .unwrap_or(shortest)
+}
+
+// Finder's Kind at its default width: the system's kind, or one of Finder's shorter forms
+// (`LocalizableMerged.strings` KIND_FORMATTER_<n>_<i>, docs/finder-behavior/list-view.md).
+fn finder_kind(item: &Item) -> String {
+    let long = platform::kind(&item.path, item.is_dir);
+    let extension = item
+        .path
+        .extension()
+        .map(|extension| extension.to_string_lossy().to_lowercase());
+    let shorter: Vec<String> = match extension.as_deref().filter(|_| !item.is_dir) {
+        Some("txt" | "text") => vec![tr!("kind-plain-text").into(), tr!("kind-text").into()],
+        Some("rtf") => vec![tr!("kind-rtf").into()],
+        Some("pdf") => vec![tr!("kind-pdf").into()],
+        Some("zip") => vec![tr!("kind-zip").into()],
+        Some("jpg" | "jpeg") => vec![tr!("kind-jpeg").into()],
+        Some("png") => vec![tr!("kind-png").into()],
+        _ => Vec::new(),
+    };
+    let size = TableStyle::tengen().font.size as f32;
+    fitting_kind(
+        std::iter::once(long).chain(shorter).collect(),
+        KIND_TEXT_WIDTH,
+        |kind| bk::menu::measure_text(kind, size),
+    )
 }
 
 /// Whether a header's first click sorts its column newest or largest first, as Finder's dates and sizes.
@@ -301,7 +336,7 @@ fn list_view(
                     item.display.clone(),
                     item.modified.map(format::date_modified).unwrap_or_default(),
                     size.clone(),
-                    platform::kind(&item.path, item.is_dir),
+                    finder_kind(item),
                 ]
             })
             .collect(),
@@ -495,7 +530,10 @@ fn gallery_view(
     items: &[Item],
     mut selection: State<Vec<usize>>,
     open: impl Fn(Vec<usize>) + 'static,
+    (width, height): (f32, f32),
 ) -> impl IntoElement {
+    let strip = THUMBNAIL + 2.0 * THUMBNAIL_BACKING + GALLERY_SCROLLER;
+    let preview = (width.min(height - strip) - 2.0 * GALLERY_INSET).max(THUMBNAIL);
     let open = Rc::new(open);
     let chosen = selection.read().last().copied();
     let thumbnails = items.iter().enumerate().map(|(index, item)| {
@@ -528,16 +566,14 @@ fn gallery_view(
                 .maybe_child(
                     chosen
                         .and_then(|index| items.get(index))
-                        .map(|item| item_image(item, GALLERY_PREVIEW)),
+                        .map(|item| item_image(item, preview)),
                 ),
         )
         .child(
             ScrollView::new()
                 .direction(Direction::Horizontal)
                 .width(Size::fill())
-                .height(Size::px(
-                    THUMBNAIL + 2.0 * THUMBNAIL_BACKING + GALLERY_SCROLLER,
-                ))
+                .height(Size::px(strip))
                 .child(
                     HStack::new()
                         .spacing(THUMBNAIL_GAP - 2.0 * THUMBNAIL_BACKING)
@@ -566,6 +602,21 @@ mod tests {
 
     fn names(items: &[Item]) -> Vec<&str> {
         items.iter().map(|item| item.name.as_str()).collect()
+    }
+
+    #[test]
+    fn fitting_kind_takes_the_longest_form_that_fits() {
+        let kinds = || {
+            vec![
+                "Plain Text Document".to_owned(),
+                "Plain Text".to_owned(),
+                "Text".to_owned(),
+            ]
+        };
+        let width = |kind: &str| kind.chars().count() as f32;
+        assert_eq!(fitting_kind(kinds(), 30.0, width), "Plain Text Document");
+        assert_eq!(fitting_kind(kinds(), 12.0, width), "Plain Text");
+        assert_eq!(fitting_kind(kinds(), 2.0, width), "Text");
     }
 
     #[test]

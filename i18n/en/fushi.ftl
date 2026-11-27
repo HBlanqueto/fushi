@@ -217,6 +217,10 @@ time-am = { $hour }:{ $minute } AM
 time-pm = { $hour }:{ $minute } PM
 today-at = Today at { $time }
 yesterday-at = Yesterday at { $time }
+# en_US names no day before yesterday: the absolute date, which holds the time already.
+day-before-yesterday-at = { $date }{ $time ->
+       *[other] {""}
+    }
 date-at = { $month ->
         [1] Jan
         [2] Feb
@@ -274,3 +278,11 @@ move-items-here = { $count ->
     [one] Move Item Here
    *[other] Move { $count } Items Here
 }
+# Finder's shorter kinds for a narrow Kind cell (LocalizableMerged.strings KIND_FORMATTER_<n>_<i>).
+kind-plain-text = Plain Text
+kind-text = Text
+kind-rtf = RTF
+kind-pdf = PDF
+kind-zip = ZIP
+kind-jpeg = JPEG
+kind-png = PNG

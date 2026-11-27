@@ -63,13 +63,19 @@ fn date_text(when: SystemTime, relative: bool) -> String {
     } else if relative && at.date == now.date.add_days(-1) {
         tr!("yesterday-at", time = time)
     } else {
-        tr!(
+        let absolute = tr!(
             "date-at",
             month = at.date.month,
             day = at.date.day.to_string(),
             year = at.date.year.to_string(),
-            time = time
-        )
+            time = time.clone()
+        );
+        // es_MX's relative dates also name the day before yesterday ("antier"); en_US's do not.
+        if relative && at.date == now.date.add_days(-2) {
+            tr!("day-before-yesterday-at", time = time, date = absolute)
+        } else {
+            absolute
+        }
     }
 }
 
