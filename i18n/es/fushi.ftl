@@ -356,3 +356,17 @@ quick-look-folder = { $size }, { $count ->
        *[other] { $count } elementos
     }
 quick-look-modified = Última modificación { $date }
+info-title-several = Información de varios elementos
+items-count = { $count ->
+    [one] 1 elemento
+   *[other] { $count } elementos
+}
+documents-count = { $count ->
+    [one] 1 documento
+   *[other] { $count } documentos
+}
+folders-count = { $count ->
+    [one] 1 carpeta
+   *[other] { $count } carpetas
+}
+show-package-contents = Mostrar contenido del paquete

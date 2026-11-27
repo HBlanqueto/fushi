@@ -334,3 +334,10 @@ pub fn watch(
     });
     Ok(Watcher { _stop: stop })
 }
+
+/// Whether `path` is a bundle Finder shows as one item, such as an app.
+pub fn is_package(path: &Path) -> bool {
+    path.to_str().is_some_and(|path| {
+        NSWorkspace::sharedWorkspace().isFilePackageAtPath(&NSString::from_str(path))
+    })
+}

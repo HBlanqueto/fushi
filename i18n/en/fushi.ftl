@@ -359,3 +359,17 @@ quick-look-folder = { $size }, { $count ->
        *[other] { $count } items
     }
 quick-look-modified = Last modified { $date }
+info-title-several = Multiple Item Info
+items-count = { $count ->
+    [one] 1 item
+   *[other] { $count } items
+}
+documents-count = { $count ->
+    [one] 1 document
+   *[other] { $count } documents
+}
+folders-count = { $count ->
+    [one] 1 folder
+   *[other] { $count } folders
+}
+show-package-contents = Show Package Contents

@@ -223,6 +223,10 @@ pub const ENCLOSING_FOLDER_NEW_WINDOW: Action = Action::new("enclosing-folder-ne
 pub const OPEN_IN_NEW_WINDOW: Action =
     Action::new("open-in-new-window", || tr!("open-in-new-window"));
 
+/// Finder's Show Package Contents, in the item menu of a bundle (docs/finder-behavior/context-menus.md).
+pub const SHOW_PACKAGE_CONTENTS: Action =
+    Action::new("show-package-contents", || tr!("show-package-contents"));
+
 fn alternate(action: Action, enabled: bool) -> MenuItem {
     action.item(enabled).with_alternate(true)
 }

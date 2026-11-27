@@ -153,6 +153,25 @@ fn own_groups() -> Vec<u32> {
     groups
 }
 
+/// Get Info's Where: the folders from the disk down to `folder`, joined by " ▸ ".
+fn place(folder: &Path) -> String {
+    let mut names: Vec<String> = folder.ancestors().map(platform::display_name).collect();
+    names.reverse();
+    names.join(tr!("path-separator"))
+}
+
+/// The first and last of `times`, as Get Summary Info shows a span of dates.
+fn span(times: impl Iterator<Item = std::time::SystemTime>) -> String {
+    let times: Vec<_> = times.collect();
+    let shown =
+        |time: Option<&std::time::SystemTime>| time.map(|time| format::date_absolute(*time));
+    match (shown(times.iter().min()), shown(times.iter().max())) {
+        (Some(first), Some(last)) if first == last => first,
+        (Some(first), Some(last)) => format!("{first} – {last}"),
+        _ => tr!("no-size").to_owned(),
+    }
+}
+
 fn row(label: &'static str, value: String) -> impl IntoElement {
     HStack::new()
         .spacing(4.0)
@@ -217,15 +236,7 @@ impl Component for InfoWindow {
             }
             None => (String::new(), tr!("no-size").to_owned()),
         };
-        let place = path
-            .parent()
-            .map(|parent| {
-                let mut names: Vec<String> =
-                    parent.ancestors().map(platform::display_name).collect();
-                names.reverse();
-                names.join(tr!("path-separator"))
-            })
-            .unwrap_or_default();
+        let place = path.parent().map(place).unwrap_or_default();
         let (mode, owner, group) = metadata.as_ref().map_or((0, 0, 0), |metadata| {
             (metadata.mode(), metadata.uid(), metadata.gid())
         });
@@ -379,5 +390,134 @@ mod tests {
         assert_eq!((bytes, count), (2, 3));
         assert_eq!(measure(&dir.join("inner/a")).0, 2);
         fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// The value of a Get Summary Info window: one window for all the items, as Finder's ⌃⌘I.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Summary(pub Vec<PathBuf>);
+
+#[derive(PartialEq)]
+pub struct SummaryWindow(pub Vec<PathBuf>);
+
+impl Component for SummaryWindow {
+    fn render(&self) -> impl IntoElement {
+        let paths = self.0.clone();
+        let controls = WindowControls::get();
+        use_hook(move || controls.set_title(tr!("info-title-several")));
+        let measured = use_published(None, {
+            let paths = paths.clone();
+            move |publisher| {
+                std::thread::spawn(move || {
+                    let total = paths
+                        .iter()
+                        .map(|path| measure(path))
+                        .fold((0, 0, 0), |total, item| {
+                            (total.0 + item.0, total.1 + item.1, total.2 + item.2)
+                        });
+                    publisher.send(Some(total));
+                });
+            }
+        });
+        let metadata: Vec<fs::Metadata> = paths
+            .iter()
+            .filter_map(|path| fs::symlink_metadata(path).ok())
+            .collect();
+        let count = paths.len();
+        let folders = metadata.iter().filter(|metadata| metadata.is_dir()).count();
+        let kind = match folders {
+            0 => tr!("documents-count", count = count),
+            _ if folders == count => tr!("folders-count", count = count),
+            _ => tr!("items-count", count = count),
+        };
+        let (header_size, size) = match *measured.read() {
+            Some((bytes, disk, items)) => {
+                let exact = format!("{} bytes", grouped(bytes));
+                let disk = format::byte_count(disk);
+                let size = match folders {
+                    0 => tr!("info-on-disk", size = exact, disk = disk),
+                    _ => tr!(
+                        "info-on-disk-items",
+                        size = exact,
+                        disk = disk,
+                        count = items
+                    ),
+                };
+                (format::byte_count(bytes), size)
+            }
+            None => (String::new(), tr!("no-size").to_owned()),
+        };
+        let parents: Vec<&Path> = paths.iter().filter_map(|path| path.parent()).collect();
+        let shared = parents
+            .first()
+            .filter(|first| parents.iter().all(|parent| parent == *first))
+            .map(|parent| place(parent));
+        let modified = span(
+            metadata
+                .iter()
+                .filter_map(|metadata| metadata.modified().ok()),
+        );
+        let created = span(
+            metadata
+                .iter()
+                .filter_map(|metadata| metadata.created().ok()),
+        );
+        let header =
+            HStack::new()
+                .width(Size::fill())
+                .spacing(6.0)
+                .child(
+                    rect()
+                        .width(Size::px(44.0))
+                        .height(Size::px(44.0))
+                        .center()
+                        .child(Image::system(Symbol::Document).size(32.0)),
+                )
+                .child(
+                    VStack::new()
+                        .width(Size::flex(1.0))
+                        .spacing(2.0)
+                        .cross_align(Alignment::Start)
+                        .child(
+                            HStack::new()
+                                .width(Size::fill())
+                                .child(rect().width(Size::flex(1.0)).child(
+                                    Text::new(tr!("items-count", count = count)).font(HEADLINE),
+                                ))
+                                .child(Text::new(header_size).font(BODY)),
+                        )
+                        .child(
+                            Text::new(modified.clone())
+                                .font(SUBHEADLINE)
+                                .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
+                        ),
+                );
+        let general = VStack::new()
+            .spacing(2.0)
+            .cross_align(Alignment::Start)
+            .child(row(tr!("info-kind"), kind))
+            .child(row(tr!("info-size"), size))
+            .maybe_child(shared.map(|shared| row(tr!("info-where"), shared)))
+            .child(row(tr!("info-created"), created))
+            .child(row(tr!("info-modified"), modified));
+        ScrollView::new().expanded().child(
+            VStack::new()
+                .width(Size::fill())
+                .padding(8.0)
+                .spacing(8.0)
+                .cross_align(Alignment::Start)
+                .child(header)
+                .child(Divider::new())
+                .child(
+                    DisclosureGroup::new(tr!("info-general"))
+                        .expanded(true)
+                        .child(general),
+                )
+                .child(Divider::new())
+                .child(
+                    DisclosureGroup::new(tr!("info-name-extension"))
+                        .child(Text::new(tr!("items-count", count = count))),
+                ),
+        )
     }
 }

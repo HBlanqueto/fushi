@@ -22,14 +22,14 @@ use bk::views::table::SortOrder;
 use torin::prelude::Content;
 
 use crate::folder::{self, Item};
-use crate::info::Info;
+use crate::info::{Info, Summary};
 use crate::localize::tr;
 use crate::menus::*;
 use crate::ops::{self, Change, Refusal, Rename, Step};
 use crate::places::{Place, PlaceKind};
 use crate::platform::{App, Show, ShowRequest, trash};
-use crate::settings::{NEW_WINDOW_TARGETS, Preferences};
 use crate::quick_look;
+use crate::settings::{NEW_WINDOW_TARGETS, Preferences};
 use crate::views::ViewMode;
 use crate::{ID, bars, platform, sidebar, toolbar, views};
 
@@ -379,7 +379,7 @@ impl Component for FinderWindow {
                 .filter_map(|&index| items.peek().get(index).cloned())
                 .collect();
             for item in chosen {
-                if item.is_dir {
+                if item.is_dir && !platform::is_package(&item.path) {
                     let mut history = history;
                     history.write().push(item.path);
                 } else if item
@@ -496,6 +496,21 @@ impl Component for FinderWindow {
                 _ if id == GET_INFO.id => files.get_info(&open_window),
                 _ if id == QUICK_LOOK.id => menu_quick_look(),
                 _ if id == COMPRESS.id => files.compress(),
+                _ if id == GET_SUMMARY_INFO.id => {
+                    let selected = files.selected();
+                    if !selected.is_empty() {
+                        open_window.open_value(Summary(selected));
+                    }
+                }
+                _ if id == SHOW_PACKAGE_CONTENTS.id => {
+                    let package = files
+                        .selected()
+                        .into_iter()
+                        .find(|path| platform::is_package(path));
+                    if let Some(package) = package {
+                        history.write().push(package);
+                    }
+                }
                 _ if id == OPEN_IN_NEW_WINDOW.id => files.open_in_windows(&open_window),
                 _ if id == OPEN_AND_CLOSE.id => {
                     files.open_in_windows(&open_window);
@@ -623,6 +638,7 @@ impl Component for FinderWindow {
         );
         use_menu_enabled(DUPLICATE.id, writable);
         use_menu_enabled(COMPRESS.id, writable && real_folder);
+        use_menu_enabled(GET_SUMMARY_INFO.id, has_selection);
         use_menu_label(
             COMPRESS.id,
             tr!(
@@ -799,9 +815,9 @@ impl Component for FinderWindow {
                     .on_key_down({
                         let toggle_quick_look = toggle_quick_look.clone();
                         move |event: Event<KeyboardEventData>| {
-                            let plain = !event.modifiers.intersects(
-                                Modifiers::META | Modifiers::CONTROL | Modifiers::ALT,
-                            );
+                            let plain = !event
+                                .modifiers
+                                .intersects(Modifiers::META | Modifiers::CONTROL | Modifiers::ALT);
                             let typing = files.renaming.peek().is_some();
                             if matches!(&event.key, Key::Character(typed) if typed == " ")
                                 && plain

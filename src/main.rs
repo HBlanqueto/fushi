@@ -8,8 +8,8 @@ mod localize;
 mod menus;
 mod ops;
 mod places;
-mod quick_look;
 mod platform;
+mod quick_look;
 mod settings;
 mod sidebar;
 mod toolbar;
@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 use bk::app::{Instance, Launch, Settings, WindowGroup, launch};
 use bk::prelude::*;
 
-use crate::info::{Info, InfoWindow};
+use crate::info::{Info, InfoWindow, Summary, SummaryWindow};
 use crate::settings::SettingsView;
 use crate::window::{FinderWindow, Open};
 
@@ -70,9 +70,19 @@ fn main() -> Result<(), RunError> {
             .options(|window| window.size((265, 600))),
         )
         .scene(
-            WindowGroup::for_value(quick_look::ID, localize::tr!("quick-look"), |_: quick_look::QuickLook| {
-                quick_look::QuickLookPanel
-            })
+            WindowGroup::for_value(
+                "summary",
+                localize::tr!("get-summary-info"),
+                |summary: Summary| SummaryWindow(summary.0),
+            )
+            .options(|window| window.size((265, 600))),
+        )
+        .scene(
+            WindowGroup::for_value(
+                quick_look::ID,
+                localize::tr!("quick-look"),
+                |_: quick_look::QuickLook| quick_look::QuickLookPanel,
+            )
             // docs/finder-behavior/quick-look.md: the generic layout's panel.
             .options(|window| window.size((594, 328))),
         )

@@ -704,3 +704,8 @@ pub fn watch(
         changed(if theme_changed { folders.clone() } else { dirs });
     })
 }
+
+/// Linux has no bundles that a file manager shows as one item.
+pub fn is_package(_path: &Path) -> bool {
+    false
+}
