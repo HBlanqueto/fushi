@@ -128,7 +128,7 @@ fn view_items(mode: ViewMode) -> Vec<MenuItem> {
     vec![
         item(AS_ICONS, Some(ViewMode::Icons)),
         item(AS_LIST, Some(ViewMode::List)),
-        item(AS_COLUMNS, None),
+        item(AS_COLUMNS, Some(ViewMode::Columns)),
         item(AS_GALLERY, None),
     ]
 }
@@ -137,6 +137,7 @@ fn view_menu(mode: ViewMode, on_action: Callback<String, ()>) -> MenuButton {
     let symbol = match mode {
         ViewMode::Icons => Symbol::SquareGrid,
         ViewMode::List => Symbol::ListBullet,
+        ViewMode::Columns => Symbol::RectangleSplit3x1,
     };
     MenuButton::system_image(tr!("view"), symbol, view_items(mode))
         .menu_indicator(Visibility::Visible)

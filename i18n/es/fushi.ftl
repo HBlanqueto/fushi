@@ -191,3 +191,28 @@ paste-into-itself = No puedes pegar “{ $name }” en esta ubicación porque un
 original-missing = El alias “{ $name }” no se puede abrir porque no se encuentra el elemento original.
 # A drive without a label, named by its size: "Volumen de 16 GB".
 volume-size = Volumen de { $size }
+
+# List view: a folder's size.
+no-size = --
+# List view dates: NSDateFormatter's medium date and short time, relative (es_MX); the gap before am is U+202F.
+time-am = { $hour }:{ $minute } am
+time-pm = { $hour }:{ $minute } pm
+today-at = hoy, { $time }
+yesterday-at = ayer, { $time }
+date-at = { $day } { $month ->
+        [1] ene
+        [2] feb
+        [3] mar
+        [4] abr
+        [5] may
+        [6] jun
+        [7] jul
+        [8] ago
+        [9] sep
+        [10] oct
+        [11] nov
+       *[12] dic
+    } { $year }, { $time }
+# Column view preview.
+kind-and-size = { $kind } - { $size }
+modified-at = Modificación { $date }

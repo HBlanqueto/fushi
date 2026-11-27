@@ -10,6 +10,7 @@ use bk::pasteboard::Pasteboard;
 use bk::prelude::*;
 use bk::views::feedback::Alert;
 use bk::views::navigation::History;
+use bk::views::table::SortOrder;
 use torin::prelude::Content;
 
 use crate::folder::{self, Item};
@@ -70,6 +71,13 @@ impl Component for FinderWindow {
         let show_hidden = use_state(|| false);
         let mode = use_state(|| ViewMode::Icons);
         let selection = use_state(Vec::<usize>::new);
+        let column_path = use_state(Vec::<usize>::new);
+        let sort_order = use_state(|| {
+            Some(SortOrder {
+                column: views::NAME,
+                ascending: true,
+            })
+        });
         let sidebar_shown = use_state(|| true);
         let path_bar_shown = use_state(|| true);
         let status_bar_shown = use_state(|| false);
@@ -81,10 +89,38 @@ impl Component for FinderWindow {
             revision.read();
             let mut items =
                 folder::list(history.read().current(), *show_hidden.read()).unwrap_or_default();
-            if preferences.read().folders_on_top {
+            views::sort(&mut items, *sort_order.read());
+            let by_name = sort_order
+                .read()
+                .is_none_or(|order| order.column == views::NAME);
+            if preferences.read().folders_on_top && by_name {
                 items.sort_by_key(|item| !item.is_dir);
             }
             items
+        });
+        use_side_effect(move || {
+            items.read();
+            let mut column_path = column_path;
+            column_path.set(Vec::new());
+        });
+        use_side_effect(move || {
+            sort_order.read();
+            let mut selection = selection;
+            selection.set(Vec::new());
+        });
+        // The browser chooses by path; an item of the first column is the window's selection, as the other views'.
+        use_side_effect(move || {
+            let path = column_path.read().clone();
+            let mut selection = selection;
+            if *mode.peek() == ViewMode::Columns {
+                selection.set(if path.len() == 1 { path } else { Vec::new() });
+            }
+        });
+        use_side_effect(move || {
+            mode.read();
+            let (mut selection, mut column_path) = (selection, column_path);
+            selection.set(Vec::new());
+            column_path.set(Vec::new());
         });
         let current = history.read().current().clone();
         let recent_folders = use_app_storage("recent_folders", Vec::<PathBuf>::new());
@@ -176,6 +212,11 @@ impl Component for FinderWindow {
             match id {
                 _ if id == AS_ICONS.id => mode.set(ViewMode::Icons),
                 _ if id == AS_LIST.id => mode.set(ViewMode::List),
+                _ if id == AS_COLUMNS.id => mode.set(ViewMode::Columns),
+                _ if views::sort_for(id).is_some() => {
+                    let mut sort_order = sort_order;
+                    sort_order.set(views::sort_for(id));
+                }
                 _ if id == TOGGLE_SIDEBAR.id => sidebar_shown.toggle(),
                 _ if id == TOGGLE_PATH_BAR.id => path_bar_shown.toggle(),
                 _ if id == TOGGLE_STATUS_BAR.id => status_bar_shown.toggle(),
@@ -349,6 +390,17 @@ impl Component for FinderWindow {
         }
         use_menu_checked(AS_ICONS.id, *mode.read() == ViewMode::Icons);
         use_menu_checked(AS_LIST.id, *mode.read() == ViewMode::List);
+        use_menu_enabled(AS_COLUMNS.id, true);
+        use_menu_checked(AS_COLUMNS.id, *mode.read() == ViewMode::Columns);
+        for (action, order) in views::SORT_MENU {
+            use_menu_enabled(action.id, true);
+            use_menu_checked(
+                action.id,
+                sort_order
+                    .read()
+                    .is_some_and(|sorted| sorted.column == order.column),
+            );
+        }
         use_menu_label(
             TOGGLE_SIDEBAR.id,
             if *sidebar_shown.read() {
@@ -389,8 +441,12 @@ impl Component for FinderWindow {
             &items.read(),
             selection,
             open_rows,
+            on_action.clone(),
             rename,
             Callback::new(move |index| files.start_renaming_at(index)),
+            *icon_size.read(),
+            sort_order,
+            column_path,
         );
 
         let detail = VStack::new()

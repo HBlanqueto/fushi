@@ -10,9 +10,10 @@ thread_local! {
     static CACHE: RefCell<HashMap<(PathBuf, u32), Option<Bytes>>> = RefCell::new(HashMap::new());
 }
 
-// Icons are drawn at twice their size so they stay sharp on a Retina or 2x display.
+// Icons are drawn at twice their size so they stay sharp on a Retina or 2x display; the next power of
+// two keeps the icon size slider from caching a picture per pixel.
 pub fn icon(path: &Path, size: f32) -> Option<Bytes> {
-    let pixels = (size * 2.0) as u32;
+    let pixels = ((size * 2.0).ceil() as u32).next_power_of_two();
     CACHE.with(|cache| {
         cache
             .borrow_mut()

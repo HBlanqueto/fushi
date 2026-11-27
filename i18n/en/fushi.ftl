@@ -191,3 +191,28 @@ paste-into-itself = You can’t paste “{ $name }” at this location because y
 original-missing = The alias “{ $name }” can’t be opened because the original item can’t be found.
 # A drive without a label, named by its size as GNOME and Finder do: "16 GB Volume".
 volume-size = { $size } Volume
+
+# List view: a folder's size.
+no-size = --
+# List view dates: NSDateFormatter's medium date and short time, relative (en_US); the gap before AM is U+202F.
+time-am = { $hour }:{ $minute } AM
+time-pm = { $hour }:{ $minute } PM
+today-at = Today at { $time }
+yesterday-at = Yesterday at { $time }
+date-at = { $month ->
+        [1] Jan
+        [2] Feb
+        [3] Mar
+        [4] Apr
+        [5] May
+        [6] Jun
+        [7] Jul
+        [8] Aug
+        [9] Sep
+        [10] Oct
+        [11] Nov
+       *[12] Dec
+    } { $day }, { $year } at { $time }
+# Column view preview.
+kind-and-size = { $kind } - { $size }
+modified-at = Modified { $date }
