@@ -432,9 +432,10 @@ Dolphin uses Qt's `QMimeDatabase`, which reads the same database
   `ShowItems` opens the parent and selects. `ShowItemProperties` opens Get Info.
 - A non-empty `StartupId` is the activation token for the new window.
 - Ship the D-Bus service file of section 14, so a call starts Fushi.
-- **Today.** `src/platform/file_manager1.rs` serves it once the window calls
-  `platform::serve_file_manager`. `data/org.freedesktop.FileManager1.service`
-  has no `SystemdService` until BK can start without a window.
+- **Today.** `src/main.rs` serves it before any window opens, and each call goes
+  through BK's `Instance::open` to the window's `on_open_url`, as a second
+  `fushi` does. `data/org.freedesktop.FileManager1.service` starts plain `fushi`
+  until the windowless start is checked on Linux.
 - **BK.** The server stays in Fushi. The client
   (`NSWorkspace.activateFileViewerSelecting`, one `ShowItems` call) goes into
   BK.
@@ -722,9 +723,9 @@ single instance) covers both start-up needs.
 - **Start without a window.** With `--gapplication-service`, `run` opens no
   window until a request asks, and quits 10 s after the last window closes.
 - **Not on yet.** `DBusActivatable=true`, `org.malaysia.Fushi.service` and the
-  flag in `org.freedesktop.FileManager1.service` wait for two things: a check in
-  a Linux session, and a FileManager1 server that starts before any window
-  (today the window starts it).
+  flag in `org.freedesktop.FileManager1.service` wait for a check in a Linux
+  session. With `DBusActivatable=true` launchers skip `Exec`
+  ([de-dbus]), so a broken D-Bus start would leave Fushi unable to start.
 
 **Later.** Nautilus also serves `org.freedesktop.impl.portal.FileChooser` at
 `/org/freedesktop/portal/desktop` on its own name ([N-portal]). Malaysia's own

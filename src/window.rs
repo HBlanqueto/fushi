@@ -5,8 +5,7 @@ use std::io;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{OnceLock, mpsc};
+use std::sync::mpsc;
 
 use bk::app::{
     COPY, OpenWindowAction, PASTE, REDO, SELECT_ALL, UNDO, use_defaults, use_menu_action,
@@ -276,24 +275,7 @@ impl Component for FinderWindow {
             }
         });
         let open_window = use_open_window();
-        let requested = use_published(None, |publisher| {
-            static SERVING: OnceLock<()> = OnceLock::new();
-            if SERVING.set(()).is_ok() {
-                let count = AtomicU64::new(0);
-                // A count keeps two equal requests apart: the publisher only passes changes.
-                let _ = platform::serve_file_manager(move |request| {
-                    publisher.send(Some((count.fetch_add(1, Ordering::Relaxed), request)));
-                });
-            }
-        });
-        let shower = open_window.clone();
-        use_side_effect(move || {
-            let request = requested.read().clone();
-            if let Some((_, request)) = request {
-                files.show(request, &shower);
-            }
-        });
-        // A second `fushi <path>`, and `Application.Open`, hand their files over through BK's `launch`.
+        // A second `fushi <path>`, FileManager1 and `Application.Open` hand their files over through BK's `launch`.
         use_hook(|| {
             if let Some(instance) = crate::INSTANCE.get() {
                 instance.listen();
@@ -301,17 +283,7 @@ impl Component for FinderWindow {
         });
         let opener = open_window.clone();
         let opened = move |url: OpenedUrl| {
-            if let OpenedUrl::File(path) = url {
-                let show = if path.is_dir() {
-                    Show::Folders
-                } else {
-                    Show::Items
-                };
-                let request = ShowRequest {
-                    show,
-                    paths: vec![path],
-                    startup_id: String::new(),
-                };
+            if let Some(request) = ShowRequest::from_opened(url) {
                 files.show(request, &opener);
             }
         };

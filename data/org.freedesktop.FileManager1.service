@@ -1,6 +1,7 @@
 # Installed as /usr/share/dbus-1/services/org.freedesktop.FileManager1.service: a ShowItems call starts Fushi,
-# which owns the name once the window calls platform::serve_file_manager. Only one package may ship this path.
-# No SystemdService and no --gapplication-service yet: BK cannot start without a window (docs/linux-integration.md, section 14).
+# whose main owns the name before any window opens. Only one package may ship this path.
+# No --gapplication-service yet: the windowless start is unchecked in a Linux session, so Fushi starts with its window
+# (docs/linux-integration.md, section 14).
 [D-BUS Service]
 Name=org.freedesktop.FileManager1
 Exec=/usr/bin/fushi

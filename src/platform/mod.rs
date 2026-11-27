@@ -66,8 +66,6 @@ pub enum Show {
     /// Open each item's folder with the item selected.
     Items,
     /// Open Get Info for each item.
-    // Only the Linux D-Bus server asks for it; macOS serves no FileManager1.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
     ItemProperties,
 }
 
@@ -77,4 +75,88 @@ pub struct ShowRequest {
     pub paths: Vec<PathBuf>,
     /// The xdg-activation token for the new window; may be empty.
     pub startup_id: String,
+}
+
+// Fushi's own schemes carry ShowItems and ShowItemProperties through BK's `Open` path; ShowFolders needs none.
+const ITEMS: &str = "x-fushi-show-items:";
+const ITEM_PROPERTIES: &str = "x-fushi-show-item-properties:";
+
+impl ShowRequest {
+    /// The request as the URIs `Instance::open` takes: one per folder, or one holding every item (space-separated
+    /// file URIs, which escape spaces), so the items keep sharing one window.
+    pub fn uris(&self) -> Vec<String> {
+        let uris = self.paths.iter().map(|path| bk::portal::file_uri(path));
+        match self.show {
+            Show::Folders => uris.collect(),
+            Show::Items => vec![format!("{ITEMS}{}", uris.collect::<Vec<_>>().join(" "))],
+            Show::ItemProperties => vec![format!(
+                "{ITEM_PROPERTIES}{}",
+                uris.collect::<Vec<_>>().join(" ")
+            )],
+        }
+    }
+
+    /// What `on_open_url` hands over: a folder opens, a file is selected in its folder, Fushi's schemes come back.
+    pub fn from_opened(url: bk::prelude::OpenedUrl) -> Option<Self> {
+        let (show, paths) = match url {
+            bk::prelude::OpenedUrl::File(path) if path.is_dir() => (Show::Folders, vec![path]),
+            bk::prelude::OpenedUrl::File(path) => (Show::Items, vec![path]),
+            bk::prelude::OpenedUrl::Other(text) => {
+                let (show, uris) = [
+                    (Show::Items, ITEMS),
+                    (Show::ItemProperties, ITEM_PROPERTIES),
+                ]
+                .into_iter()
+                .find_map(|(show, scheme)| Some((show, text.strip_prefix(scheme)?.to_owned())))?;
+                (
+                    show,
+                    uris.split(' ').filter_map(bk::portal::file_path).collect(),
+                )
+            }
+        };
+        (!paths.is_empty()).then(|| Self {
+            show,
+            paths,
+            startup_id: String::new(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bk::prelude::OpenedUrl;
+
+    #[test]
+    fn show_requests_survive_the_open_path() {
+        let items = ShowRequest {
+            show: Show::Items,
+            paths: vec![PathBuf::from("/tmp/a b.txt"), PathBuf::from("/tmp/c")],
+            startup_id: "token".into(),
+        };
+        let [uri] = &items.uris()[..] else { panic!() };
+        let back = ShowRequest::from_opened(OpenedUrl::Other(uri.clone())).unwrap();
+        assert_eq!((back.show, back.paths), (Show::Items, items.paths.clone()));
+        let properties = ShowRequest {
+            show: Show::ItemProperties,
+            ..items.clone()
+        };
+        let back = ShowRequest::from_opened(OpenedUrl::Other(properties.uris().remove(0))).unwrap();
+        assert_eq!(back.show, Show::ItemProperties);
+        let folders = ShowRequest {
+            show: Show::Folders,
+            ..items
+        };
+        assert_eq!(folders.uris(), ["file:///tmp/a%20b.txt", "file:///tmp/c"]);
+        let folder = ShowRequest::from_opened(OpenedUrl::File(std::env::temp_dir())).unwrap();
+        assert_eq!(folder.show, Show::Folders);
+        assert_eq!(
+            ShowRequest::from_opened(OpenedUrl::Other("mailto:ana@example.org".into())),
+            None
+        );
+        assert_eq!(
+            ShowRequest::from_opened(OpenedUrl::Other(ITEMS.into())),
+            None
+        );
+    }
 }

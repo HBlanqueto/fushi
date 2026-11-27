@@ -33,6 +33,12 @@ fn main() -> Result<(), RunError> {
     match launch(ID) {
         Ok(Launch::Forwarded) => return Ok(()),
         Ok(Launch::Primary(instance)) => {
+            // Served before any window, so the bus can start Fushi for a FileManager1 call.
+            let opener = instance.clone();
+            let _ = platform::serve_file_manager(move |request| {
+                let token = Some(request.startup_id.clone()).filter(|token| !token.is_empty());
+                opener.open(request.uris(), token);
+            });
             let _ = INSTANCE.set(instance);
         }
         // Without a session bus Fushi runs as a process of its own.

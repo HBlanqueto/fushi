@@ -1,4 +1,4 @@
-# No DBusActivatable=true: BK cannot start without a window yet, so org.malaysia.Fushi has no D-Bus service file; org.freedesktop.FileManager1.service starts Fushi for FileManager1 calls.
+# No DBusActivatable=true: launchers would then skip Exec (Desktop Entry spec, D-Bus Activation), and the D-Bus start is unchecked in a Linux session; Exec plus BK's launch already keep one process.
 [Desktop Entry]
 Type=Application
 Version=1.5
