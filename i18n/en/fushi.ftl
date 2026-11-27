@@ -266,9 +266,6 @@ access-none = You have no access
 account-me = { $name } (Me)
 account-everyone = everyone
 path-separator = {" ▸ "}
-conflict-copying = An item named “{ $name }” already exists in this location. Do you want to replace it with the one you’re copying?
-conflict-folder = A folder named “{ $name }” already exists in this location. Do you want to replace it with the one you’re copying?
-conflict-moving = An item named “{ $name }” already exists in this location. Do you want to replace it with the one you’re moving?
 replace = Replace
 stop = Stop
 keep-both = Keep Both
@@ -293,3 +290,58 @@ group-documents = Documents
 group-images = Images
 group-movies = Movies
 group-music = Music
+conflict-item = { $age ->
+    [newer] { $extension ->
+        [none] { $moving ->
+            [yes] A newer item named “{ $name }” already exists in this location. Do you want to replace it with the older one you’re moving?
+           *[no] A newer item named “{ $name }” already exists in this location. Do you want to replace it with the older one you’re copying?
+        }
+       *[other] { $moving ->
+            [yes] A newer item named “{ $name }” with extension “{ $extension }” already exists in this location. Do you want to replace it with the older one you’re moving?
+           *[no] A newer item named “{ $name }” with extension “{ $extension }” already exists in this location. Do you want to replace it with the older one you’re copying?
+        }
+    }
+    [older] { $extension ->
+        [none] { $moving ->
+            [yes] An older item named “{ $name }” already exists in this location. Do you want to replace it with the newer one you’re moving?
+           *[no] An older item named “{ $name }” already exists in this location. Do you want to replace it with the newer one you’re copying?
+        }
+       *[other] { $moving ->
+            [yes] An older item named “{ $name }” with extension “{ $extension }” already exists in this location. Do you want to replace it with the newer one you’re moving?
+           *[no] An older item named “{ $name }” with extension “{ $extension }” already exists in this location. Do you want to replace it with the newer one you’re copying?
+        }
+    }
+   *[same] { $moving ->
+        [yes] An item named “{ $name }” already exists in this location. Do you want to replace it with the one you’re moving?
+       *[no] An item named “{ $name }” already exists in this location. Do you want to replace it with the one you’re copying?
+    }
+}
+conflict-folder = { $age ->
+    [newer] { $merge ->
+        [yes] A newer folder named “{ $name }” already exists in this location. Do you want to merge or replace it with the older one you’re copying?
+       *[no] A newer folder named “{ $name }” already exists in this location. Do you want to replace it with the older one you’re copying?
+    }
+    [older] { $merge ->
+        [yes] An older folder named “{ $name }” already exists in this location. Do you want to merge or replace it with the newer one you’re copying?
+       *[no] An older folder named “{ $name }” already exists in this location. Do you want to replace it with the newer one you’re copying?
+    }
+   *[same] { $merge ->
+        [yes] A folder named “{ $name }” already exists in this location. Do you want to merge or replace it with the one you’re copying?
+       *[no] A folder named “{ $name }” already exists in this location. Do you want to replace it with the one you’re copying?
+    }
+}
+merge = Merge
+delete-question = { $count ->
+    [one] Are you sure you want to delete “{ $name }”?
+   *[other] Are you sure you want to delete the { $count } selected items?
+}
+delete-warning = { $count ->
+    [one] This item will be deleted immediately. You can’t undo this action.
+   *[other] { $count } items will be deleted immediately. You can’t undo this action.
+}
+delete-button = Delete
+paste-items-exactly = { $count ->
+    [one] Paste Item Exactly
+   *[other] Paste { $count } Items Exactly
+}
+open-in-new-window = Open in New Window

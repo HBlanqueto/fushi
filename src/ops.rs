@@ -104,6 +104,30 @@ pub fn copy_item(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// What a Finder merge of folder `from` into folder `into` copies: the items `into` lacks, looking inside the folders
+/// both hold; `None` when a file both hold differs in size or date, where Finder offers only Stop or Replace
+/// (https://support.apple.com/guide/mac-help/organize-files-with-folders-mh26885/mac).
+pub fn merge_plan(from: &Path, into: &Path) -> Option<Vec<(PathBuf, PathBuf)>> {
+    let mut plan = Vec::new();
+    for entry in fs::read_dir(from).ok()? {
+        let entry = entry.ok()?;
+        let (source, target) = (entry.path(), into.join(entry.file_name()));
+        let theirs = fs::symlink_metadata(&source).ok()?;
+        match fs::symlink_metadata(&target) {
+            Err(_) => plan.push((source, target)),
+            Ok(ours) if ours.is_dir() && theirs.is_dir() && !ours.is_symlink() => {
+                plan.extend(merge_plan(&source, &target)?)
+            }
+            Ok(ours)
+                if ours.is_dir() == theirs.is_dir()
+                    && ours.len() == theirs.len()
+                    && ours.modified().ok() == theirs.modified().ok() => {}
+            Ok(_) => return None,
+        }
+    }
+    Some(plan)
+}
+
 pub fn remove_item(path: &Path) -> io::Result<()> {
     if fs::symlink_metadata(path)?.is_dir() {
         fs::remove_dir_all(path)
@@ -377,6 +401,23 @@ mod tests {
         );
         let (left, _) = failed.unwrap();
         assert_eq!(left.changes, step.changes[..1]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn merge_plan_copies_what_is_missing_and_refuses_different_files() {
+        let dir = scratch("merge");
+        fs::create_dir_all(dir.join("from/sub")).unwrap();
+        fs::create_dir_all(dir.join("into/sub")).unwrap();
+        fs::write(dir.join("from/sub/new.txt"), "n").unwrap();
+        fs::write(dir.join("from/same.txt"), "s").unwrap();
+        copy_item(&dir.join("from/same.txt"), &dir.join("into/same.txt")).unwrap();
+        assert_eq!(
+            merge_plan(&dir.join("from"), &dir.join("into")).unwrap(),
+            vec![(dir.join("from/sub/new.txt"), dir.join("into/sub/new.txt"))]
+        );
+        fs::write(dir.join("into/same.txt"), "changed").unwrap();
+        assert_eq!(merge_plan(&dir.join("from"), &dir.join("into")), None);
         fs::remove_dir_all(dir).unwrap();
     }
 

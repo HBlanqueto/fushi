@@ -21,7 +21,7 @@ use bk::prelude::*;
 
 use crate::info::{Info, InfoWindow};
 use crate::settings::SettingsView;
-use crate::window::FinderWindow;
+use crate::window::{FinderWindow, Open};
 
 const ID: &str = "org.malaysia.Fushi";
 
@@ -45,12 +45,20 @@ fn main() -> Result<(), RunError> {
         Err(_) => {}
     }
     Application::new(ID)
-        .window("Fushi", || FinderWindow)
+        .window("Fushi", || FinderWindow(None))
         .options(|window| {
             window
                 .size((920, 436))
                 .window_style(WindowStyle::HiddenTitleBar)
         })
+        .scene(
+            WindowGroup::for_value("folder", "Fushi", |open: Open| FinderWindow(Some(open)))
+                .options(|window| {
+                    window
+                        .size((920, 436))
+                        .window_style(WindowStyle::HiddenTitleBar)
+                }),
+        )
         .scene(Settings::new(|| SettingsView).options(|window| window.size((377, 527))))
         .scene(
             WindowGroup::for_value("info", localize::tr!("get-info"), |info: Info| {

@@ -91,10 +91,9 @@ pub const CLEAN_UP_BY_NAME: Action =
     Action::new("clean-up-name", || tr!("name")).shortcut(keys(OPTION_COMMAND, '1'));
 pub const CLEAN_UP_BY_KIND: Action =
     Action::new("clean-up-kind", || tr!("kind")).shortcut(keys(OPTION_COMMAND, '2'));
-pub const CLEAN_UP_BY_MODIFIED: Action = Action::new("clean-up-modified", || tr!("date-modified"))
-    .shortcut(keys(OPTION_COMMAND, '5'));
-pub const CLEAN_UP_BY_CREATED: Action =
-    Action::new("clean-up-created", || tr!("date-created"));
+pub const CLEAN_UP_BY_MODIFIED: Action =
+    Action::new("clean-up-modified", || tr!("date-modified")).shortcut(keys(OPTION_COMMAND, '5'));
+pub const CLEAN_UP_BY_CREATED: Action = Action::new("clean-up-created", || tr!("date-created"));
 pub const CLEAN_UP_BY_SIZE: Action =
     Action::new("clean-up-size", || tr!("size")).shortcut(keys(OPTION_COMMAND, '6'));
 pub const CLEAN_UP_BY_TAGS: Action =
@@ -220,6 +219,10 @@ pub const ENCLOSING_FOLDER_NEW_WINDOW: Action = Action::new("enclosing-folder-ne
 })
 .shortcut(named(CONTROL_COMMAND, NamedKey::ArrowUp));
 
+/// Finder's Open in New Window, the Option alternate of the folder menu's first item (docs/finder-behavior/context-menus.md).
+pub const OPEN_IN_NEW_WINDOW: Action =
+    Action::new("open-in-new-window", || tr!("open-in-new-window"));
+
 fn alternate(action: Action, enabled: bool) -> MenuItem {
     action.item(enabled).with_alternate(true)
 }
@@ -334,8 +337,8 @@ pub fn commands() -> Commands {
                     .map(|action| action.item(false))
                     .collect(),
                 )
-                    .with_id(CLEAN_UP_BY)
-                    .with_enabled(false),
+                .with_id(CLEAN_UP_BY)
+                .with_enabled(false),
                 separator(),
                 TOGGLE_TAB_BAR.item(false),
                 SHOW_ALL_TABS.item(false),

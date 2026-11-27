@@ -263,9 +263,6 @@ access-none = No tienes acceso
 account-me = { $name } (Yo)
 account-everyone = everyone
 path-separator = {" ▸ "}
-conflict-copying = Ya existe un elemento llamado “{ $name }” en esta ubicación. ¿Quieres reemplazarlo por el que estás copiando?
-conflict-folder = Ya existe una carpeta denominada “{ $name }” en esta ubicación. ¿Quieres reemplazarla por la que estás copiando?
-conflict-moving = Ya existe un elemento denominado “{ $name }” en esta ubicación. ¿Quieres reemplazarlo por el que estás transfiriendo?
 replace = Reemplazar
 stop = Detener
 keep-both = Conservar ambos
@@ -290,3 +287,58 @@ group-documents = Documentos
 group-images = Imágenes
 group-movies = Videos
 group-music = Música
+conflict-item = { $age ->
+    [newer] { $extension ->
+        [none] { $moving ->
+            [yes] En esta ubicación ya existe un elemento más reciente denominado “{ $name }”. ¿Quieres reemplazarlo por el que estás transfiriendo?
+           *[no] En esta ubicación ya existe un elemento más reciente denominado “{ $name }”. ¿Quieres reemplazarlo por el que estás copiando?
+        }
+       *[other] { $moving ->
+            [yes] En esta ubicación ya existe un elemento más reciente denominado “{ $name }” con la extensión “{ $extension }”. ¿Quieres reemplazarlo por el que estás transfiriendo?
+           *[no] En esta ubicación ya existe un elemento más reciente denominado “{ $name }” con la extensión “{ $extension }”. ¿Quieres reemplazarlo por el que estás copiando?
+        }
+    }
+    [older] { $extension ->
+        [none] { $moving ->
+            [yes] En esta ubicación ya existe un elemento más antiguo denominado “{ $name }”. ¿Quieres reemplazarlo por el que estás transfiriendo?
+           *[no] En esta ubicación ya existe un elemento más antiguo denominado “{ $name }”. ¿Quieres reemplazarlo por el que estás copiando?
+        }
+       *[other] { $moving ->
+            [yes] En esta ubicación ya existe un elemento más antiguo denominado “{ $name }” con la extensión “{ $extension }”. ¿Quieres reemplazarlo por el que estás transfiriendo?
+           *[no] En esta ubicación ya existe un elemento más antiguo denominado “{ $name }” con la extensión “{ $extension }”. ¿Quieres reemplazarlo por el que estás copiando?
+        }
+    }
+   *[same] { $moving ->
+        [yes] Ya existe un elemento denominado “{ $name }” en esta ubicación. ¿Quieres reemplazarlo por el que estás transfiriendo?
+       *[no] Ya existe un elemento llamado “{ $name }” en esta ubicación. ¿Quieres reemplazarlo por el que estás copiando?
+    }
+}
+conflict-folder = { $age ->
+    [newer] { $merge ->
+        [yes] Ya existe una carpeta más reciente llamada “{ $name }” en esta ubicación. ¿Quieres asociarla o reemplazarla por la que estás copiando, que es más antigua?
+       *[no] Ya existe una carpeta más reciente llamada “{ $name }” en esta ubicación. ¿Quieres reemplazarla por la que estás copiando, que es más antigua?
+    }
+    [older] { $merge ->
+        [yes] Ya existe una carpeta más antigua denominada “{ $name }” en esta ubicación. ¿Quieres asociarla o reemplazarla por la que estás copiando, que es más nueva?
+       *[no] Ya existe una carpeta más antigua denominada “{ $name }” en esta ubicación. ¿Quieres reemplazarla por la que estás copiando, que es más nueva?
+    }
+   *[same] { $merge ->
+        [yes] Ya existe una carpeta denominada “{ $name }” en esta ubicación. ¿Quieres asociarla o reemplazarla por la que estás copiando?
+       *[no] Ya existe una carpeta denominada “{ $name }” en esta ubicación. ¿Quieres reemplazarla por la que estás copiando?
+    }
+}
+merge = Asociar
+delete-question = { $count ->
+    [one] ¿Quieres eliminar “{ $name }”?
+   *[other] ¿Quieres eliminar los { $count } elementos seleccionados?
+}
+delete-warning = { $count ->
+    [one] Este elemento se eliminará permanentemente. Esta acción no se puede deshacer.
+   *[other] { $count } elementos se eliminarán permanentemente. Esta acción no se puede deshacer.
+}
+delete-button = Eliminar
+paste-items-exactly = { $count ->
+    [one] Pegar elemento exactamente
+   *[other] Pegar { $count } elementos exactamente
+}
+open-in-new-window = Abrir en una ventana nueva

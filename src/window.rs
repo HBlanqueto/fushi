@@ -5,11 +5,12 @@ use std::io;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
 use bk::app::{
-    COPY, OpenWindowAction, PASTE, REDO, SELECT_ALL, UNDO, use_defaults, use_menu_action,
-    use_open_window, use_published,
+    COPY, OpenWindowAction, PASTE, REDO, SELECT_ALL, UNDO, use_defaults, use_dismiss_window,
+    use_menu_action, use_open_window, use_published,
 };
 use bk::main_menu::{use_menu_checked, use_menu_enabled, use_menu_label, use_submenu_items};
 use bk::menu::MenuItem;
@@ -41,14 +42,27 @@ fn home() -> PathBuf {
 }
 
 // The desktop entry starts Fushi with `%U`: a folder as a file:// URI or a path.
-fn launch_folder() -> Option<PathBuf> {
+fn launch_argument() -> Option<PathBuf> {
     let argument = std::env::args().nth(1)?;
     let path = bk::portal::file_path(&argument).unwrap_or_else(|| PathBuf::from(&argument));
-    path.is_dir().then_some(path)
+    std::path::absolute(path).ok()
 }
 
+// The first window shows the start's own folder; BK's launch hands the same folder over once more, which then only selects.
+static FIRST_WINDOW_OPENED: AtomicBool = AtomicBool::new(false);
+static LAUNCH_ARGUMENT_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// The folder a window opens on and the items it selects there: a value of the "folder" window group, as Finder opens a
+/// window per folder for a second `fushi`, FileManager1 and Open in New Window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Open {
+    pub folder: PathBuf,
+    pub select: Vec<PathBuf>,
+}
+
+/// A Finder window: on `Open`'s folder, or on the start's folder or the New Window setting's place.
 #[derive(PartialEq)]
-pub struct FinderWindow;
+pub struct FinderWindow(pub Option<Open>);
 
 impl Component for FinderWindow {
     fn render(&self) -> impl IntoElement {
@@ -66,8 +80,13 @@ impl Component for FinderWindow {
             places
         });
         let preferences = use_defaults::<Preferences>(ID);
+        let opened = self.0.clone();
         let start = use_hook(|| {
-            launch_folder()
+            let first = !FIRST_WINDOW_OPENED.swap(true, Ordering::Relaxed);
+            opened
+                .as_ref()
+                .map(|open| open.folder.clone())
+                .or_else(|| launch_argument().filter(|path| first && path.is_dir()))
                 .or_else(|| {
                     NEW_WINDOW_TARGETS
                         .get(preferences.peek().new_window_target)
@@ -194,11 +213,14 @@ impl Component for FinderWindow {
             selection.set(Vec::new());
             let mut expanded = expanded;
             expanded.set(HashSet::new());
-            let mut recent = recent_folders.peek().clone();
-            recent.retain(|folder| *folder != current);
-            recent.insert(0, current);
-            recent.truncate(RECENT_FOLDERS_KEPT);
-            recent_folders.set_if_modified(recent);
+            // Recents and the other places that are not folders stay out of Go ▸ Recent Folders.
+            if current.is_dir() {
+                let mut recent = recent_folders.peek().clone();
+                recent.retain(|folder| *folder != current);
+                recent.insert(0, current);
+                recent.truncate(RECENT_FOLDERS_KEPT);
+                recent_folders.set_if_modified(recent);
+            }
         });
         use_side_effect(move || {
             let chosen = place.read().clone();
@@ -211,7 +233,12 @@ impl Component for FinderWindow {
             revision,
             undo: use_state(Vec::new),
             redo: use_state(Vec::new),
-            reveal: use_state(|| None),
+            reveal: use_state(|| {
+                opened.map(|open| Reveal {
+                    paths: open.select,
+                    kept: None,
+                })
+            }),
             renaming: use_state(|| None),
             rename_text: use_state(String::new),
             prompt: use_state(|| Prompt::Notice(String::new(), String::new())),
@@ -280,6 +307,7 @@ impl Component for FinderWindow {
             }
         });
         let open_window = use_open_window();
+        let dismiss = use_dismiss_window();
         // A second `fushi <path>`, FileManager1 and `Application.Open` hand their files over through BK's `launch`.
         use_hook(|| {
             if let Some(instance) = crate::INSTANCE.get() {
@@ -329,7 +357,10 @@ impl Component for FinderWindow {
                 _ if id == AS_LIST.id => mode.set(ViewMode::List),
                 _ if id == AS_COLUMNS.id => mode.set(ViewMode::Columns),
                 _ if id == AS_GALLERY.id => mode.set(ViewMode::Gallery),
-                _ if id == USE_GROUPS.id || id == toolbar::GROUP_KIND || id == toolbar::GROUP_NONE => {
+                _ if id == USE_GROUPS.id
+                    || id == toolbar::GROUP_KIND
+                    || id == toolbar::GROUP_NONE =>
+                {
                     let mut grouped = grouped;
                     let on = match id {
                         _ if id == toolbar::GROUP_KIND => true,
@@ -405,6 +436,27 @@ impl Component for FinderWindow {
                     }
                 }
                 _ if id == GET_INFO.id => files.get_info(&open_window),
+                _ if id == OPEN_IN_NEW_WINDOW.id => files.open_in_windows(&open_window),
+                _ if id == OPEN_AND_CLOSE.id => {
+                    files.open_in_windows(&open_window);
+                    dismiss.dismiss();
+                }
+                _ if id == ENCLOSING_FOLDER_NEW_WINDOW.id => {
+                    let current = files.current();
+                    if let Some(parent) = current.parent().filter(|_| current.is_dir()) {
+                        open_window.open_value(Open {
+                            folder: parent.to_path_buf(),
+                            select: vec![current.clone()],
+                        });
+                    }
+                }
+                _ if id == DELETE_IMMEDIATELY.id => {
+                    let selected = files.selected();
+                    if !selected.is_empty() {
+                        files.alert(Prompt::DeleteImmediately(selected));
+                    }
+                }
+                _ if id == PASTE_EXACTLY.id => files.paste(false),
                 _ if id.starts_with(OPEN_WITH_APP) => {
                     let app = id[OPEN_WITH_APP.len()..]
                         .parse::<usize>()
@@ -553,6 +605,18 @@ impl Component for FinderWindow {
             .map_or(0, |paths| paths.len());
         use_menu_enabled(PASTE.id, pasteable > 0 && !in_trash && real_folder);
         use_menu_enabled(MOVE_ITEM_HERE.id, pasteable > 0 && !in_trash && real_folder);
+        // shortcut: Finder's Paste Exactly also keeps the owners, which needs an administrator; Fushi pastes as Paste does.
+        use_menu_enabled(PASTE_EXACTLY.id, pasteable > 0 && !in_trash && real_folder);
+        use_menu_label(
+            PASTE_EXACTLY.id,
+            tr!("paste-items-exactly", count = pasteable.max(1)),
+        );
+        use_menu_enabled(DELETE_IMMEDIATELY.id, has_selection && !editing);
+        use_menu_enabled(OPEN_AND_CLOSE.id, has_selection);
+        use_menu_enabled(
+            ENCLOSING_FOLDER_NEW_WINDOW.id,
+            real_folder && current.parent().is_some(),
+        );
         use_menu_label(
             MOVE_ITEM_HERE.id,
             tr!("move-items-here", count = pasteable.max(1)),
@@ -704,12 +768,14 @@ struct Reveal {
 enum Prompt {
     EmptyTrash(PathBuf),
     Notice(String, String),
-    /// A pasted or moved item's name is taken in the folder; `more` when other items are still to go.
+    /// A pasted or moved item's name is taken in the folder; `more` when other items are still to go, `merge` when
+    /// the folders can merge.
     Conflict {
-        name: String,
-        is_dir: bool,
+        message: String,
         more: bool,
+        merge: bool,
     },
+    DeleteImmediately(Vec<PathBuf>),
 }
 
 /// What to do with an item whose name the folder already has, as Finder's conflict alert offers.
@@ -718,6 +784,7 @@ enum Choice {
     Replace,
     KeepBoth,
     Skip,
+    Merge,
 }
 
 /// A Paste or Move Item Here under way: the items still to go, the changes so far, and a choice for every further conflict.
@@ -837,6 +904,15 @@ fn place(transfer: &mut Transfer, from: &Path, choice: Option<Choice>) -> io::Re
     match choice {
         Some(Choice::Skip) => Ok(()),
         _ if moving && here => Ok(()),
+        Some(Choice::Merge) => {
+            let plan = ops::merge_plan(from, &transfer.folder.join(&name))
+                .ok_or(io::ErrorKind::AlreadyExists)?;
+            for (source, target) in plan {
+                ops::copy_item(&source, &target)?;
+                transfer.changes.push(Change::Created(target));
+            }
+            Ok(())
+        }
         Some(Choice::Replace) => {
             let target = transfer.folder.join(&name);
             if from.starts_with(&target) {
@@ -865,6 +941,52 @@ fn place(transfer: &mut Transfer, from: &Path, choice: Option<Choice>) -> io::Re
             Ok(())
         }
     }
+}
+
+/// Whether Finder offers Merge for folder `from` against the folder of its name in `folder`: it holds items the other lacks
+/// and no file both hold differs.
+fn can_merge(from: &Path, folder: &Path) -> bool {
+    let Some(target) = from.file_name().map(|name| folder.join(name)) else {
+        return false;
+    };
+    let folders = [from, target.as_path()]
+        .iter()
+        .all(|path| fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()));
+    folders && ops::merge_plan(from, &target).is_some_and(|plan| !plan.is_empty())
+}
+
+/// Finder's conflict question: it names a newer or older item by the dates, the extension apart, and folders' merge.
+fn conflict_message(from: &Path, target: &Path, moving: bool, merge: bool) -> String {
+    let date = |path: &Path| {
+        fs::symlink_metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+    };
+    let age = match (date(target), date(from)) {
+        (Some(ours), Some(theirs)) if ours > theirs => "newer",
+        (Some(ours), Some(theirs)) if ours < theirs => "older",
+        _ => "same",
+    };
+    let Ok((name, is_dir)) = name_and_kind(from) else {
+        return String::new();
+    };
+    let folder = is_dir && !moving;
+    if folder {
+        let merge = if merge { "yes" } else { "no" };
+        return tr!("conflict-folder", name = name, age = age, merge = merge);
+    }
+    let (stem, extension) = match (age, ops::split_extension(&name, is_dir)) {
+        ("same", _) | (_, (_, "")) => (name.as_str(), "none"),
+        (_, split) => split,
+    };
+    let moving = if moving { "yes" } else { "no" };
+    tr!(
+        "conflict-item",
+        name = stem,
+        extension = extension,
+        age = age,
+        moving = moving
+    )
 }
 
 fn name_and_kind(path: &Path) -> io::Result<(String, bool)> {
@@ -926,22 +1048,35 @@ impl Files {
             Prompt::Notice(title, message) => Alert::new(title, message)
                 .confirm(tr!("ok"), |_| {})
                 .single_button(),
-            Prompt::Conflict { name, is_dir, more } => {
-                let moving = self
-                    .transfer
-                    .peek()
-                    .as_ref()
-                    .is_some_and(|transfer| transfer.moving);
-                let message = match (moving, is_dir) {
-                    (true, _) => tr!("conflict-moving", name = name),
-                    (false, true) => tr!("conflict-folder", name = name),
-                    (false, false) => tr!("conflict-copying", name = name),
-                };
+            Prompt::DeleteImmediately(paths) => {
+                let (count, name) = (
+                    paths.len(),
+                    paths
+                        .first()
+                        .map(|path| platform::display_name(path))
+                        .unwrap_or_default(),
+                );
+                Alert::new(
+                    tr!("delete-question", count = count, name = name),
+                    tr!("delete-warning", count = count),
+                )
+                .destructive()
+                .confirm(tr!("delete-button"), move |_| self.delete_now(&paths))
+            }
+            Prompt::Conflict {
+                message,
+                more,
+                merge,
+            } => {
                 let choose = move |choice: Option<Choice>| move |_| self.resume(choice);
                 let alert = Alert::new(message, "")
                     .confirm(tr!("replace"), choose(Some(Choice::Replace)))
-                    .add_button(tr!("keep-both"), choose(Some(Choice::KeepBoth)))
-                    .cancel(tr!("stop"), choose(None));
+                    .add_button(tr!("keep-both"), choose(Some(Choice::KeepBoth)));
+                let alert = match merge {
+                    true => alert.add_button(tr!("merge"), choose(Some(Choice::Merge))),
+                    false => alert,
+                }
+                .cancel(tr!("stop"), choose(None));
                 match more {
                     true => alert
                         .add_button(tr!("skip"), choose(Some(Choice::Skip)))
@@ -1158,27 +1293,41 @@ impl Files {
         }
     }
 
-    // shortcut: Finder opens a window per folder; the window that serves FileManager1 shows the first one, and the request's activation token is not used yet.
-    fn show(self, request: ShowRequest, open_window: &OpenWindowAction) {
+    /// FileManager1 and a second `fushi`: a window per folder, with the items selected, or their Info windows.
+    // shortcut: the request's activation token is not used yet.
+    pub fn show(self, request: ShowRequest, open_window: &OpenWindowAction) {
+        let opens = |path: &Path| {
+            launch_argument().as_deref() == Some(path)
+                && !LAUNCH_ARGUMENT_SHOWN.swap(true, Ordering::Relaxed)
+        };
         match request.show {
             Show::Folders => {
-                if let Some(folder) = request.paths.into_iter().find(|path| path.is_dir()) {
-                    self.select_in(folder, Vec::new());
+                for folder in request.paths.into_iter().filter(|path| path.is_dir()) {
+                    match opens(&folder) {
+                        true => self.select_in(folder, Vec::new()),
+                        false => open_window.open_value(Open {
+                            folder,
+                            select: Vec::new(),
+                        }),
+                    }
                 }
             }
             Show::Items => {
-                let folder = request
-                    .paths
-                    .first()
-                    .and_then(|path| path.parent())
-                    .map(Path::to_path_buf);
-                if let Some(folder) = folder {
-                    let paths = request
-                        .paths
-                        .into_iter()
-                        .filter(|path| path.parent() == Some(folder.as_path()))
-                        .collect();
-                    self.select_in(folder, paths);
+                let mut folders: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+                for path in request.paths {
+                    let Some(folder) = path.parent().map(Path::to_path_buf) else {
+                        continue;
+                    };
+                    match folders.iter_mut().find(|(known, _)| *known == folder) {
+                        Some((_, select)) => select.push(path),
+                        None => folders.push((folder, vec![path])),
+                    }
+                }
+                for (folder, select) in folders {
+                    match select.len() == 1 && opens(&select[0]) {
+                        true => self.select_in(folder, select),
+                        false => open_window.open_value(Open { folder, select }),
+                    }
                 }
             }
             Show::ItemProperties => request
@@ -1238,24 +1387,17 @@ impl Files {
     }
 
     /// Places the items left until one's name is taken here; then asks as Finder does, unless a choice applies to all.
-    fn transfer(mut self, mut transfer: Transfer) {
+    fn transfer(self, mut transfer: Transfer) {
         while let Some(from) = transfer.left.first().cloned() {
             let target = from.file_name().map(|name| transfer.folder.join(name));
             let here = from.parent() == Some(transfer.folder.as_path());
             let taken = !here && target.is_some_and(|target| target.symlink_metadata().is_ok());
+            let merge = taken && !transfer.moving && can_merge(&from, &transfer.folder);
             let choice = match (taken, transfer.all) {
                 (false, _) => None,
+                (true, Some(Choice::Merge)) if !merge => return self.ask(transfer, &from, merge),
                 (true, Some(choice)) => Some(choice),
-                (true, None) => {
-                    let (name, is_dir) = match name_and_kind(&from) {
-                        Ok(found) => found,
-                        Err(error) => return self.end_transfer(transfer, Some(error)),
-                    };
-                    let more = transfer.left.len() > 1;
-                    self.apply_all.set(false);
-                    self.transfer.set(Some(transfer));
-                    return self.alert(Prompt::Conflict { name, is_dir, more });
-                }
+                (true, None) => return self.ask(transfer, &from, merge),
             };
             if let Err(error) = place(&mut transfer, &from, choice) {
                 return self.end_transfer(transfer, Some(error));
@@ -1263,6 +1405,43 @@ impl Files {
             transfer.left.remove(0);
         }
         self.end_transfer(transfer, None);
+    }
+
+    /// Raises the conflict alert for `from` and keeps the transfer until it is answered.
+    fn ask(mut self, transfer: Transfer, from: &Path, merge: bool) {
+        let message = from
+            .file_name()
+            .map(|name| conflict_message(from, &transfer.folder.join(name), transfer.moving, merge))
+            .unwrap_or_default();
+        let more = transfer.left.len() > 1;
+        self.apply_all.set(false);
+        self.transfer.set(Some(transfer));
+        self.alert(Prompt::Conflict {
+            message,
+            more,
+            merge,
+        });
+    }
+
+    /// Delete Immediately…: removes the items for good, after Finder's alert, with no Undo.
+    fn delete_now(self, paths: &[PathBuf]) {
+        if let Some(error) = paths.iter().find_map(|path| ops::remove_item(path).err()) {
+            self.notice(tr!("operation-failed"), error.to_string());
+        }
+        self.refresh(Vec::new());
+    }
+
+    /// Opens each selected folder in a window of its own, as Open in New Window; files open in their app.
+    fn open_in_windows(self, open_window: &OpenWindowAction) {
+        for path in self.selected() {
+            match path.is_dir() {
+                true => open_window.open_value(Open {
+                    folder: path,
+                    select: Vec::new(),
+                }),
+                false => platform::open(&path),
+            }
+        }
     }
 
     /// The conflict alert's answer: `None` is Stop, which keeps what was already placed.
