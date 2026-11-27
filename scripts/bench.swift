@@ -77,7 +77,7 @@ func tree(_ pid: pid_t) {
     walk(window, 0)
 }
 
-let glyphs: [Int: String] = [23: "⌫", 10: "⌦", 104: "▲", 106: "↓", 100: "←", 101: "→", 2: "⇥", 4: "⌤", 11: "↩", 27: "⎋"]
+let glyphs: [Int: String] = [23: "⌫", 10: "⌦", 104: "↑", 106: "↓", 100: "←", 101: "→", 2: "⇥", 4: "⌤", 11: "↩", 27: "⎋"]
 
 func shortcut(_ item: AXUIElement) -> String {
     let char = attribute(item, "AXMenuItemCmdChar") as? String ?? ""
