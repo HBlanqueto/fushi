@@ -158,7 +158,7 @@ fn view_menu(mode: ViewMode, on_action: Callback<String, ()>) -> MenuButton {
         ViewMode::Icons => Symbol::SquareGrid,
         ViewMode::List => Symbol::ListBullet,
         ViewMode::Columns => Symbol::RectangleSplit3x1,
-        ViewMode::Gallery => Symbol::Photo,
+        ViewMode::Gallery => Symbol::SquaresBelowRectangle,
     };
     MenuButton::system_image(tr!("view"), symbol, view_items(mode))
         .menu_indicator(Visibility::Visible)

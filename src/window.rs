@@ -13,7 +13,7 @@ use bk::app::{
     use_dismiss_window, use_menu_action, use_open_window, use_published,
 };
 use bk::main_menu::{use_menu_checked, use_menu_enabled, use_menu_label, use_submenu_items};
-use bk::menu::MenuItem;
+use bk::menu::{MenuIcon, MenuItem};
 use bk::pasteboard::Pasteboard;
 use bk::prelude::*;
 use bk::views::feedback::Alert;
@@ -32,7 +32,7 @@ use crate::platform::{App, Show, ShowRequest, trash};
 use crate::quick_look;
 use crate::settings::{NEW_WINDOW_TARGETS, Preferences};
 use crate::views::ViewMode;
-use crate::{ID, bars, platform, sidebar, toolbar, views};
+use crate::{ID, bars, icons, platform, sidebar, toolbar, views};
 
 /// The scene of the windows that open on a folder (`Open`), beside the first window's.
 pub const FOLDER_WINDOW: &str = "folder";
@@ -1190,13 +1190,20 @@ fn open_with_target(items: &[Item], selection: &[usize]) -> Option<PathBuf> {
 
 /// Finder's Open With submenu: the default app with its suffix, a separator, then the others by name.
 // App Store… is Apple's and Other… needs an app chooser, so neither is listed.
+// Finder lists Open With's apps with their 16 pt icons.
+const MENU_APP_ICON: f32 = 16.0;
+
 fn open_with_items(apps: &[App]) -> Vec<MenuItem> {
     let item = |(index, app): (usize, &App)| {
         let label = match app.is_default {
             true => tr!("default-app", name = app.name.clone()),
             false => app.name.clone(),
         };
-        MenuItem::action(format!("{OPEN_WITH_APP}{index}"), label)
+        let item = MenuItem::action(format!("{OPEN_WITH_APP}{index}"), label);
+        match icons::icon(&app.path, MENU_APP_ICON) {
+            Some(png) => item.with_icon(MenuIcon::Image(png)),
+            None => item,
+        }
     };
     let mut others: Vec<(usize, &App)> = apps
         .iter()
