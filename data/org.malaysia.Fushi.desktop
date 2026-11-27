@@ -1,0 +1,16 @@
+# No DBusActivatable=true and no D-Bus service file: Fushi does not serve D-Bus activation yet.
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Fushi
+Name[es]=Fushi
+GenericName=File Manager
+GenericName[es]=Administrador de archivos
+Comment=Browse and open your files and folders
+Comment[es]=Explora y abre tus archivos y carpetas
+Exec=fushi %U
+Icon=org.malaysia.Fushi
+Terminal=false
+StartupNotify=true
+Categories=System;Utility;Core;FileTools;FileManager;
+MimeType=inode/directory;

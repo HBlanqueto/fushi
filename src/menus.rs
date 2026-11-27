@@ -1,0 +1,281 @@
+use bk::app::{
+    Action, CLOSE_WINDOW, COPY, CUT, CommandGroup, CommandGroupPlacement, Commands, NEW_WINDOW,
+    PASTE, SELECT_ALL, SETTINGS, Shortcut, ShortcutKey,
+};
+use bk::main_menu::Menu;
+use bk::menu::MenuItem;
+use bk::prelude::{Modifiers, NamedKey};
+
+use crate::localize::tr;
+
+const COMMAND: Modifiers = Modifiers::CONTROL;
+const SHIFT_COMMAND: Modifiers = Modifiers::CONTROL.union(Modifiers::SHIFT);
+const OPTION_COMMAND: Modifiers = Modifiers::CONTROL.union(Modifiers::ALT);
+// The kit's Super is the Mac's Control key (bk platform/macos/menu.rs).
+const CONTROL_COMMAND: Modifiers = Modifiers::CONTROL.union(Modifiers::META);
+const CONTROL_OPTION_COMMAND: Modifiers = CONTROL_COMMAND.union(Modifiers::ALT);
+
+const fn keys(modifiers: Modifiers, key: char) -> Shortcut {
+    Shortcut::new(modifiers, ShortcutKey::Char(key))
+}
+
+const fn named(modifiers: Modifiers, key: NamedKey) -> Shortcut {
+    Shortcut::new(modifiers, ShortcutKey::Named(key))
+}
+
+pub const EMPTY_TRASH: Action = Action::new("empty-trash", || tr!("empty-trash"))
+    .shortcut(named(SHIFT_COMMAND, NamedKey::Backspace));
+
+pub const NEW_FOLDER: Action =
+    Action::new("new-folder", || tr!("new-folder")).shortcut(keys(SHIFT_COMMAND, 'n'));
+pub const NEW_FOLDER_WITH_SELECTION: Action = Action::new("new-folder-with-selection", || {
+    tr!("new-folder-with-selection")
+})
+.shortcut(keys(CONTROL_COMMAND, 'n'));
+pub const NEW_SMART_FOLDER: Action = Action::new("new-smart-folder", || tr!("new-smart-folder"));
+pub const NEW_TAB: Action = Action::new("new-tab", || tr!("new-tab")).shortcut(keys(COMMAND, 't'));
+pub const OPEN: Action = Action::new("open", || tr!("open")).shortcut(keys(COMMAND, 'o'));
+pub const OPEN_WITH: &str = "open-with";
+pub const GET_INFO: Action =
+    Action::new("get-info", || tr!("get-info")).shortcut(keys(COMMAND, 'i'));
+pub const RENAME: Action = Action::new("rename", || tr!("rename"));
+pub const COMPRESS: Action = Action::new("compress", || tr!("compress"));
+pub const DUPLICATE: Action =
+    Action::new("duplicate", || tr!("duplicate")).shortcut(keys(COMMAND, 'd'));
+pub const MAKE_ALIAS: Action =
+    Action::new("make-alias", || tr!("make-alias")).shortcut(keys(CONTROL_COMMAND, 'a'));
+pub const QUICK_LOOK: Action =
+    Action::new("quick-look", || tr!("quick-look")).shortcut(keys(COMMAND, 'y'));
+pub const SHOW_ORIGINAL: Action =
+    Action::new("show-original", || tr!("show-original")).shortcut(keys(COMMAND, 'r'));
+pub const ADD_TO_SIDEBAR: Action =
+    Action::new("add-to-sidebar", || tr!("add-to-sidebar")).shortcut(keys(CONTROL_COMMAND, 't'));
+pub const MOVE_TO_TRASH: Action = Action::new("move-to-trash", || tr!("move-to-trash"))
+    .shortcut(named(COMMAND, NamedKey::Backspace));
+pub const EJECT: Action = Action::new("eject", || tr!("eject")).shortcut(keys(COMMAND, 'e'));
+pub const EDIT_TAGS: Action = Action::new("edit-tags", || tr!("edit-tags"));
+pub const PRINT: Action = Action::new("print", || tr!("print")).shortcut(keys(COMMAND, 'p'));
+
+pub const SHOW_CLIPBOARD: Action = Action::new("show-clipboard", || tr!("show-clipboard"));
+pub const SEARCH: Action = Action::new("search", || tr!("search")).shortcut(keys(COMMAND, 'f'));
+
+pub const AS_ICONS: Action =
+    Action::new("as-icons", || tr!("as-icons")).shortcut(keys(COMMAND, '1'));
+pub const AS_LIST: Action = Action::new("as-list", || tr!("as-list")).shortcut(keys(COMMAND, '2'));
+pub const AS_COLUMNS: Action =
+    Action::new("as-columns", || tr!("as-columns")).shortcut(keys(COMMAND, '3'));
+pub const AS_GALLERY: Action =
+    Action::new("as-gallery", || tr!("as-gallery")).shortcut(keys(COMMAND, '4'));
+pub const USE_GROUPS: Action =
+    Action::new("use-groups", || tr!("use-groups")).shortcut(keys(CONTROL_COMMAND, '0'));
+pub const SORT_BY: &str = "sort-by";
+pub const SORT_BY_NAME: Action =
+    Action::new("sort-name", || tr!("name")).shortcut(keys(CONTROL_OPTION_COMMAND, '1'));
+pub const SORT_BY_KIND: Action =
+    Action::new("sort-kind", || tr!("kind")).shortcut(keys(CONTROL_OPTION_COMMAND, '2'));
+pub const SORT_BY_LAST_OPENED: Action = Action::new("sort-last-opened", || tr!("date-last-opened"))
+    .shortcut(keys(CONTROL_OPTION_COMMAND, '3'));
+pub const SORT_BY_ADDED: Action =
+    Action::new("sort-added", || tr!("date-added")).shortcut(keys(CONTROL_OPTION_COMMAND, '4'));
+pub const SORT_BY_MODIFIED: Action = Action::new("sort-modified", || tr!("date-modified"))
+    .shortcut(keys(CONTROL_OPTION_COMMAND, '5'));
+pub const SORT_BY_CREATED: Action = Action::new("sort-created", || tr!("date-created"));
+pub const SORT_BY_SIZE: Action =
+    Action::new("sort-size", || tr!("size")).shortcut(keys(CONTROL_OPTION_COMMAND, '6'));
+pub const SORT_BY_TAGS: Action =
+    Action::new("sort-tags", || tr!("tags")).shortcut(keys(CONTROL_OPTION_COMMAND, '7'));
+pub const CLEAN_UP: Action = Action::new("clean-up", || tr!("clean-up"));
+pub const CLEAN_UP_BY: &str = "clean-up-by";
+pub const TOGGLE_TAB_BAR: Action =
+    Action::new("toggle-tab-bar", || tr!("show-tab-bar")).shortcut(keys(SHIFT_COMMAND, 't'));
+pub const SHOW_ALL_TABS: Action =
+    Action::new("show-all-tabs", || tr!("show-all-tabs")).shortcut(keys(SHIFT_COMMAND, '\\'));
+pub const TOGGLE_SIDEBAR: Action =
+    Action::new("toggle-sidebar", || tr!("hide-sidebar")).shortcut(keys(CONTROL_COMMAND, 's'));
+pub const TOGGLE_PREVIEW: Action =
+    Action::new("toggle-preview", || tr!("show-preview")).shortcut(keys(SHIFT_COMMAND, 'p'));
+pub const TOGGLE_TOOLBAR: Action =
+    Action::new("toggle-toolbar", || tr!("hide-toolbar")).shortcut(keys(OPTION_COMMAND, 't'));
+pub const TOGGLE_PATH_BAR: Action =
+    Action::new("toggle-path-bar", || tr!("hide-path-bar")).shortcut(keys(OPTION_COMMAND, 'p'));
+pub const TOGGLE_STATUS_BAR: Action =
+    Action::new("toggle-status-bar", || tr!("show-status-bar")).shortcut(keys(COMMAND, '/'));
+pub const CUSTOMIZE_TOOLBAR: Action = Action::new("customize-toolbar", || tr!("customize-toolbar"));
+pub const SHOW_VIEW_OPTIONS: Action =
+    Action::new("show-view-options", || tr!("show-view-options")).shortcut(keys(COMMAND, 'j'));
+pub const SHOW_PREVIEW_OPTIONS: Action =
+    Action::new("show-preview-options", || tr!("show-preview-options"));
+
+pub const BACK: Action = Action::new("back", || tr!("back")).shortcut(keys(COMMAND, '['));
+pub const FORWARD: Action = Action::new("forward", || tr!("forward")).shortcut(keys(COMMAND, ']'));
+pub const ENCLOSING_FOLDER: Action = Action::new("enclosing-folder", || tr!("enclosing-folder"))
+    .shortcut(named(COMMAND, NamedKey::ArrowUp));
+pub const RECENTS: Action =
+    Action::new("go-recents", || tr!("recents")).shortcut(keys(SHIFT_COMMAND, 'f'));
+pub const DOCUMENTS: Action =
+    Action::new("go-documents", || tr!("documents")).shortcut(keys(SHIFT_COMMAND, 'o'));
+pub const DESKTOP: Action =
+    Action::new("go-desktop", || tr!("desktop")).shortcut(keys(SHIFT_COMMAND, 'd'));
+pub const DOWNLOADS: Action =
+    Action::new("go-downloads", || tr!("downloads")).shortcut(keys(OPTION_COMMAND, 'l'));
+pub const HOME: Action = Action::new("go-home", || tr!("home")).shortcut(keys(SHIFT_COMMAND, 'h'));
+pub const COMPUTER: Action =
+    Action::new("go-computer", || tr!("computer")).shortcut(keys(SHIFT_COMMAND, 'c'));
+pub const NETWORK: Action =
+    Action::new("go-network", || tr!("network")).shortcut(keys(SHIFT_COMMAND, 'k'));
+pub const APPLICATIONS: Action =
+    Action::new("go-applications", || tr!("applications")).shortcut(keys(SHIFT_COMMAND, 'a'));
+pub const UTILITIES: Action =
+    Action::new("go-utilities", || tr!("utilities")).shortcut(keys(SHIFT_COMMAND, 'u'));
+pub const RECENT_FOLDERS: &str = "recent-folders";
+pub const GO_TO_FOLDER: Action =
+    Action::new("go-to-folder", || tr!("go-to-folder")).shortcut(keys(SHIFT_COMMAND, 'g'));
+pub const CONNECT_TO_SERVER: Action =
+    Action::new("connect-to-server", || tr!("connect-to-server")).shortcut(keys(COMMAND, 'k'));
+
+pub const SHOW_PROGRESS_WINDOW: Action =
+    Action::new("show-progress-window", || tr!("show-progress-window"));
+
+fn labeled(mut item: MenuItem, title: &'static str) -> MenuItem {
+    if let MenuItem::Action { label, .. } = &mut item {
+        *label = title.into();
+    }
+    item
+}
+
+fn sort_items() -> Vec<MenuItem> {
+    [
+        SORT_BY_NAME,
+        SORT_BY_KIND,
+        SORT_BY_LAST_OPENED,
+        SORT_BY_ADDED,
+        SORT_BY_MODIFIED,
+        SORT_BY_CREATED,
+        SORT_BY_SIZE,
+        SORT_BY_TAGS,
+    ]
+    .iter()
+    .map(|action| action.item(false))
+    .collect()
+}
+
+/// Finder's menu bar (docs/finder-menus.md); Apple-only items (AirDrop, iCloud, Share) are left out.
+pub fn commands() -> Commands {
+    use CommandGroupPlacement::*;
+    let separator = || MenuItem::Separator;
+    Commands::new()
+        .group(CommandGroup::replacing(
+            AppSettings,
+            vec![
+                labeled(SETTINGS.item(true), tr!("settings-item")),
+                separator(),
+                EMPTY_TRASH.item(true),
+            ],
+        ))
+        .group(CommandGroup::replacing(AppTermination, Vec::new()))
+        .group(CommandGroup::replacing(
+            NewItem,
+            vec![
+                labeled(NEW_WINDOW.item(true), tr!("new-finder-window")),
+                NEW_FOLDER.item(true),
+                NEW_FOLDER_WITH_SELECTION.item(false),
+                NEW_SMART_FOLDER.item(false),
+                NEW_TAB.item(false),
+                OPEN.item(false),
+                MenuItem::submenu(tr!("open-with"), Vec::new())
+                    .with_id(OPEN_WITH)
+                    .with_enabled(false),
+                labeled(CLOSE_WINDOW.item(true), tr!("close-window")),
+            ],
+        ))
+        .group(CommandGroup::replacing(
+            SaveItem,
+            vec![
+                GET_INFO.item(false),
+                RENAME.item(false),
+                COMPRESS.item(false),
+                DUPLICATE.item(false),
+                MAKE_ALIAS.item(false),
+                QUICK_LOOK.item(false),
+                separator(),
+                SHOW_ORIGINAL.item(false),
+                ADD_TO_SIDEBAR.item(false),
+                separator(),
+                MOVE_TO_TRASH.item(false),
+                EJECT.item(false),
+                separator(),
+                EDIT_TAGS.item(false),
+                separator(),
+                PRINT.item(false),
+            ],
+        ))
+        .group(CommandGroup::replacing(
+            Pasteboard,
+            [CUT, COPY, PASTE, SELECT_ALL]
+                .iter()
+                .map(|action| action.item(false))
+                .collect(),
+        ))
+        .group(CommandGroup::replacing(
+            TextEditing,
+            vec![SHOW_CLIPBOARD.item(false), separator(), SEARCH.item(false)],
+        ))
+        .group(CommandGroup::replacing(
+            Toolbar,
+            vec![
+                AS_ICONS.item(true),
+                AS_LIST.item(true),
+                AS_COLUMNS.item(false),
+                AS_GALLERY.item(false),
+                separator(),
+                USE_GROUPS.item(false),
+                MenuItem::submenu(tr!("sort-by"), sort_items()).with_id(SORT_BY),
+                CLEAN_UP.item(false),
+                MenuItem::submenu(tr!("clean-up-by"), Vec::new())
+                    .with_id(CLEAN_UP_BY)
+                    .with_enabled(false),
+                separator(),
+                TOGGLE_TAB_BAR.item(false),
+                SHOW_ALL_TABS.item(false),
+                separator(),
+                TOGGLE_SIDEBAR.item(true),
+                TOGGLE_PREVIEW.item(false),
+                separator(),
+                TOGGLE_TOOLBAR.item(false),
+                TOGGLE_PATH_BAR.item(true),
+                TOGGLE_STATUS_BAR.item(true),
+                separator(),
+                CUSTOMIZE_TOOLBAR.item(false),
+                separator(),
+                SHOW_VIEW_OPTIONS.item(false),
+                SHOW_PREVIEW_OPTIONS.item(false),
+            ],
+        ))
+        .menu(Menu::new(
+            tr!("menu-go"),
+            vec![
+                BACK.item(false),
+                FORWARD.item(false),
+                ENCLOSING_FOLDER.item(true),
+                separator(),
+                RECENTS.item(false),
+                DOCUMENTS.item(true),
+                DESKTOP.item(true),
+                DOWNLOADS.item(true),
+                HOME.item(true),
+                COMPUTER.item(true),
+                NETWORK.item(false),
+                APPLICATIONS.item(true),
+                UTILITIES.item(true),
+                separator(),
+                MenuItem::submenu(tr!("recent-folders"), Vec::new()).with_id(RECENT_FOLDERS),
+                separator(),
+                GO_TO_FOLDER.item(false),
+                CONNECT_TO_SERVER.item(false),
+            ],
+        ))
+        .group(CommandGroup::after(
+            WindowArrangement,
+            vec![separator(), SHOW_PROGRESS_WINDOW.item(false)],
+        ))
+}

@@ -1,0 +1,34 @@
+[package]
+name = "fushi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+description = "The file manager of the Malaysia desktop"
+repository = "https://github.com/HBlanqueto/fushi"
+
+[dependencies]
+bk = { git = "https://github.com/HBlanqueto/barrierkit", branch = "main" }
+i18n-embed = { version = "0.16", features = ["fluent-system"] }
+i18n-embed-fl = "0.10"
+libc = "0.2"
+torin = "=0.5.3"
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 16
+panic = "abort"
+strip = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
