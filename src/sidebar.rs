@@ -68,6 +68,7 @@ pub fn sidebar(places: &[Place], preferences: &Preferences, place: State<PathBuf
         SidebarItem::new(place_name(places, &entry.path))
             .symbol(place_symbol(entry.kind))
             .tag(place, entry.path)
+            .style(finder_glyph)
     });
     let mut volumes = use_state(platform::volumes);
     let tags_expanded = use_state(|| false);
@@ -103,6 +104,7 @@ pub fn sidebar(places: &[Place], preferences: &Preferences, place: State<PathBuf
         .child(
             SidebarItem::new(tr!("recents"))
                 .symbol(Symbol::Clock)
+                .style(finder_glyph)
                 .tag(place, PathBuf::from(RECENTS))
                 .margin(Gaps::new(
                     0.0,
@@ -126,8 +128,17 @@ fn location(name: String, entry: Place, place: State<PathBuf>) -> SidebarItem {
 }
 
 fn gray_symbol(style: SidebarItemStyle) -> SidebarItemStyle {
-    SidebarItemStyle {
+    finder_glyph(SidebarItemStyle {
         symbol: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
+        ..style
+    })
+}
+
+// Finder centers a row's symbol on x 29.5 and floors its origin, a point right of the kit's; the title stays put.
+fn finder_glyph(style: SidebarItemStyle) -> SidebarItemStyle {
+    SidebarItemStyle {
+        padding_x: style.padding_x + 1.0,
+        spacing: style.spacing - 1.0,
         ..style
     }
 }

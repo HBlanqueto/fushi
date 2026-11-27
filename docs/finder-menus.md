@@ -55,7 +55,7 @@ The reader is an engineer who rebuilds Finder's menu bar in Fushi. The scope is 
 ## What could not be read
 
 - **Option-key alternates are known, but not seen drawn.** AX lists them on this system. When a menu is open, `AXMenuItemPrimaryUIElement` of an alternate points to its primary item. The nib flags them too (`NSIsAlternate`). Option was never held, so the drawn look of an alternate row is not captured.
-- **Icons.** AX exposes no image for menu items. Icon descriptions come from the screenshots. SF Symbol names are unknown.
+- **Icons.** AX exposes no image for menu items. Icon descriptions come from the screenshots. The SF Symbol names come from Finder's `Base.lproj/MenuBar.nib`, loaded with `NSNib` and read item by item (2026-11-27): Settings `gear`, Empty Trash, Move to Trash and Delete Immediately `trash`, Share `square.and.arrow.up`, Manage Shared File and Shared `person.2`, Eject `eject`, Tags `tag`, Print `printer`, Search `magnifyingglass`, as Icons, List, Columns and Gallery `square.grid.2x2`, `list.bullet`, `rectangle.split.3x1`, `squares.below.rectangle`, Recents `clock`, Documents `document`, Desktop `menubar.dock.rectangle`, Downloads `arrow.down.circle`, Home `house`, Network `network`, iCloud Drive `icloud`, Applications `appstore` (private), AirDrop `airdrop` (private), Utilities `wrench.and.screwdriver`. Computer has none in the nib. The nib's other images (New Folder, Get Info, Copy…) are action images that macOS 27 hides.
 - **Submenus were not opened.** Their items were read while closed, so their enabled and check states may be stale (AppKit validates items on open). Their frames were not measured.
 - **Dynamic content.** Open With, Always Open With, Services, Recent Folders, the Go menu cloud locations and the window list depend on the user and the selection.
 - **Selection-dependent states.** Nothing was selected, so most item commands are disabled. Other titles and states appear with a selection. Notes list the known title variants from the strings files.
@@ -278,7 +278,7 @@ Menu bar title x=170, width 65. Open menu frame: x=165, y=31, 272×353 pt.
 | # | English | es-419 | Shortcut | Kind | Notes |
 |---|---|---|---|---|---|
 | 22 | Start Dictation… | Iniciar dictado… |  | action | Added by AppKit. Icon: microphone. |
-| 23 | Emoji & Symbols | Emojis y símbolos | 🌐E | action | Added by AppKit. Icon: globe. |
+| 23 | Emoji & Symbols | Emojis y símbolos | 🌐E | action | Added by AppKit. Icon: `emoji.face.grinning`. |
 
 Not shown in this state (in MenuBar.nib, absent from AX):
 

@@ -3,8 +3,9 @@ use bk::app::{
     PASTE, SELECT_ALL, SETTINGS, Shortcut, ShortcutKey,
 };
 use bk::main_menu::Menu;
+use bk::menu::MenuIcon::System;
 use bk::menu::MenuItem;
-use bk::prelude::{Modifiers, NamedKey};
+use bk::prelude::{Modifiers, NamedKey, Symbol};
 
 use crate::localize::tr;
 
@@ -239,10 +240,10 @@ pub fn commands() -> Commands {
         .group(CommandGroup::replacing(
             AppSettings,
             vec![
-                labeled(SETTINGS.item(true), tr!("settings-item")),
+                labeled(SETTINGS.item(true), tr!("settings-item")).with_icon(System(Symbol::Gear)),
                 separator(),
-                EMPTY_TRASH.item(true),
-                alternate(EMPTY_TRASH_NOW, true),
+                EMPTY_TRASH.item(true).with_icon(System(Symbol::Trash)),
+                alternate(EMPTY_TRASH_NOW, true).with_icon(System(Symbol::Trash)),
             ],
         ))
         .group(CommandGroup::replacing(AppTermination, Vec::new()))
@@ -281,15 +282,15 @@ pub fn commands() -> Commands {
                 SHOW_ORIGINAL.item(false),
                 ADD_TO_SIDEBAR.item(false),
                 separator(),
-                MOVE_TO_TRASH.item(false),
-                alternate(DELETE_IMMEDIATELY, false),
-                EJECT.item(false),
-                alternate(EJECT_CONTROL, false),
-                alternate(EJECT_OPTION, false),
+                MOVE_TO_TRASH.item(false).with_icon(System(Symbol::Trash)),
+                alternate(DELETE_IMMEDIATELY, false).with_icon(System(Symbol::Trash)),
+                EJECT.item(false).with_icon(System(Symbol::Eject)),
+                alternate(EJECT_CONTROL, false).with_icon(System(Symbol::Eject)),
+                alternate(EJECT_OPTION, false).with_icon(System(Symbol::Eject)),
                 separator(),
-                EDIT_TAGS.item(false),
+                EDIT_TAGS.item(false).with_icon(System(Symbol::Tag)),
                 separator(),
-                PRINT.item(false),
+                PRINT.item(false).with_icon(System(Symbol::Printer)),
             ],
         ))
         .group(CommandGroup::replacing(
@@ -311,17 +312,23 @@ pub fn commands() -> Commands {
             vec![
                 SHOW_CLIPBOARD.item(false),
                 separator(),
-                SEARCH.item(false),
-                alternate(SEARCH_BY_NAME, false),
+                SEARCH
+                    .item(false)
+                    .with_icon(System(Symbol::MagnifyingGlass)),
+                alternate(SEARCH_BY_NAME, false).with_icon(System(Symbol::MagnifyingGlass)),
             ],
         ))
         .group(CommandGroup::replacing(
             Toolbar,
             vec![
-                AS_ICONS.item(true),
-                AS_LIST.item(true),
-                AS_COLUMNS.item(false),
-                AS_GALLERY.item(false),
+                AS_ICONS.item(true).with_icon(System(Symbol::SquareGrid)),
+                AS_LIST.item(true).with_icon(System(Symbol::ListBullet)),
+                AS_COLUMNS
+                    .item(false)
+                    .with_icon(System(Symbol::RectangleSplit3x1)),
+                AS_GALLERY
+                    .item(false)
+                    .with_icon(System(Symbol::SquaresBelowRectangle)),
                 separator(),
                 USE_GROUPS.item(false),
                 MenuItem::submenu(tr!("sort-by"), sort_items()).with_id(SORT_BY),
@@ -369,15 +376,21 @@ pub fn commands() -> Commands {
                 alternate(ENCLOSING_FOLDER_ALONE, true),
                 alternate(ENCLOSING_FOLDER_NEW_WINDOW, false),
                 separator(),
-                RECENTS.item(true),
-                DOCUMENTS.item(true),
-                DESKTOP.item(true),
-                DOWNLOADS.item(true),
-                HOME.item(true),
+                RECENTS.item(true).with_icon(System(Symbol::Clock)),
+                DOCUMENTS.item(true).with_icon(System(Symbol::Document)),
+                DESKTOP
+                    .item(true)
+                    .with_icon(System(Symbol::MenubarDockRectangle)),
+                DOWNLOADS
+                    .item(true)
+                    .with_icon(System(Symbol::ArrowDownCircle)),
+                HOME.item(true).with_icon(System(Symbol::House)),
                 COMPUTER.item(true),
-                NETWORK.item(false),
-                APPLICATIONS.item(true),
-                UTILITIES.item(true),
+                NETWORK.item(false).with_icon(System(Symbol::Network)),
+                APPLICATIONS.item(true).with_icon(System(Symbol::AppStore)),
+                UTILITIES
+                    .item(true)
+                    .with_icon(System(Symbol::WrenchAndScrewdriver)),
                 separator(),
                 MenuItem::submenu(tr!("recent-folders"), Vec::new()).with_id(RECENT_FOLDERS),
                 separator(),
