@@ -8,8 +8,6 @@ use bk::prelude::{Callback, State};
 use crate::platform;
 
 /// The inline name editor the views draw over item `index`; `stem` chars start selected.
-// shortcut: unread until fushi-views draws the editor in views.rs; the allow goes then.
-#[allow(dead_code)]
 pub struct Rename {
     pub index: usize,
     pub name: State<String>,

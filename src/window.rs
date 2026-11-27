@@ -126,6 +126,23 @@ impl Component for FinderWindow {
             let mut selection = selection;
             selection.set(Vec::new());
         });
+        // A header's first click asks for ascending order; Finder starts dates and sizes newest and largest first.
+        let mut sorted_column = use_state(|| None::<usize>);
+        use_side_effect(move || {
+            let Some(order) = *sort_order.read() else {
+                return;
+            };
+            if *sorted_column.peek() != Some(order.column) {
+                sorted_column.set(Some(order.column));
+                if order.ascending && views::descending_first(order.column) {
+                    let mut sort_order = sort_order;
+                    sort_order.set(Some(SortOrder {
+                        ascending: false,
+                        ..order
+                    }));
+                }
+            }
+        });
         // The browser chooses by path; an item of the first column is the window's selection, as the other views'.
         use_side_effect(move || {
             let path = column_path.read().clone();
@@ -263,6 +280,7 @@ impl Component for FinderWindow {
                 _ if id == AS_ICONS.id => mode.set(ViewMode::Icons),
                 _ if id == AS_LIST.id => mode.set(ViewMode::List),
                 _ if id == AS_COLUMNS.id => mode.set(ViewMode::Columns),
+                _ if id == AS_GALLERY.id => mode.set(ViewMode::Gallery),
                 _ if views::sort_for(id).is_some() => {
                     let mut sort_order = sort_order;
                     sort_order.set(views::sort_for(id));
@@ -385,6 +403,13 @@ impl Component for FinderWindow {
         let first_name = selected
             .first()
             .map_or_else(String::new, |item| item.display.clone());
+        // The gallery draws no name field, so a rename that starts there (New Folder) ends at once.
+        use_side_effect(move || {
+            if *mode.read() == ViewMode::Gallery && files.renaming.read().is_some() {
+                let mut renaming = files.renaming;
+                renaming.set(None);
+            }
+        });
         let rename = files.rename();
         let editing = rename.is_some();
         let writable = has_selection && !in_trash;
@@ -413,8 +438,13 @@ impl Component for FinderWindow {
                 tr!("new-folder-with-selection").to_owned()
             },
         );
-        // shortcut: Rename stays off and New Folder skips renaming until fushi-views draws `ops::Rename`, since a rename with no editor would block Move to Trash; then enable it for one selected item outside the Trash and call `edit_name` after both New Folders.
-        use_menu_enabled(RENAME.id, false);
+        use_menu_enabled(
+            RENAME.id,
+            !editing
+                && !in_trash
+                && selection.read().len() == 1
+                && *mode.read() != ViewMode::Gallery,
+        );
         use_menu_enabled(DUPLICATE.id, writable);
         use_menu_enabled(MAKE_ALIAS.id, writable);
         use_menu_enabled(
@@ -481,6 +511,8 @@ impl Component for FinderWindow {
         use_menu_checked(AS_LIST.id, *mode.read() == ViewMode::List);
         use_menu_enabled(AS_COLUMNS.id, true);
         use_menu_checked(AS_COLUMNS.id, *mode.read() == ViewMode::Columns);
+        use_menu_enabled(AS_GALLERY.id, true);
+        use_menu_checked(AS_GALLERY.id, *mode.read() == ViewMode::Gallery);
         for (action, order) in views::SORT_MENU {
             use_menu_enabled(action.id, true);
             use_menu_checked(
@@ -536,6 +568,7 @@ impl Component for FinderWindow {
             *icon_size.read(),
             sort_order,
             column_path,
+            *show_hidden.read(),
         );
 
         let detail = VStack::new()
@@ -794,6 +827,7 @@ impl Files {
     }
 
     fn new_folder(self) {
+        self.commit_rename();
         let made = ops::create_free(
             &self.current(),
             |n| ops::numbered(tr!("untitled-folder"), n),
@@ -806,16 +840,18 @@ impl Files {
                         action: "new-folder",
                         name: String::new(),
                         count: 1,
-                        changes: vec![Change::Created(folder)],
+                        changes: vec![Change::Created(folder.clone())],
                     },
                     None,
                 );
+                self.edit_name(&folder);
             }
             Err(error) => self.notice(tr!("operation-failed"), error.to_string()),
         }
     }
 
     fn new_folder_with_selection(self) {
+        self.commit_rename();
         let selected = self.selected();
         let Some(first) = selected.first() else {
             return;
@@ -850,6 +886,7 @@ impl Files {
             },
             error,
         );
+        self.edit_name(&folder);
     }
 
     fn duplicate(self) {

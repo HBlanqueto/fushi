@@ -146,7 +146,7 @@ fn view_items(mode: ViewMode) -> Vec<MenuItem> {
         item(AS_ICONS, Some(ViewMode::Icons)),
         item(AS_LIST, Some(ViewMode::List)),
         item(AS_COLUMNS, Some(ViewMode::Columns)),
-        item(AS_GALLERY, None),
+        item(AS_GALLERY, Some(ViewMode::Gallery)),
     ]
 }
 
@@ -155,6 +155,7 @@ fn view_menu(mode: ViewMode, on_action: Callback<String, ()>) -> MenuButton {
         ViewMode::Icons => Symbol::SquareGrid,
         ViewMode::List => Symbol::ListBullet,
         ViewMode::Columns => Symbol::RectangleSplit3x1,
+        ViewMode::Gallery => Symbol::Photo,
     };
     MenuButton::system_image(tr!("view"), symbol, view_items(mode))
         .menu_indicator(Visibility::Visible)

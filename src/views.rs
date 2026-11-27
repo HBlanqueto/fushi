@@ -4,8 +4,8 @@ use std::rc::Rc;
 use bk::app::{Action, COPY};
 use bk::menu::MenuItem;
 use bk::prelude::*;
-use bk::views::collection::CollectionView;
-use bk::views::table::{SortOrder, Table};
+use bk::views::collection::{CollectionView, FieldEditor};
+use bk::views::table::{SortOrder, Table, TruncationMode};
 use bk::views::tree::{Browser, TreeNode};
 
 use crate::folder::{self, Item};
@@ -14,6 +14,7 @@ use crate::menus::{
     DUPLICATE, GET_INFO, MAKE_ALIAS, MOVE_TO_TRASH, NEW_FOLDER, OPEN, QUICK_LOOK, RENAME,
     SHOW_VIEW_OPTIONS, SORT_BY_KIND, SORT_BY_MODIFIED, SORT_BY_NAME, SORT_BY_SIZE,
 };
+use crate::ops::Rename;
 use crate::{format, icons, platform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +22,7 @@ pub enum ViewMode {
     Icons,
     List,
     Columns,
+    Gallery,
 }
 
 pub const NAME: usize = 0;
@@ -35,6 +37,15 @@ const LIST_COLUMN_WIDTHS: [(usize, f32); 3] = [(DATE_MODIFIED, 181.0), (SIZE, 97
 // Finder's column view, measured: 245 pt columns; the preview shows a 203 pt picture of the item.
 const BROWSER_COLUMN_WIDTH: f32 = 245.0;
 const PREVIEW_SIZE: f32 = 203.0;
+// Finder's gallery view, measured with medium thumbnails: the preview sits 32 pt inside the content;
+// 48 pt thumbnails sit 11 pt apart, the selected one on a backing 3 pt larger on each side, over a
+// 19 pt scroller.
+const GALLERY_INSET: f32 = 32.0;
+const GALLERY_PREVIEW: f32 = 256.0;
+const THUMBNAIL: f32 = 48.0;
+const THUMBNAIL_GAP: f32 = 11.0;
+const THUMBNAIL_BACKING: f32 = 3.0;
+const GALLERY_SCROLLER: f32 = 19.0;
 
 #[allow(clippy::too_many_arguments)]
 pub fn content(
@@ -43,17 +54,51 @@ pub fn content(
     selection: State<Vec<usize>>,
     open: impl Fn(Vec<usize>) + 'static,
     on_action: Callback<String, ()>,
-    _rename: Option<crate::ops::Rename>,
-    _on_start_rename: Callback<usize, ()>,
+    rename: Option<Rename>,
+    on_start_rename: Callback<usize, ()>,
     icon_size: f32,
     sort_order: State<Option<SortOrder>>,
     column_path: State<Vec<usize>>,
+    show_hidden: bool,
 ) -> Element {
+    let editor = rename.map(|rename| {
+        let editor =
+            FieldEditor::new(rename.name, rename.commit, rename.cancel).selection(0..rename.stem);
+        (rename.index, editor)
+    });
     match mode {
-        ViewMode::Icons => icon_view(items, selection, open, on_action, icon_size).into_element(),
-        ViewMode::List => list_view(items, selection, open, sort_order).into_element(),
-        ViewMode::Columns => column_view(items, column_path, *sort_order.read()).into_element(),
+        ViewMode::Icons => {
+            let view = icon_view(items, selection, open, on_action, icon_size)
+                .rename_action(on_start_rename);
+            match editor {
+                Some((index, editor)) => view.editing(index, editor),
+                None => view,
+            }
+            .into_element()
+        }
+        ViewMode::List => {
+            let view = list_view(items, selection, open, sort_order).rename_action(on_start_rename);
+            match editor {
+                Some((index, editor)) => view.editing(index, editor),
+                None => view,
+            }
+            .into_element()
+        }
+        ViewMode::Gallery => gallery_view(items, selection, open).into_element(),
+        ViewMode::Columns => {
+            let view = column_view(items, column_path, (*sort_order.read(), show_hidden));
+            match editor {
+                Some((index, editor)) => view.editing(vec![index], editor),
+                None => view,
+            }
+            .into_element()
+        }
     }
+}
+
+/// Whether a header's first click sorts its column newest or largest first, as Finder's dates and sizes.
+pub fn descending_first(column: usize) -> bool {
+    matches!(column, DATE_MODIFIED | SIZE)
 }
 
 /// View ▸ Sort By's items with a list view column, and the order each asks for: names and kinds
@@ -182,7 +227,7 @@ fn icon_view(
     open: impl Fn(Vec<usize>) + 'static,
     on_action: Callback<String, ()>,
     icon_size: f32,
-) -> impl IntoElement {
+) -> CollectionView {
     let (tile_width, tile_height) = grid_pitch(icon_size);
     items
         .iter()
@@ -205,7 +250,7 @@ fn list_view(
     selection: State<Vec<usize>>,
     open: impl Fn(Vec<usize>) + 'static,
     sort_order: State<Option<SortOrder>>,
-) -> impl IntoElement {
+) -> Table {
     let sizes: Rc<Vec<String>> = Rc::new(
         items
             .iter()
@@ -258,13 +303,14 @@ fn list_view(
                 .child(Spacer::new())
                 .child(Text::new(sizes[row].clone()))
         })
+        .truncation_mode(NAME, TruncationMode::Middle)
         .sort_order(sort_order)
         .selection(selection)
         .primary_action(open)
 }
 
 // Only the folders on the selected path are read, so a column fills when it opens.
-fn column_nodes(items: &[Item], path: &[usize], order: Option<SortOrder>) -> Vec<TreeNode> {
+fn column_nodes(items: &[Item], path: &[usize], listing: Listing) -> Vec<TreeNode> {
     let icon_size = TableStyle::tengen().icon_size;
     items
         .iter()
@@ -275,7 +321,7 @@ fn column_nodes(items: &[Item], path: &[usize], order: Option<SortOrder>) -> Vec
                 .expandable(item.is_dir);
             match path.split_first() {
                 Some((&chosen, rest)) if chosen == index && item.is_dir => {
-                    column_nodes(&listed(&item.path, order), rest, order)
+                    column_nodes(&listed(&item.path, listing), rest, listing)
                         .into_iter()
                         .fold(node, TreeNode::child)
                 }
@@ -285,19 +331,22 @@ fn column_nodes(items: &[Item], path: &[usize], order: Option<SortOrder>) -> Vec
         .collect()
 }
 
-fn listed(folder: &std::path::Path, order: Option<SortOrder>) -> Vec<Item> {
-    let mut items = folder::list(folder, false).unwrap_or_default();
+// How the window lists a folder: its sort order and whether hidden items show.
+type Listing = (Option<SortOrder>, bool);
+
+fn listed(folder: &std::path::Path, (order, show_hidden): Listing) -> Vec<Item> {
+    let mut items = folder::list(folder, show_hidden).unwrap_or_default();
     sort(&mut items, order);
     items
 }
 
-fn item_at(items: &[Item], path: &[usize], order: Option<SortOrder>) -> Option<Item> {
+fn item_at(items: &[Item], path: &[usize], listing: Listing) -> Option<Item> {
     let (&first, rest) = path.split_first()?;
     let item = items.get(first)?.clone();
     if rest.is_empty() {
         return Some(item);
     }
-    item_at(&listed(&item.path, order), rest, order)
+    item_at(&listed(&item.path, listing), rest, listing)
 }
 
 fn preview(item: &Item) -> impl IntoElement {
@@ -326,25 +375,77 @@ fn preview(item: &Item) -> impl IntoElement {
         }))
 }
 
-fn column_view(
-    items: &[Item],
-    column_path: State<Vec<usize>>,
-    order: Option<SortOrder>,
-) -> impl IntoElement {
+fn column_view(items: &[Item], column_path: State<Vec<usize>>, listing: Listing) -> Browser {
     let path = column_path.read().clone();
     let items = items.to_vec();
-    Browser::new(tr!("contents"), column_nodes(&items, &path, order))
+    Browser::new(tr!("contents"), column_nodes(&items, &path, listing))
         .style(|style| OutlineViewStyle {
             column_width: BROWSER_COLUMN_WIDTH,
             ..style
         })
         .selection(column_path)
         .preview(move |path| {
-            item_at(&items, &path, order).map_or_else(
+            item_at(&items, &path, listing).map_or_else(
                 || rect().into_element(),
                 |item| preview(&item).into_element(),
             )
         })
+}
+
+fn gallery_view(
+    items: &[Item],
+    mut selection: State<Vec<usize>>,
+    open: impl Fn(Vec<usize>) + 'static,
+) -> impl IntoElement {
+    let open = Rc::new(open);
+    let chosen = selection.read().last().copied();
+    let thumbnails = items.iter().enumerate().map(|(index, item)| {
+        let open = open.clone();
+        rect()
+            .width(Size::px(THUMBNAIL + 2.0 * THUMBNAIL_BACKING))
+            .height(Size::px(THUMBNAIL + 2.0 * THUMBNAIL_BACKING))
+            .center()
+            .corner_radius(THUMBNAIL_BACKING * 2.0)
+            .maybe(chosen == Some(index), |thumbnail| {
+                thumbnail.background_style(ShapeStyle::Role(Role::SystemFill))
+            })
+            .on_mouse_down(move |event: Event<MouseEventData>| {
+                selection.set(vec![index]);
+                if EventsCombos::<()>::pressed(event.global_location).is_double() {
+                    open(vec![index]);
+                }
+            })
+            .child(item_image(item, THUMBNAIL))
+            .into_element()
+    });
+    VStack::new()
+        .expanded()
+        .child(
+            rect()
+                .width(Size::fill())
+                .height(Size::flex(1.0))
+                .padding(GALLERY_INSET)
+                .center()
+                .maybe_child(
+                    chosen
+                        .and_then(|index| items.get(index))
+                        .map(|item| item_image(item, GALLERY_PREVIEW)),
+                ),
+        )
+        .child(
+            ScrollView::new()
+                .direction(Direction::Horizontal)
+                .width(Size::fill())
+                .height(Size::px(
+                    THUMBNAIL + 2.0 * THUMBNAIL_BACKING + GALLERY_SCROLLER,
+                ))
+                .child(
+                    HStack::new()
+                        .spacing(THUMBNAIL_GAP - 2.0 * THUMBNAIL_BACKING)
+                        .padding(THUMBNAIL_BACKING)
+                        .children(thumbnails),
+                ),
+        )
 }
 
 #[cfg(test)]
