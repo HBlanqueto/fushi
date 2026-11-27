@@ -5,19 +5,24 @@ use bk::date::{CivilDate, CivilDateTime};
 use crate::localize::tr;
 
 /// The local date and time of `when` (POSIX `localtime_r`).
-fn local(when: SystemTime) -> Option<CivilDateTime> {
+/// The local calendar fields of `when` (POSIX `localtime_r`).
+pub fn local_tm(when: SystemTime) -> Option<libc::tm> {
     let seconds = match when.duration_since(UNIX_EPOCH) {
         Ok(after) => libc::time_t::try_from(after.as_secs()).ok()?,
         Err(before) => -libc::time_t::try_from(before.duration().as_secs()).ok()?,
     };
     let mut fields = std::mem::MaybeUninit::<libc::tm>::uninit();
     // SAFETY: both pointers are valid, and `fields` is read only after localtime_r filled it.
-    let fields = unsafe {
+    unsafe {
         if libc::localtime_r(&seconds, fields.as_mut_ptr()).is_null() {
             return None;
         }
-        fields.assume_init()
-    };
+        Some(fields.assume_init())
+    }
+}
+
+fn local(when: SystemTime) -> Option<CivilDateTime> {
+    let fields = local_tm(when)?;
     Some(CivilDateTime::new(
         CivilDate::new(
             fields.tm_year + 1900,

@@ -336,6 +336,12 @@ impl Component for FinderWindow {
                 if item.is_dir {
                     let mut history = history;
                     history.write().push(item.path);
+                } else if item
+                    .path
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+                {
+                    files.expand(&item.path);
                 } else {
                     platform::open(&item.path);
                 }
@@ -441,6 +447,7 @@ impl Component for FinderWindow {
                     }
                 }
                 _ if id == GET_INFO.id => files.get_info(&open_window),
+                _ if id == COMPRESS.id => files.compress(),
                 _ if id == OPEN_IN_NEW_WINDOW.id => files.open_in_windows(&open_window),
                 _ if id == OPEN_AND_CLOSE.id => {
                     files.open_in_windows(&open_window);
@@ -566,6 +573,15 @@ impl Component for FinderWindow {
                 && *mode.read() != ViewMode::Gallery,
         );
         use_menu_enabled(DUPLICATE.id, writable);
+        use_menu_enabled(COMPRESS.id, writable && real_folder);
+        use_menu_label(
+            COMPRESS.id,
+            tr!(
+                "compress-items",
+                count = selected.len(),
+                name = first_name.clone()
+            ),
+        );
         use_menu_enabled(MAKE_ALIAS.id, writable);
         use_menu_enabled(
             SHOW_ORIGINAL.id,
@@ -1341,6 +1357,54 @@ impl Files {
                 .paths
                 .into_iter()
                 .for_each(|path| open_window.open_value(Info(path))),
+        }
+    }
+
+    /// File ▸ Compress: the items into "name.zip", or "Archive.zip" for several, beside them.
+    // shortcut: compression runs on the UI thread with no progress; upgrade with a worker and Show Progress Window.
+    fn compress(self) {
+        let selected = self.selected();
+        let Some(first) = selected.first() else {
+            return;
+        };
+        let name = match selected.len() {
+            1 => first
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+            _ => tr!("archive-name").to_owned(),
+        };
+        let made = ops::create_free(
+            &self.current(),
+            |n| ops::renamed(&format!("{name}.zip"), false, n, ops::numbered),
+            |archive| crate::zip::compress(&selected, archive),
+        );
+        match made {
+            Ok(archive) => self.finish(
+                Step {
+                    action: "compress",
+                    name: platform::display_name(first),
+                    count: selected.len(),
+                    changes: vec![Change::Created(archive)],
+                },
+                None,
+            ),
+            Err(error) => self.notice(tr!("compress-failed"), error.to_string()),
+        }
+    }
+
+    /// Opening a ZIP archive expands it beside itself, as Finder hands it to Archive Utility.
+    fn expand(self, archive: &Path) {
+        match ops::expand(archive) {
+            Ok(placed) => self.finish(
+                Step {
+                    action: "expand",
+                    name: platform::display_name(archive),
+                    count: 1,
+                    changes: vec![Change::Created(placed)],
+                },
+                None,
+            ),
+            Err(error) => self.notice(tr!("operation-failed"), error.to_string()),
         }
     }
 

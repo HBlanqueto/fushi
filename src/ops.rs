@@ -128,6 +128,57 @@ pub fn merge_plan(from: &Path, into: &Path) -> Option<Vec<(PathBuf, PathBuf)>> {
     Some(plan)
 }
 
+/// Expands the ZIP file `archive` beside itself as Finder's Archive Utility does: its one top item under a free name,
+/// or a folder named after the archive for several. A failure leaves nothing but the archive.
+pub fn expand(archive: &Path) -> io::Result<PathBuf> {
+    let folder = archive.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let stem = archive
+        .file_stem()
+        .ok_or(io::ErrorKind::InvalidInput)?
+        .to_string_lossy()
+        .into_owned();
+    let staging = create_free(
+        folder,
+        |n| numbered(&format!(".{stem} expanding"), n),
+        |path| fs::create_dir(path),
+    )?;
+    let placed = crate::zip::extract(archive, &staging)
+        .and_then(|()| place_expanded(&staging, folder, &stem));
+    if placed.is_err() {
+        // Only the staging folder this call made, with what it extracted.
+        let _ = fs::remove_dir_all(&staging);
+    }
+    placed
+}
+
+fn place_expanded(staging: &Path, folder: &Path, stem: &str) -> io::Result<PathBuf> {
+    let top: Vec<PathBuf> = fs::read_dir(staging)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<io::Result<_>>()?;
+    match top.as_slice() {
+        [only] => {
+            let name = only
+                .file_name()
+                .ok_or(io::ErrorKind::InvalidInput)?
+                .to_string_lossy()
+                .into_owned();
+            let is_dir = fs::symlink_metadata(only)?.is_dir();
+            let placed = create_free(
+                folder,
+                |n| renamed(&name, is_dir, n, numbered),
+                |to| platform::rename_new(only, to),
+            )?;
+            let _ = fs::remove_dir(staging);
+            Ok(placed)
+        }
+        _ => create_free(
+            folder,
+            |n| numbered(stem, n),
+            |to| platform::rename_new(staging, to),
+        ),
+    }
+}
+
 pub fn remove_item(path: &Path) -> io::Result<()> {
     if fs::symlink_metadata(path)?.is_dir() {
         fs::remove_dir_all(path)
@@ -418,6 +469,41 @@ mod tests {
         );
         fs::write(dir.join("into/same.txt"), "changed").unwrap();
         assert_eq!(merge_plan(&dir.join("from"), &dir.join("into")), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn expand_places_one_item_or_a_folder_under_free_names() {
+        let dir = scratch("expand");
+        fs::write(dir.join("nota.txt"), "n").unwrap();
+        fs::write(dir.join("otra.txt"), "o").unwrap();
+        crate::zip::compress(&[dir.join("nota.txt")], &dir.join("nota.txt.zip")).unwrap();
+        crate::zip::compress(
+            &[dir.join("nota.txt"), dir.join("otra.txt")],
+            &dir.join("Archivo.zip"),
+        )
+        .unwrap();
+        assert_eq!(
+            expand(&dir.join("nota.txt.zip")).unwrap(),
+            dir.join("nota 2.txt")
+        );
+        assert_eq!(
+            expand(&dir.join("Archivo.zip")).unwrap(),
+            dir.join("Archivo")
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("Archivo/otra.txt")).unwrap(),
+            "o"
+        );
+        let names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(
+            !names
+                .iter()
+                .any(|name| name.to_string_lossy().starts_with('.'))
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 

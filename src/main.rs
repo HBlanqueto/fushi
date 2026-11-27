@@ -13,6 +13,7 @@ mod sidebar;
 mod toolbar;
 mod views;
 mod window;
+mod zip;
 
 use std::sync::OnceLock;
 

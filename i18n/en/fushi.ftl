@@ -345,3 +345,10 @@ paste-items-exactly = { $count ->
    *[other] Paste { $count } Items Exactly
 }
 open-in-new-window = Open in New Window
+compress-items = { $count ->
+    [0] Compress
+    [one] Compress “{ $name }”
+   *[other] Compress { $count } Items
+}
+archive-name = Archive
+compress-failed = Could not compress the items.

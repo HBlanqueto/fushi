@@ -1,10 +1,9 @@
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
-use std::mem::MaybeUninit;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use bk::portal::{file_path, file_uri};
 
@@ -54,16 +53,8 @@ pub fn info_path(contents: &str) -> Option<PathBuf> {
 
 /// `DeletionDate=` in local time, `YYYY-MM-DDThh:mm:ss`.
 pub fn deletion_date(time: SystemTime) -> String {
-    let seconds = time
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs()) as libc::time_t;
-    let mut local = MaybeUninit::<libc::tm>::uninit();
-    // SAFETY: localtime_r fills `local` from a valid time_t; it is read only when the call succeeded.
-    let local = unsafe {
-        if libc::localtime_r(&seconds, local.as_mut_ptr()).is_null() {
-            return String::new();
-        }
-        local.assume_init()
+    let Some(local) = crate::format::local_tm(time) else {
+        return String::new();
     };
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",

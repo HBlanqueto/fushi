@@ -342,3 +342,10 @@ paste-items-exactly = { $count ->
    *[other] Pegar { $count } elementos exactamente
 }
 open-in-new-window = Abrir en una ventana nueva
+compress-items = { $count ->
+    [0] Comprimir
+    [one] Comprimir “{ $name }”
+   *[other] Comprimir { $count } elementos
+}
+archive-name = Archivo
+compress-failed = No se pudieron comprimir los elementos.
