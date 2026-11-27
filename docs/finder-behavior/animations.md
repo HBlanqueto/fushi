@@ -141,6 +141,8 @@ At 700 pt the menu held exactly Share, Edit Tags, Action and Keka. The submenus 
 
 ## Animations
 
+These are the first luma captures. [micro-animations.md](micro-animations.md) measures the toolbar search, toolbar buttons and menus, the overflow button, the sidebar, the icon selection, the window's active look and the bars again in RGB with per-frame geometry and curve fits; where the two differ, it wins.
+
 Capture rate: 180 fps (5.0–6.2 ms between frames during motion; 11 ms in the first third of the list insertion). Durations run from the first changed frame to the first frame that equals the final picture, so they are ±6 ms. "Instant" means one frame.
 
 ### Summary

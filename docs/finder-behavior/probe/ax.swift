@@ -9,6 +9,11 @@ var args = Array(CommandLine.arguments.dropFirst())
 if ProcessInfo.processInfo.environment["FINDER_LOCK_HELD"] == nil {
   let fd = open(FX + "/finder.lock", O_CREAT | O_RDWR, 0o644); flock(fd, LOCK_EX)
 }
+func axt(_ t0: Double, _ what: String) {  // env AXT=file: append host-clock seconds before and after the AX call
+  guard let f = ProcessInfo.processInfo.environment["AXT"] else { return }
+  let l = String(format: "%.6f %.6f %@\n", t0, CACurrentMediaTime(), what)
+  if let h = FileHandle(forWritingAtPath: f) { h.seekToEndOfFile(); h.write(l.data(using: .utf8)!); h.closeFile() } else { try? l.write(toFile: f, atomically: false, encoding: .utf8) }
+}
 func die(_ s: String) -> Never { FileHandle.standardError.write((s + "\n").data(using: .utf8)!); exit(1) }
 guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else { die("no Finder") }
 let app = AXUIElementCreateApplication(finder.processIdentifier)
@@ -26,6 +31,7 @@ func clip(_ x: String, _ n: Int = 60) -> String { let t = x.replacingOccurrences
 func windows() -> [AXUIElement] { (a(app, "AXWindows") as? [AXUIElement]) ?? [] }
 func win(_ q: String) -> AXUIElement {
   let ws = windows()
+  if q.hasPrefix("wid:"), let n = Int(q.dropFirst(4)), let w = ws.first(where: { wid($0) == n }) { return w }
   if let i = Int(q), i < ws.count { return ws[i] }
   if let w = ws.first(where: { (s($0, "AXTitle") ?? "") == q }) { return w }
   if let w = ws.first(where: { (s($0, "AXTitle") ?? "").contains(q) }) { return w }
@@ -153,13 +159,13 @@ case "tree": let w = win(arg(0)); let e = el(w, arg(1)); dump(e, pt(w), arg(1).h
 case "find": let w = win(arg(0)); var o: [(String, AXUIElement)] = []; findAll(w, arg(1), "", &o); for (p, e) in o { print(p, line(e, pt(w))) }
 case "attrs": let w = win(arg(0)); let e = el(w, arg(1)); for n in names(e) { print(n, "=", clip(s(e, n) ?? "nil", 200)) }; print("actions:", actions(e))
 case "get": let w = win(arg(0)); print(s(el(w, arg(1)), arg(2)) ?? "nil")
-case "set": let w = win(arg(0)); let e = el(w, arg(1)); let err = AXUIElementSetAttributeValue(e, arg(2) as CFString, cfval(arg(3))); print(err == .success ? "ok" : "err \(err.rawValue)")
-case "act": let w = win(arg(0)); let err = AXUIElementPerformAction(el(w, arg(1)), arg(2) as CFString); print(err == .success ? "ok" : "err \(err.rawValue)")
+case "set": let w = win(arg(0)); let e = el(w, arg(1)); let v = cfval(arg(3)); let t0 = CACurrentMediaTime(); let err = AXUIElementSetAttributeValue(e, arg(2) as CFString, v); axt(t0, "set \(arg(1)) \(arg(2))"); print(err == .success ? "ok" : "err \(err.rawValue)")
+case "act": let w = win(arg(0)); let e = el(w, arg(1)); let t0 = CACurrentMediaTime(); let err = AXUIElementPerformAction(e, arg(2) as CFString); axt(t0, "act \(arg(1)) \(arg(2))"); print(err == .success ? "ok" : "err \(err.rawValue)")
 case "menu":
   let w = win(arg(0)); let e = el(w, arg(1)); AXUIElementSetMessagingTimeout(e, 0.5)
   _ = AXUIElementPerformAction(e, "AXScrollToVisible" as CFString); pause(0.2)
   // Finder implements AXShowMenu as a right click at the element's center: it must be visible and unobscured.
-  let err = AXUIElementPerformAction(e, "AXShowMenu" as CFString); pause(0.4)
+  let err = AXUIElementPerformAction(e, (ProcessInfo.processInfo.environment["AXMENU_ACTION"] ?? "AXShowMenu") as CFString); pause(0.4)
   guard let m = openMenu(e, w) else { print("ShowMenu err \(err.rawValue); app kids:", kids(app).map { s($0, "AXRole") ?? "?" }, "focused:", a(app, "AXFocusedUIElement").map { line($0 as! AXUIElement, .zero) } ?? "none"); die("no menu appeared") }
   dumpMenu(m, 0); _ = AXUIElementPerformAction(m, "AXCancel" as CFString)
 case "menubar":
@@ -183,6 +189,14 @@ case "select":
     print(err == .success ? "selected \(pick.count) via \(attr) on \(s(c, "AXRole") ?? "")" : "err \(err.rawValue)"); done = true; break
   }
   if !done { die("no container with matching items") }
+case "isel":  // isel W name...: sets IconView AXSelectedChildren to the item groups whose AXIdentifier is one of the names (sections included)
+  let w = win(arg(0)); let want = Set(r.dropFirst())
+  var o: [(String, AXUIElement)] = []; findAll(w, "AXList=IconView", "", &o)
+  guard let iv = o.first?.1 else { die("no IconView") }
+  var g: [(String, AXUIElement)] = []; findAll(iv, "AXGroup", "", &g)
+  let pick = g.map { $0.1 }.filter { want.contains(s($0, "AXIdentifier") ?? "") }
+  let err = AXUIElementSetAttributeValue(iv, "AXSelectedChildren" as CFString, pick as CFArray)
+  print(err == .success ? "selected \(pick.count)" : "err \(err.rawValue)")
 case "focused": if let f = a(app, "AXFocusedUIElement") { let e = f as! AXUIElement; print(line(e, .zero)); for n in names(e) { print(" ", n, "=", clip(s(e, n) ?? "nil", 200)) }; print(" actions:", actions(e)) } else { print("none") }
 case "resize": let w = win(arg(0)); print(AXUIElementSetAttributeValue(w, "AXSize" as CFString, cfval("size:\(arg(1)),\(arg(2))")).rawValue)
 case "move": let w = win(arg(0)); print(AXUIElementSetAttributeValue(w, "AXPosition" as CFString, cfval("point:\(arg(1)),\(arg(2))")).rawValue)

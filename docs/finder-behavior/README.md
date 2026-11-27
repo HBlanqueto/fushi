@@ -17,6 +17,7 @@ The reader is an engineer who builds Fushi's views, file operations or window ch
 | [context-menus.md](context-menus.md) | Menus on empty space, files, folders, apps, several items, sidebar and path bar |
 | [item-flows.md](item-flows.md) | New Folder, Duplicate, Make Alias, inline rename, invalid names, trash, Undo titles, drag modifiers |
 | [animations.md](animations.md) | Transitions and the toolbar in a narrow window |
+| [micro-animations.md](micro-animations.md) | Frame-by-frame motion of the search field, toolbar buttons, menus, overflow button, sidebar, selection, active look and bars |
 | [get-info.md](get-info.md) | Info window, Inspector and summary window |
 | [quick-look.md](quick-look.md) | Quick Look panel |
 | [status-bar.md](status-bar.md) | Status bar text formats and the icon-size slider |
@@ -36,7 +37,7 @@ macOS 27.2.1 (build 26B131), language es-419, region es_MX, Dark appearance, def
 2. **Accessibility probe.** [probe/ax.swift](probe/ax.swift) (`swiftc -O ax.swift -o ax`) reads Finder's AX tree, frames, menus and attributes, and sends AX actions (`AXPress`, `AXOpen`, `AXShowMenu`, `AXCancel`, `AXRaise`). It posts no mouse or keyboard events. Run it with no arguments for its commands. Each call holds a lock on `$FX/finder.lock`, because several measuring agents shared one Finder.
 3. **Captures.** `ax shot W file.png` runs `screencapture -x -o -l <window id>` (no shadow). Pixel values come from small Python PNG readers. Some captures are cropped to the content column so the user's sidebar folders do not show.
 4. **Strings.** `plutil -p` on `es_419.lproj/*.strings` and `en.lproj/LocalizableMerged.strings`, `strings -a` on `Base.lproj/*.nib` for English nib text, and AppKit and framework `.loctable` files. Keys are cited as `file key`, for example `LocalizableMerged.strings N2`.
-5. **Animations.** A ScreenCaptureKit frame recorder, built from BarrierKit's `scripts/macos-probes/anim/cap.swift` with its event-posting code removed, captures a screen region while an AX action runs. See [animations.md](animations.md).
+5. **Animations.** A ScreenCaptureKit frame recorder, built from BarrierKit's `scripts/macos-probes/anim/cap.swift` with its event-posting code removed, captures a screen region while an AX action runs. See [animations.md](animations.md); [micro-animations.md](micro-animations.md) uses its RGB successor [probe/cap2.swift](probe/cap2.swift) with the analyzer and fitter in [probe/](probe/).
 
 Helper tools named `$FX/tools/<name>/…` in the steps were throwaway scripts; each step says what they did.
 
