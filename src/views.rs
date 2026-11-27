@@ -523,6 +523,15 @@ fn listed(folder: &Path, (order, show_hidden): Listing) -> Vec<Item> {
     items
 }
 
+/// The folders the column view shows past its first column, for the live-update watch.
+pub fn column_folders(items: &[Item], path: &[usize], listing: Listing) -> Vec<PathBuf> {
+    (1..=path.len())
+        .filter_map(|depth| item_at(items, &path[..depth], listing))
+        .filter(|item| item.is_dir)
+        .map(|item| item.path)
+        .collect()
+}
+
 fn item_at(items: &[Item], path: &[usize], listing: Listing) -> Option<Item> {
     let (&first, rest) = path.split_first()?;
     let item = items.get(first)?.clone();

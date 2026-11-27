@@ -1,5 +1,8 @@
+mod burst;
 #[cfg(target_os = "linux")]
 mod file_manager1;
+#[cfg(target_os = "linux")]
+mod inotify;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -35,8 +38,9 @@ use macos as sys;
 use std::path::PathBuf;
 
 pub use sys::{
-    display_name, eject, hidden_flag, icon, kind, open, open_with, open_with_apps, places, recents,
-    rename_new, serve_file_manager, trash, utilities, volumes,
+    Watcher, display_name, eject, hidden_flag, icon, icon_revision, kind, open, open_with,
+    open_with_apps, places, recents, rename_new, serve_file_manager, trash, utilities, volumes,
+    watch,
 };
 
 /// An app that opens a file. `path` is its desktop entry (Linux) or bundle (macOS): `icon(&app.path, size)` draws it.

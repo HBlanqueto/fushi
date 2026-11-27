@@ -1,5 +1,9 @@
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Instant;
 
 use objc2::AnyThread;
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSWorkspace};
@@ -9,6 +13,7 @@ use objc2_foundation::{
 };
 
 use crate::places::{Place, PlaceKind};
+use crate::platform::burst::Burst;
 use crate::platform::{App, ShowRequest, Volume};
 
 pub fn places(home: &Path) -> Vec<Place> {
@@ -208,4 +213,124 @@ pub fn serve_file_manager(
     _on_request: impl Fn(ShowRequest) + Send + Sync + 'static,
 ) -> std::io::Result<()> {
     Ok(())
+}
+
+/// macOS draws the icons NSWorkspace gives, which no icon theme setting changes.
+pub fn icon_revision() -> u64 {
+    0
+}
+
+/// Watches until it drops: dropping it closes the pipe that ends the watcher thread.
+pub struct Watcher {
+    _stop: io::PipeWriter,
+}
+
+fn kevent(ident: i32, filter: i16, fflags: u32, udata: usize) -> libc::kevent {
+    libc::kevent {
+        ident: ident as usize,
+        filter,
+        flags: libc::EV_ADD | libc::EV_CLEAR,
+        fflags,
+        data: 0,
+        udata: udata as *mut libc::c_void,
+    }
+}
+
+/// Calls `changed` on its own thread with the folders whose entries were added, removed or renamed, a burst at a
+/// time: kqueue's `EVFILT_VNODE` on each folder. A folder that cannot be opened is left out.
+pub fn watch(
+    folders: Vec<PathBuf>,
+    changed: impl Fn(Vec<PathBuf>) + Send + 'static,
+) -> io::Result<Watcher> {
+    let opened: Vec<(std::fs::File, PathBuf)> = folders
+        .into_iter()
+        .filter_map(|folder| {
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_EVTONLY)
+                .open(&folder)
+                .ok()?;
+            Some((file, folder))
+        })
+        .collect();
+    let (stopped, stop) = io::pipe()?;
+    // SAFETY: kqueue takes no arguments; it returns -1 or a new descriptor that nothing else owns.
+    let queue = match unsafe { libc::kqueue() } {
+        -1 => return Err(io::Error::last_os_error()),
+        // SAFETY: the descriptor is new and owned by this `OwnedFd` alone.
+        descriptor => unsafe { OwnedFd::from_raw_fd(descriptor) },
+    };
+    let vnode = libc::NOTE_WRITE
+        | libc::NOTE_DELETE
+        | libc::NOTE_RENAME
+        | libc::NOTE_ATTRIB
+        | libc::NOTE_EXTEND;
+    let mut changes: Vec<libc::kevent> = opened
+        .iter()
+        .enumerate()
+        .map(|(index, (file, _))| kevent(file.as_raw_fd(), libc::EVFILT_VNODE, vnode, index))
+        .collect();
+    changes.push(kevent(
+        stopped.as_raw_fd(),
+        libc::EVFILT_READ,
+        0,
+        usize::MAX,
+    ));
+    // SAFETY: `changes` holds `changes.len()` initialized kevents, and no event list is asked for.
+    let registered = unsafe {
+        libc::kevent(
+            queue.as_raw_fd(),
+            changes.as_ptr(),
+            changes.len() as i32,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+        )
+    };
+    if registered == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    std::thread::spawn(move || {
+        let _stopped = stopped;
+        let mut burst = Burst::default();
+        let mut events = [kevent(0, 0, 0, 0); 8];
+        loop {
+            let wait = burst.wait(Instant::now()).map(|wait| libc::timespec {
+                tv_sec: wait.as_secs() as libc::time_t,
+                tv_nsec: wait.subsec_nanos() as libc::c_long,
+            });
+            let timeout = wait
+                .as_ref()
+                .map_or(std::ptr::null(), |wait| wait as *const _);
+            // SAFETY: `events` has room for its length of kevents, and `timeout` is null or points at `wait`.
+            let count = unsafe {
+                libc::kevent(
+                    queue.as_raw_fd(),
+                    std::ptr::null(),
+                    0,
+                    events.as_mut_ptr(),
+                    events.len() as i32,
+                    timeout,
+                )
+            };
+            if count == -1 {
+                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return;
+            }
+            let now = Instant::now();
+            for event in &events[..count as usize] {
+                // The pipe's end of file, when the `Watcher` drops, is the only event without a folder.
+                let Some((_, folder)) = opened.get(event.udata as usize) else {
+                    return;
+                };
+                burst.add(folder.clone(), now);
+            }
+            if let Some(folders) = burst.take_due(now) {
+                changed(folders);
+            }
+        }
+    });
+    Ok(Watcher { _stop: stop })
 }

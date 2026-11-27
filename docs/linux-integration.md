@@ -520,6 +520,11 @@ BK's `Alert`.
   about 100 ms and rescan on `IN_Q_OVERFLOW`. Also watch `user-dirs.dirs`, the
   bookmarks file, `mimeapps.list`, every `Trash/info` and `recently-used.xbel`.
   Mount changes come from `poll` on mountinfo (section 1).
+- **Today.** `platform::watch` (`src/platform/inotify.rs`; kqueue on macOS)
+  watches the folders a window shows: the current one, expanded list rows and
+  open columns (`src/live.rs`). A burst of 100 ms (`src/platform/burst.rs`)
+  lists them again. It also watches GTK's settings folders, so an icon theme
+  change shows at once. The other files above are not watched yet.
 
 ## 8. Tags and comments
 

@@ -7,7 +7,7 @@ use bk::prelude::Bytes;
 use crate::platform;
 
 thread_local! {
-    static CACHE: RefCell<HashMap<(PathBuf, u32), Option<Bytes>>> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<HashMap<(PathBuf, u32, u64), Option<Bytes>>> = RefCell::new(HashMap::new());
 }
 
 // Icons are drawn at twice their size so they stay sharp on a Retina or 2x display; the next power of
@@ -17,7 +17,7 @@ pub fn icon(path: &Path, size: f32) -> Option<Bytes> {
     CACHE.with(|cache| {
         cache
             .borrow_mut()
-            .entry((path.to_path_buf(), pixels))
+            .entry((path.to_path_buf(), pixels, platform::icon_revision()))
             .or_insert_with(|| platform::icon(path, pixels).map(Bytes::from))
             .clone()
     })

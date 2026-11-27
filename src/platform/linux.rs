@@ -6,6 +6,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -13,8 +14,9 @@ use crate::localize::tr;
 use crate::places::{Place, PlaceKind};
 use crate::platform::desktop_entry::{self, DesktopEntry};
 use crate::platform::icon_theme::Icons;
+pub use crate::platform::inotify::Watcher;
 use crate::platform::mime::{self, Database};
-use crate::platform::{App, ShowRequest, Volume, file_manager1, mimeapps, udisks, xdg};
+use crate::platform::{App, ShowRequest, Volume, file_manager1, inotify, mimeapps, udisks, xdg};
 // As modules they would clash with `recents()` and `volumes()` below.
 use crate::platform::recents as xbel;
 use crate::platform::volumes as mounts;
@@ -76,7 +78,7 @@ fn mime_dirs() -> Vec<PathBuf> {
 
 static MIME: LazyLock<Database> = LazyLock::new(|| Database::load(&mime_dirs()));
 
-// shortcut: a file's type is worked out once per path per process; upgrade with the folder's inotify watch when a file changes type in place.
+// `watch` forgets the types of a folder's files when the folder goes on screen and each time it changes.
 static TYPES: LazyLock<Mutex<HashMap<PathBuf, String>>> = LazyLock::new(Mutex::default);
 
 /// The MIME type of `path`, following links: `inode/*` for non-regular files, else shared-mime-info's checking order.
@@ -145,34 +147,56 @@ pub fn places(home: &Path) -> Vec<Place> {
     .collect()
 }
 
-// shortcut: the theme name is read once per process; upgrade with an inotify watch on settings.ini to follow a theme change live.
-/// The desktop's icon theme: GTK's `gtk-icon-theme-name`, which Malaysia's settings write, else `hicolor`.
-static THEME: LazyLock<String> = LazyLock::new(|| {
+/// The folders of GTK's `settings.ini`, user's first, GTK 4's before GTK 3's.
+fn gtk_settings_dirs() -> Vec<PathBuf> {
     std::iter::once(config_home(&home()))
         .chain(config_dirs())
         .chain([PathBuf::from("/etc")])
-        .flat_map(|dir| ["gtk-4.0", "gtk-3.0"].map(|gtk| dir.join(gtk).join("settings.ini")))
-        .find_map(|file| {
-            let groups = xdg::key_file(&read_text(&file)?);
-            xdg::group(&groups, "Settings")?
-                .get("gtk-icon-theme-name")
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| "hicolor".to_owned())
-});
+        .flat_map(|dir| ["gtk-4.0", "gtk-3.0"].map(|gtk| dir.join(gtk)))
+        .collect()
+}
 
-/// The icon base dirs (`~/.icons`, as GTK also `$XDG_DATA_HOME/icons`, each `$XDG_DATA_DIRS/icons`, pixmaps) and
-/// the files found per (names, size).
-type IconCache = (Icons, HashMap<(Vec<String>, u32), Option<PathBuf>>);
-static ICONS: LazyLock<Mutex<IconCache>> = LazyLock::new(|| {
-    let home = home();
-    let bases = [home.join(".icons"), data_home(&home).join("icons")]
-        .into_iter()
-        .chain(data_dirs().into_iter().map(|dir| dir.join("icons")))
-        .chain([PathBuf::from("/usr/share/pixmaps")])
-        .collect();
-    Mutex::new((Icons::new(bases), HashMap::new()))
-});
+/// The desktop's icon theme (GTK's `gtk-icon-theme-name`, which Malaysia's settings write, else `hicolor`), the icon
+/// base dirs (`~/.icons`, as GTK also `$XDG_DATA_HOME/icons`, each `$XDG_DATA_DIRS/icons`, pixmaps) and the files
+/// found per (names, size). `watch` reads it again when GTK's settings change.
+struct IconTheme {
+    name: String,
+    icons: Icons,
+    found: HashMap<(Vec<String>, u32), Option<PathBuf>>,
+}
+
+impl IconTheme {
+    fn read() -> Self {
+        let name = gtk_settings_dirs()
+            .iter()
+            .find_map(|dir| {
+                let groups = xdg::key_file(&read_text(&dir.join("settings.ini"))?);
+                xdg::group(&groups, "Settings")?
+                    .get("gtk-icon-theme-name")
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "hicolor".to_owned());
+        let home = home();
+        let bases = [home.join(".icons"), data_home(&home).join("icons")]
+            .into_iter()
+            .chain(data_dirs().into_iter().map(|dir| dir.join("icons")))
+            .chain([PathBuf::from("/usr/share/pixmaps")])
+            .collect();
+        Self {
+            name,
+            icons: Icons::new(bases),
+            found: HashMap::new(),
+        }
+    }
+}
+
+static ICONS: LazyLock<Mutex<IconTheme>> = LazyLock::new(|| Mutex::new(IconTheme::read()));
+static ICON_REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// Changes each time the icon theme does, so a cache of `icon` results asks again.
+pub fn icon_revision() -> u64 {
+    ICON_REVISION.load(Ordering::Relaxed)
+}
 
 /// The user dirs, home and `/` with their Icon Naming spec names, as Nautilus maps them.
 static SPECIAL_FOLDERS: LazyLock<Vec<(PathBuf, &str)>> = LazyLock::new(|| {
@@ -239,8 +263,8 @@ pub fn icon(path: &Path, size: u32) -> Option<Vec<u8>> {
         None => icon_names(path),
     };
     let file = {
-        let mut cache = lock(&ICONS);
-        let (icons, found) = &mut *cache;
+        let mut theme = lock(&ICONS);
+        let IconTheme { name, icons, found } = &mut *theme;
         found
             .entry((names.clone(), size))
             .or_insert_with(|| {
@@ -248,7 +272,7 @@ pub fn icon(path: &Path, size: u32) -> Option<Vec<u8>> {
                     &names.iter().map(String::as_str).collect::<Vec<_>>(),
                     size,
                     1,
-                    &THEME,
+                    name,
                 )
             })
             .clone()
@@ -650,4 +674,33 @@ pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
             error => Err(error),
         },
     }
+}
+
+fn forget_types(folders: &[PathBuf]) {
+    lock(&TYPES).retain(|path, _| {
+        !path
+            .parent()
+            .is_some_and(|parent| folders.iter().any(|folder| folder == parent))
+    });
+}
+
+/// Calls `changed` from a watcher thread with the folders on screen whose entries changed, a burst at a time, until
+/// the `Watcher` drops (docs/linux-integration.md, section 7). The folders' file types are worked out again, and a
+/// change in GTK's settings reloads the icon theme and counts as a change of every folder.
+pub fn watch(
+    folders: Vec<PathBuf>,
+    changed: impl Fn(Vec<PathBuf>) + Send + 'static,
+) -> io::Result<Watcher> {
+    forget_types(&folders);
+    let settings = gtk_settings_dirs();
+    let watched = [folders.clone(), settings.clone()].concat();
+    inotify::watch(watched, move |dirs| {
+        let theme_changed = dirs.iter().any(|dir| settings.contains(dir));
+        if theme_changed {
+            *lock(&ICONS) = IconTheme::read();
+            ICON_REVISION.fetch_add(1, Ordering::Relaxed);
+        }
+        forget_types(&dirs);
+        changed(if theme_changed { folders.clone() } else { dirs });
+    })
 }

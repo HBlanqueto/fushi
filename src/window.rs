@@ -248,6 +248,24 @@ impl Component for FinderWindow {
             transfer: use_state(|| None),
             apply_all: use_state(|| false),
         };
+        // Finder shows at once what other apps change: the folders on screen are watched and listed again.
+        let on_screen = use_memo(move || {
+            let mut folders = vec![history.read().current().clone()];
+            folders.extend(expanded.read().iter().cloned());
+            let listing = (*sort_order.read(), *show_hidden.read());
+            folders.extend(views::column_folders(
+                &items.read(),
+                &column_path.read(),
+                listing,
+            ));
+            folders
+        });
+        let changes = crate::live::use_folder_changes(on_screen.read().clone());
+        use_side_effect(move || {
+            if *changes.read() > 0 {
+                files.refresh(Vec::new());
+            }
+        });
         // BK closes an alert after its button's callback, so a prompt raised there waits until it has closed.
         use_side_effect(move || {
             let shown = *files.alert_shown.read();

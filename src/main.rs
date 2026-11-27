@@ -3,6 +3,7 @@ mod folder;
 mod format;
 mod icons;
 mod info;
+mod live;
 mod localize;
 mod menus;
 mod ops;

@@ -30,8 +30,10 @@ codegen-units = 16
 panic = "abort"
 strip = true
 
-# quick-xml reads shared-mime-info comments and recently-used.xbel; zbus serves FileManager1 and calls UDisks2. Both are already in BK's tree.
+# quick-xml reads shared-mime-info comments and recently-used.xbel; zbus serves FileManager1 and calls UDisks2;
+# nix watches the folders on screen (inotify). All three are already in BK's tree.
 [target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.31", features = ["inotify", "poll"] }
 quick-xml = "0.41"
 zbus = "5"
 
