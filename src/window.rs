@@ -200,12 +200,20 @@ impl Component for FinderWindow {
                 renaming.set(None);
             }
             let wanted = reveal.peek().clone();
-            if let Some(wanted) = wanted {
+            if let Some(Reveal { paths, kept }) = wanted {
+                let chosen_now = selection.peek().clone();
+                let paths = match kept {
+                    Some((chosen, before)) if chosen_now != chosen => chosen_now
+                        .iter()
+                        .filter_map(|&index| before.get(index).cloned())
+                        .collect(),
+                    _ => paths,
+                };
                 selection.set(
                     listed
                         .iter()
                         .enumerate()
-                        .filter(|(_, item)| wanted.contains(&item.path))
+                        .filter(|(_, item)| paths.contains(&item.path))
                         .map(|(index, _)| index)
                         .collect(),
                 );
@@ -614,6 +622,14 @@ impl Component for FinderWindow {
     }
 }
 
+/// What to select once the next listing lands: `paths`, unless the selection moved away from `kept`'s
+/// chosen rows of the listing before it; then the rows chosen since, found by path in the new listing.
+#[derive(Clone, PartialEq)]
+struct Reveal {
+    paths: Vec<PathBuf>,
+    kept: Option<(Vec<usize>, Vec<PathBuf>)>,
+}
+
 #[derive(Clone, PartialEq)]
 enum Prompt {
     EmptyTrash(PathBuf),
@@ -726,7 +742,7 @@ struct Files {
     revision: State<u64>,
     undo: State<Vec<Step>>,
     redo: State<Vec<Step>>,
-    reveal: State<Option<Vec<PathBuf>>>,
+    reveal: State<Option<Reveal>>,
     renaming: State<Option<PathBuf>>,
     rename_text: State<String>,
     prompt: State<Prompt>,
@@ -770,18 +786,35 @@ impl Files {
 
     /// Lists the folder again and selects `paths` once the new listing lands.
     fn refresh(mut self, paths: Vec<PathBuf>) {
-        self.reveal.set(Some(paths));
+        let chosen = self.selection.peek().clone();
+        let listed = self
+            .items
+            .peek()
+            .iter()
+            .map(|item| item.path.clone())
+            .collect();
+        self.reveal.set(Some(Reveal {
+            paths,
+            kept: Some((chosen, listed)),
+        }));
         *self.revision.write() += 1;
     }
 
     /// Records the changes that happened as one undo step, selects their items, and reports the error that stopped the rest.
-    fn finish(mut self, step: Step, error: Option<(String, io::Error)>) {
+    fn finish(self, step: Step, error: Option<(String, io::Error)>) {
         self.refresh(
             step.changes
                 .iter()
                 .map(|change| change.path().to_path_buf())
                 .collect(),
         );
+        self.record(step);
+        if let Some((title, error)) = error {
+            self.notice(title, error.to_string());
+        }
+    }
+
+    fn record(mut self, step: Step) {
         if step.action == "alias" {
             // Finder registers no Undo for Make Alias, and Undo reads disabled after it (item-flows.md).
             self.undo.write().clear();
@@ -789,9 +822,6 @@ impl Files {
         } else if !step.changes.is_empty() {
             self.undo.write().push(step);
             self.redo.write().clear();
-        }
-        if let Some((title, error)) = error {
-            self.notice(title, error.to_string());
         }
     }
 
@@ -955,7 +985,7 @@ impl Files {
                 .collect();
             self.selection.set(indices);
         } else {
-            self.reveal.set(Some(paths));
+            self.reveal.set(Some(Reveal { paths, kept: None }));
             self.history.write().push(folder);
         }
     }
@@ -1173,15 +1203,21 @@ impl Files {
         }
         let to = from.with_file_name(&name);
         match ops::rename_item(&from, &to) {
-            Ok(()) => self.finish(
-                Step {
+            Ok(()) => {
+                // A press elsewhere commits too: what is selected now stays selected, the renamed item by its new name.
+                let selected = self
+                    .selected()
+                    .into_iter()
+                    .map(|path| if path == from { to.clone() } else { path })
+                    .collect();
+                self.record(Step {
                     action: "rename",
                     name: old,
                     count: 1,
                     changes: vec![Change::Moved(from, to)],
-                },
-                None,
-            ),
+                });
+                self.refresh(selected);
+            }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 let is_dir = fs::symlink_metadata(&from).is_ok_and(|metadata| metadata.is_dir());
                 let taken = match ops::split_extension(&name, is_dir) {
