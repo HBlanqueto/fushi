@@ -19,10 +19,14 @@ func children(_ element: AXUIElement) -> [AXUIElement] {
     attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
 }
 
+// `BENCH_TITLE` pins the window with that title, as Finder may have other windows open; without it, the main window.
+let pinnedTitle = ProcessInfo.processInfo.environment["BENCH_TITLE"]
+
 func mainWindow(_ pid: pid_t) -> AXUIElement {
     let app = AXUIElementCreateApplication(pid)
     let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-    guard let window = windows.first(where: { attribute($0, kAXMainAttribute) as? Bool == true }) ?? windows.first
+    let pinned = pinnedTitle.flatMap { title in windows.first { attribute($0, kAXTitleAttribute) as? String == title } }
+    guard let window = pinned ?? windows.first(where: { attribute($0, kAXMainAttribute) as? Bool == true }) ?? windows.first
     else { fail("pid \(pid) has no window") }
     return window
 }
@@ -30,7 +34,19 @@ func mainWindow(_ pid: pid_t) -> AXUIElement {
 // Prints `id x y width height` of the pid's frontmost normal window, in screen points with a top-left origin.
 func window(_ pid: pid_t) {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-    guard let info = list.first(where: { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }),
+    // CoreGraphics names windows only for apps with Screen Recording, so the pinned window is matched by its frame.
+    let pinnedFrame = pinnedTitle.map { _ -> CGRect in
+        let window = mainWindow(pid)
+        var origin = CGPoint.zero, size = CGSize.zero
+        if let value = attribute(window, kAXPositionAttribute) { AXValueGetValue(value as! AXValue, .cgPoint, &origin) }
+        if let value = attribute(window, kAXSizeAttribute) { AXValueGetValue(value as! AXValue, .cgSize, &size) }
+        return CGRect(origin: origin, size: size)
+    }
+    let titled = { (info: [String: Any]) -> Bool in
+        guard let frame = pinnedFrame, let bounds = info[kCGWindowBounds as String] as? [String: Double] else { return true }
+        return CGRect(x: bounds["X"]!, y: bounds["Y"]!, width: bounds["Width"]!, height: bounds["Height"]!) == frame
+    }
+    guard let info = list.first(where: { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 && titled($0) }),
           let id = info[kCGWindowNumber as String] as? Int,
           let bounds = info[kCGWindowBounds as String] as? [String: Double]
     else { fail("pid \(pid) shows no window") }
@@ -40,7 +56,9 @@ func window(_ pid: pid_t) {
 // Makes the pid's app frontmost and its main window key, so a capture shows the active look.
 func activate(_ pid: pid_t) {
     AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-    AXUIElementPerformAction(mainWindow(pid), kAXRaiseAction as CFString)
+    let window = mainWindow(pid)
+    AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+    AXUIElementPerformAction(window, kAXRaiseAction as CFString)
 }
 
 // The View menu's first four items are the four views in Finder and in Fushi: `view PID` prints the checked one, `view PID N` picks one.
@@ -54,6 +72,20 @@ func view(_ pid: pid_t, _ index: Int?) {
     } else {
         print(items.firstIndex { !(attribute($0, "AXMenuItemMarkChar") as? String ?? "").isEmpty } ?? 0)
     }
+}
+
+// The front window's title, and Go ▸ Enclosing Folder (the Go menu's third item in Finder and Fushi).
+func title(_ pid: pid_t) {
+    let app = AXUIElementCreateApplication(pid)
+    let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    print(windows.first.flatMap { attribute($0, kAXTitleAttribute) as? String } ?? "")
+}
+
+func up(_ pid: pid_t) {
+    guard let bar = attribute(AXUIElementCreateApplication(pid), kAXMenuBarAttribute) else { fail("pid \(pid) has no menu bar") }
+    let tops = children(bar as! AXUIElement)
+    guard tops.count > 5, let menu = children(tops[5]).first, children(menu).count > 2 else { fail("pid \(pid) has no Go menu") }
+    AXUIElementPerformAction(children(menu)[2], kAXPressAction as CFString)
 }
 
 func frame(_ pid: pid_t, _ x: Double, _ y: Double, _ width: Double, _ height: Double) {
@@ -218,9 +250,11 @@ case ("frame", 7): frame(pid_t(args[2])!, Double(args[3])!, Double(args[4])!, Do
 case ("menus", 3): menus(pid_t(args[2])!)
 case ("tree", 3): tree(pid_t(args[2])!)
 case ("raise", 3): activate(pid_t(args[2])!)
+case ("title", 3): title(pid_t(args[2])!)
+case ("up", 3): up(pid_t(args[2])!)
 case ("view", 3): view(pid_t(args[2])!, nil)
 case ("view", 4): view(pid_t(args[2])!, Int(args[3])!)
 case ("docmenus", 4): docMenus(args[2], args[3])
 case ("compose", 6): compose(args[2], args[3], args[4], args[5])
-default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | view PID [N] | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF")
+default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | title PID | up PID | view PID [N] | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF")
 }

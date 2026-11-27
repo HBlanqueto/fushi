@@ -52,6 +52,9 @@ differ.
    when it ends.
 3. It opens the folder in Finder (`open -a Finder`), then sets both windows to
    the same size through `AXSize`: Finder at (40, 60), Fushi to its right.
+   Both apps title the window with the folder's name, so the helper works on
+   the window of that title (`BENCH_TITLE`) and leaves Finder's other windows
+   alone.
 4. It raises each window (frontmost app, key window) before capturing it, so
    both show the active look, and converts each capture from the display's
    profile to sRGB, so pixel values compare with the kit's tokens. It captures both windows, writes
@@ -59,8 +62,10 @@ differ.
    both menu bars and the document, and writes the two diffs.
 5. It switches both windows through the four views (the first four items of
    the View menu, pressed through Accessibility), captures each, and puts
-   Finder's view for the folder back. Then it narrows both windows to 745 pt
-   and captures them again.
+   Finder's view for the folder back. Column and gallery views select the first
+   folder and Finder's window follows it, so the bench then goes back up with
+   Go ▸ Enclosing Folder. Then it narrows both windows to 745 pt and captures
+   them again.
 6. Read `side-by-side.png` first, then `diff.png` for small offsets. Finder's
    view settings (icon size, grouping, sidebar items) are the user's, so a
    difference there may be a setting, not a bug.
@@ -75,6 +80,7 @@ bench`):
 | `bench window PID` | Prints `id x y width height` of the pid's frontmost window |
 | `bench frame PID X Y W H` | Moves and resizes the pid's main window |
 | `bench view PID [N]` | Prints the checked view (0–3), or picks view N from the View menu |
+| `bench title PID`, `bench up PID` | Prints the front window's title; presses Go ▸ Enclosing Folder |
 | `bench raise PID` | Makes the pid's app frontmost and raises its main window |
 | `bench tree PID` | Prints the main window's Accessibility tree with frames relative to the window |
 | `bench menus PID` | Prints the menu bar as in `fushi-menus.txt` |

@@ -7,6 +7,9 @@ folder=$(cd "${1:-$HOME}" && pwd)
 width=${2:-907}
 height=${3:-859}
 out=${BENCH_OUT:-${TMPDIR:-/tmp}/fushi-bench}
+# Finder and Fushi title the window with the folder's name; the helper works on that window only.
+BENCH_TITLE=$(basename "$folder")
+export BENCH_TITLE
 mkdir -p "$out"
 helper=$out/bench
 [ "$helper" -nt scripts/bench.swift ] || swiftc -O scripts/bench.swift -o "$helper"
@@ -17,7 +20,9 @@ mkdir -p "$app/Contents/MacOS"
 cp target/debug/fushi "$app/Contents/MacOS/Fushi"
 sed -n '/^<?xml/,/^<\/dict><\/plist>/p' src/platform/macos/run.sh >"$app/Contents/Info.plist"
 codesign --force --sign - "$app" >/dev/null 2>&1
-"$app/Contents/MacOS/Fushi" "$folder" >"$out/fushi.log" 2>&1 &
+# Fushi hands a second launch to the running instance through a lock in $TMPDIR; a private one makes this its own.
+mkdir -p "$out/tmp"
+TMPDIR="$out/tmp" "$app/Contents/MacOS/Fushi" "$folder" >"$out/fushi.log" 2>&1 &
 fushi=$!
 trap 'kill $fushi 2>/dev/null || true' EXIT
 open -a Finder "$folder"
@@ -50,12 +55,22 @@ done
 # The four views (View ▸ as Icons … as Gallery); Finder's own choice for the folder is put back.
 finder_view=$("$helper" view "$finder")
 for view in 1 2 3 4; do
-    "$helper" view "$finder" $((view - 1))
-    "$helper" view "$fushi" $((view - 1))
+    for side in finder fushi; do
+        eval pid=\$$side
+        "$helper" raise "$pid"
+        sleep 0.5
+        "$helper" view "$pid" $((view - 1))
+    done
     sleep 1
     capture "view$view-"
 done
+# A View menu item acts on the frontmost window, so Finder comes forward before its view is put back.
+"$helper" raise "$finder"
+sleep 0.5
 "$helper" view "$finder" "$finder_view"
+# Column and gallery views select the first folder, and Finder's window follows it; it goes back up to the folder.
+sleep 0.5
+[ "$("$helper" title "$finder")" = "$BENCH_TITLE" ] || "$helper" up "$finder"
 "$helper" view "$fushi" 0
 
 # A narrow window, where toolbar items move into the » menu.
