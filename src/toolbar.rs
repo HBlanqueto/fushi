@@ -34,6 +34,7 @@ pub fn toolbar(
     shown: bool,
     search: State<String>,
     grouped: bool,
+    search_presented: State<bool>,
 ) -> Titlebar {
     // Finder's Hide Toolbar leaves a plain title bar and hides the sidebar with it.
     if !shown {
@@ -132,7 +133,9 @@ pub fn toolbar(
         )
         .toolbar(ToolbarItem::new(
             ToolbarItemPlacement::PrimaryAction,
-            ToolbarSearch::new(search, tr!("search")).collapsed(true),
+            ToolbarSearch::new(search, tr!("search"))
+                .collapsed(true)
+                .is_presented(search_presented),
         ))
 }
 

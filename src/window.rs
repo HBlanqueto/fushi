@@ -114,6 +114,7 @@ impl Component for FinderWindow {
         let status_bar_shown = use_state(|| false);
         let toolbar_shown = use_state(|| true);
         let search = use_state(String::new);
+        let search_presented = use_state(|| false);
         let icon_size = use_state(|| CollectionViewStyle::tengen().icon_size);
         let revision = use_state(|| 0u64);
         let (recents, recents_request) = use_worker(Vec::new(), |()| platform::recents());
@@ -377,6 +378,10 @@ impl Component for FinderWindow {
                 _ if id == TOGGLE_PATH_BAR.id => path_bar_shown.toggle(),
                 _ if id == TOGGLE_STATUS_BAR.id => status_bar_shown.toggle(),
                 _ if id == TOGGLE_TOOLBAR.id => toolbar_shown.toggle(),
+                _ if id == SEARCH.id => {
+                    let mut presented = search_presented;
+                    presented.set(true);
+                }
                 _ if id == BACK.id => history.write().back(),
                 _ if id == FORWARD.id => history.write().forward(),
                 _ if id == ENCLOSING_FOLDER.id => {
@@ -672,6 +677,7 @@ impl Component for FinderWindow {
                 tr!("show-path-bar")
             },
         );
+        use_menu_enabled(SEARCH.id, true);
         use_menu_label(
             TOGGLE_TOOLBAR.id,
             if *toolbar_shown.read() {
@@ -718,6 +724,7 @@ impl Component for FinderWindow {
                 *toolbar_shown.read(),
                 search,
                 *grouped.read(),
+                search_presented,
             ))
             .content(Content::flex())
             .child(
