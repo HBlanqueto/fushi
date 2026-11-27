@@ -24,6 +24,7 @@ fn slot_width(style: &ToolGroupStyle, width: f32, count: usize) -> f32 {
     (width - 2.0 * style.padding - (count - 1.0) * style.separator_size.0) / count
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn toolbar(
     title: String,
     mut history: State<History<PathBuf>>,
@@ -32,6 +33,7 @@ pub fn toolbar(
     on_action: Callback<String, ()>,
     shown: bool,
     search: State<String>,
+    grouped: bool,
 ) -> Titlebar {
     // Finder's Hide Toolbar leaves a plain title bar and hides the sidebar with it.
     if !shown {
@@ -87,10 +89,10 @@ pub fn toolbar(
                         ),
                         ..style
                     })
-                    .child(group_menu()),
+                    .child(group_menu(grouped, on_action.clone())),
             )
             .menu_form(
-                vec![MenuItem::submenu(tr!("group-by"), group_items())],
+                vec![MenuItem::submenu(tr!("group-by"), group_items(grouped))],
                 on_action.clone(),
             ),
         )
@@ -162,13 +164,16 @@ fn view_menu(mode: ViewMode, on_action: Callback<String, ()>) -> MenuButton {
 }
 
 // Finder's Group menu (docs/finder-window.md, "Group menu"); Fushi does not group yet, so None stays checked.
-fn group_items() -> Vec<MenuItem> {
+pub const GROUP_NONE: &str = "group-none";
+pub const GROUP_KIND: &str = "group-kind";
+
+fn group_items(grouped: bool) -> Vec<MenuItem> {
     let by = |id: &str, label: &'static str| MenuItem::action(id, label).with_enabled(false);
     vec![
-        MenuItem::action("group-none", tr!("none")).with_check(CheckState::Checkbox(true)),
+        MenuItem::action(GROUP_NONE, tr!("none")).with_check(CheckState::Checkbox(!grouped)),
         MenuItem::Separator,
         by("group-name", tr!("name")),
-        by("group-kind", tr!("kind")),
+        MenuItem::action(GROUP_KIND, tr!("kind")).with_check(CheckState::Checkbox(grouped)),
         by("group-application", tr!("application")),
         by("group-last-opened", tr!("date-last-opened")),
         by("group-added", tr!("date-added")),
@@ -179,13 +184,14 @@ fn group_items() -> Vec<MenuItem> {
     ]
 }
 
-fn group_menu() -> MenuButton {
+fn group_menu(grouped: bool, on_action: Callback<String, ()>) -> MenuButton {
     MenuButton::system_image(
         tr!("group"),
         Symbol::SquareGrid3x1BelowLineGrid1x2,
-        group_items(),
+        group_items(grouped),
     )
     .menu_indicator(Visibility::Visible)
+    .on_activate(on_action)
 }
 
 // Finder's Action menu (docs/finder-window.md, "Action menu"), without the Apple-only and tag rows.

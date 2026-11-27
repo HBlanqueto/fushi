@@ -64,6 +64,7 @@ pub fn content(
     column_path: State<Vec<usize>>,
     show_hidden: bool,
     (current, expanded, content_size): (&Path, State<HashSet<PathBuf>>, (f32, f32)),
+    grouped: bool,
 ) -> Element {
     let editor = rename.map(|rename| {
         let editor =
@@ -72,7 +73,7 @@ pub fn content(
     });
     match mode {
         ViewMode::Icons => {
-            let view = icon_view(items, selection, open, on_action, icon_size)
+            let view = icon_view(items, selection, open, on_action, icon_size, grouped)
                 .rename_action(on_start_rename);
             match editor {
                 Some((index, editor)) => view.editing(index, editor),
@@ -157,6 +158,41 @@ fn finder_kind(item: &Item) -> String {
         KIND_TEXT_WIDTH,
         |kind| bk::menu::measure_text(kind, size),
     )
+}
+
+/// Finder's groups for Group By Kind, in Finder's order (`LocalizableMerged.strings` GROUP_*):
+/// folders, applications, documents, images, movies and music.
+pub fn kind_group(item: &Item) -> usize {
+    let extension = item
+        .path
+        .extension()
+        .map(|extension| extension.to_string_lossy().to_lowercase());
+    match (item.is_dir, extension.as_deref()) {
+        (true, Some("app")) | (false, Some("desktop")) => 1,
+        (true, _) => 0,
+        (
+            _,
+            Some(
+                "png" | "jpg" | "jpeg" | "gif" | "heic" | "heif" | "webp" | "tif" | "tiff" | "bmp"
+                | "svg",
+            ),
+        ) => 3,
+        (_, Some("mp4" | "mov" | "m4v" | "avi" | "mkv" | "webm" | "mpg" | "mpeg")) => 4,
+        (_, Some("mp3" | "m4a" | "aac" | "wav" | "flac" | "aiff" | "ogg" | "opus")) => 5,
+        _ => 2,
+    }
+}
+
+fn kind_group_title(group: usize) -> String {
+    match group {
+        0 => tr!("group-folders"),
+        1 => tr!("group-applications"),
+        3 => tr!("group-images"),
+        4 => tr!("group-movies"),
+        5 => tr!("group-music"),
+        _ => tr!("group-documents"),
+    }
+    .to_string()
 }
 
 /// Whether a header's first click sorts its column newest or largest first, as Finder's dates and sizes.
@@ -290,8 +326,10 @@ fn icon_view(
     open: impl Fn(Vec<usize>) + 'static,
     on_action: Callback<String, ()>,
     icon_size: f32,
+    grouped: bool,
 ) -> CollectionView {
     let (tile_width, tile_height) = grid_pitch(icon_size);
+    let mut group = None;
     items
         .iter()
         .fold(
@@ -301,7 +339,16 @@ fn icon_view(
                 tile_height,
                 ..style
             }),
-            |view, item| view.item(item_image(item, icon_size), item.display.clone()),
+            |view, item| {
+                let view = match kind_group(item) {
+                    of_item if grouped && group != Some(of_item) => {
+                        group = Some(of_item);
+                        view.section(kind_group_title(of_item))
+                    }
+                    _ => view,
+                };
+                view.item(item_image(item, icon_size), item.display.clone())
+            },
         )
         .selection(selection)
         .primary_action(open)
@@ -602,6 +649,16 @@ mod tests {
 
     fn names(items: &[Item]) -> Vec<&str> {
         items.iter().map(|item| item.name.as_str()).collect()
+    }
+
+    #[test]
+    fn kind_group_follows_finders_groups() {
+        assert_eq!(kind_group(&item("Fotos", true, 0, 1)), 0);
+        assert_eq!(kind_group(&item("Safari.app", true, 0, 1)), 1);
+        assert_eq!(kind_group(&item("nota.txt", false, 1, 1)), 2);
+        assert_eq!(kind_group(&item("foto.PNG", false, 1, 1)), 3);
+        assert_eq!(kind_group(&item("clip.mov", false, 1, 1)), 4);
+        assert_eq!(kind_group(&item("tema.mp3", false, 1, 1)), 5);
     }
 
     #[test]

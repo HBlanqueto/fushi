@@ -283,3 +283,10 @@ kind-pdf = PDF
 kind-zip = ZIP
 kind-jpeg = JPEG
 kind-png = PNG
+# Finder's groups for Group By Kind (LocalizableMerged.strings GROUP_*).
+group-folders = Carpetas
+group-applications = Aplicaciones
+group-documents = Documentos
+group-images = Imágenes
+group-movies = Videos
+group-music = Música

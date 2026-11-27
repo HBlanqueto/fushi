@@ -86,6 +86,19 @@ pub const SORT_BY_TAGS: Action =
     Action::new("sort-tags", || tr!("tags")).shortcut(keys(CONTROL_OPTION_COMMAND, '7'));
 pub const CLEAN_UP: Action = Action::new("clean-up", || tr!("clean-up"));
 pub const CLEAN_UP_BY: &str = "clean-up-by";
+// Clean Up By rearranges a free icon grid once; Fushi's grid is always arranged, so they stay off, as Finder's are while a view is arranged.
+pub const CLEAN_UP_BY_NAME: Action =
+    Action::new("clean-up-name", || tr!("name")).shortcut(keys(OPTION_COMMAND, '1'));
+pub const CLEAN_UP_BY_KIND: Action =
+    Action::new("clean-up-kind", || tr!("kind")).shortcut(keys(OPTION_COMMAND, '2'));
+pub const CLEAN_UP_BY_MODIFIED: Action = Action::new("clean-up-modified", || tr!("date-modified"))
+    .shortcut(keys(OPTION_COMMAND, '5'));
+pub const CLEAN_UP_BY_CREATED: Action =
+    Action::new("clean-up-created", || tr!("date-created"));
+pub const CLEAN_UP_BY_SIZE: Action =
+    Action::new("clean-up-size", || tr!("size")).shortcut(keys(OPTION_COMMAND, '6'));
+pub const CLEAN_UP_BY_TAGS: Action =
+    Action::new("clean-up-tags", || tr!("tags")).shortcut(keys(OPTION_COMMAND, '7'));
 pub const TOGGLE_TAB_BAR: Action =
     Action::new("toggle-tab-bar", || tr!("show-tab-bar")).shortcut(keys(SHIFT_COMMAND, 't'));
 pub const SHOW_ALL_TABS: Action =
@@ -307,7 +320,20 @@ pub fn commands() -> Commands {
                 MenuItem::submenu(tr!("sort-by"), sort_items()).with_id(SORT_BY),
                 CLEAN_UP.item(false),
                 alternate(CLEAN_UP_SELECTION, false),
-                MenuItem::submenu(tr!("clean-up-by"), Vec::new())
+                MenuItem::submenu(
+                    tr!("clean-up-by"),
+                    [
+                        CLEAN_UP_BY_NAME,
+                        CLEAN_UP_BY_KIND,
+                        CLEAN_UP_BY_MODIFIED,
+                        CLEAN_UP_BY_CREATED,
+                        CLEAN_UP_BY_SIZE,
+                        CLEAN_UP_BY_TAGS,
+                    ]
+                    .iter()
+                    .map(|action| action.item(false))
+                    .collect(),
+                )
                     .with_id(CLEAN_UP_BY)
                     .with_enabled(false),
                 separator(),

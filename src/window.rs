@@ -83,6 +83,7 @@ impl Component for FinderWindow {
         let column_path = use_state(Vec::<usize>::new);
         let expanded = use_state(HashSet::<PathBuf>::new);
         let content_size = use_state(|| (0.0f32, 0.0f32));
+        let grouped = use_state(|| false);
         let sort_order = use_state(|| {
             Some(SortOrder {
                 column: views::NAME,
@@ -115,6 +116,9 @@ impl Component for FinderWindow {
                 .is_none_or(|order| order.column == views::NAME);
             if preferences.read().folders_on_top && by_name {
                 items.sort_by_key(|item| !item.is_dir);
+            }
+            if *grouped.read() {
+                items.sort_by_key(views::kind_group);
             }
             views::disclose(
                 items,
@@ -325,6 +329,15 @@ impl Component for FinderWindow {
                 _ if id == AS_LIST.id => mode.set(ViewMode::List),
                 _ if id == AS_COLUMNS.id => mode.set(ViewMode::Columns),
                 _ if id == AS_GALLERY.id => mode.set(ViewMode::Gallery),
+                _ if id == USE_GROUPS.id || id == toolbar::GROUP_KIND || id == toolbar::GROUP_NONE => {
+                    let mut grouped = grouped;
+                    let on = match id {
+                        _ if id == toolbar::GROUP_KIND => true,
+                        _ if id == toolbar::GROUP_NONE => false,
+                        _ => !*grouped.peek(),
+                    };
+                    grouped.set(on);
+                }
                 _ if views::sort_for(id).is_some() => {
                     let mut sort_order = sort_order;
                     sort_order.set(views::sort_for(id));
@@ -567,6 +580,8 @@ impl Component for FinderWindow {
         use_menu_enabled(AS_COLUMNS.id, true);
         use_menu_checked(AS_COLUMNS.id, *mode.read() == ViewMode::Columns);
         use_menu_enabled(AS_GALLERY.id, true);
+        use_menu_enabled(USE_GROUPS.id, true);
+        use_menu_checked(USE_GROUPS.id, *grouped.read());
         use_menu_checked(AS_GALLERY.id, *mode.read() == ViewMode::Gallery);
         for (action, order) in views::SORT_MENU {
             use_menu_enabled(action.id, true);
@@ -625,6 +640,7 @@ impl Component for FinderWindow {
             column_path,
             *show_hidden.read(),
             (&current, expanded, *content_size.read()),
+            *grouped.read(),
         );
 
         let detail = VStack::new()
@@ -637,6 +653,7 @@ impl Component for FinderWindow {
                 on_action,
                 *toolbar_shown.read(),
                 search,
+                *grouped.read(),
             ))
             .content(Content::flex())
             .child(
