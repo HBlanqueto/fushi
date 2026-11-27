@@ -1,11 +1,13 @@
 use std::cmp::Ordering;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use bk::app::{Action, COPY};
 use bk::menu::MenuItem;
 use bk::prelude::*;
 use bk::views::collection::{CollectionView, FieldEditor};
-use bk::views::table::{SortOrder, Table, TruncationMode};
+use bk::views::table::{DisclosureTableRow, SortOrder, Table, TruncationMode};
 use bk::views::tree::{Browser, TreeNode};
 
 use crate::folder::{self, Item};
@@ -60,6 +62,7 @@ pub fn content(
     sort_order: State<Option<SortOrder>>,
     column_path: State<Vec<usize>>,
     show_hidden: bool,
+    (current, expanded): (&Path, State<HashSet<PathBuf>>),
 ) -> Element {
     let editor = rename.map(|rename| {
         let editor =
@@ -77,7 +80,32 @@ pub fn content(
             .into_element()
         }
         ViewMode::List => {
-            let view = list_view(items, selection, open, sort_order).rename_action(on_start_rename);
+            let view = list_view(items, selection, open, sort_order)
+                .disclosure_rows(disclosure_rows(items, current, &expanded.read()), {
+                    let paths: Vec<PathBuf> = items.iter().map(|item| item.path.clone()).collect();
+                    let listing = (*sort_order.read(), show_hidden);
+                    move |row: usize| {
+                        let (mut expanded, mut selection) = (expanded, selection);
+                        let Some(path) = paths.get(row) else {
+                            return;
+                        };
+                        let mut open = expanded.peek().clone();
+                        let delta = if open.insert(path.clone()) {
+                            disclose(listed(path, listing), &open, listing).len() as isize
+                        } else {
+                            open.remove(path);
+                            let inside = paths[row + 1..]
+                                .iter()
+                                .take_while(|below| below.starts_with(path))
+                                .count();
+                            -(inside as isize)
+                        };
+                        let kept = shifted_selection(&selection.peek(), row, delta);
+                        selection.set(kept);
+                        expanded.set(open);
+                    }
+                })
+                .rename_action(on_start_rename);
             match editor {
                 Some((index, editor)) => view.editing(index, editor),
                 None => view,
@@ -193,15 +221,15 @@ fn context_menu(mut selection: State<Vec<usize>>, targets: Vec<usize>) -> Vec<Me
             SHOW_VIEW_OPTIONS.item(false),
         ];
     }
+    let one = targets.len() == 1;
     selection.set_if_modified(targets);
-    // shortcut: Rename stays off until the views draw the inline name editor (BK TextField gap).
     vec![
         OPEN.item(true),
         MenuItem::Separator,
         MOVE_TO_TRASH.item(true),
         MenuItem::Separator,
         GET_INFO.item(false),
-        RENAME.item(false),
+        RENAME.item(one),
         DUPLICATE.item(true),
         MAKE_ALIAS.item(true),
         QUICK_LOOK.item(false),
@@ -264,18 +292,30 @@ fn list_view(
             .collect(),
     );
     let icon_size = TableStyle::tengen().icon_size;
-    let rows = items
-        .iter()
-        .zip(sizes.iter())
-        .map(|(item, size)| {
-            vec![
-                item.display.clone(),
-                item.modified.map(format::date_modified).unwrap_or_default(),
-                size.clone(),
-                platform::kind(&item.path, item.is_dir),
-            ]
-        })
-        .collect();
+    let rows: Rc<Vec<Vec<String>>> = Rc::new(
+        items
+            .iter()
+            .zip(sizes.iter())
+            .map(|(item, size)| {
+                vec![
+                    item.display.clone(),
+                    item.modified.map(format::date_modified).unwrap_or_default(),
+                    size.clone(),
+                    platform::kind(&item.path, item.is_dir),
+                ]
+            })
+            .collect(),
+    );
+    // Finder draws every column but Name in the secondary label color.
+    let secondary = |column: usize| {
+        let rows = rows.clone();
+        move |row: usize| {
+            Text::new(rows[row][column].clone())
+                .foreground_style(ShapeStyle::Role(Role::SecondaryLabel))
+                .line_limit(1)
+                .text_overflow(TextOverflow::Ellipsis)
+        }
+    };
     LIST_COLUMN_WIDTHS
         .into_iter()
         .fold(
@@ -290,7 +330,9 @@ fn list_view(
             header_label: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
             ..style
         })
-        .rows(rows)
+        .rows((*rows).clone())
+        .cell(DATE_MODIFIED, secondary(DATE_MODIFIED))
+        .cell(KIND, secondary(KIND))
         .icons(
             items
                 .iter()
@@ -301,7 +343,10 @@ fn list_view(
             HStack::new()
                 .width(Size::fill())
                 .child(Spacer::new())
-                .child(Text::new(sizes[row].clone()))
+                .child(
+                    Text::new(sizes[row].clone())
+                        .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
+                )
         })
         .truncation_mode(NAME, TruncationMode::Middle)
         .sort_order(sort_order)
@@ -332,9 +377,63 @@ fn column_nodes(items: &[Item], path: &[usize], listing: Listing) -> Vec<TreeNod
 }
 
 // How the window lists a folder: its sort order and whether hidden items show.
-type Listing = (Option<SortOrder>, bool);
+pub type Listing = (Option<SortOrder>, bool);
 
-fn listed(folder: &std::path::Path, (order, show_hidden): Listing) -> Vec<Item> {
+/// List view's open folders: each one's items follow it, listed as the window lists, as Finder
+/// discloses a folder in place.
+pub fn disclose(items: Vec<Item>, expanded: &HashSet<PathBuf>, listing: Listing) -> Vec<Item> {
+    if expanded.is_empty() {
+        return items;
+    }
+    items
+        .into_iter()
+        .flat_map(|item| {
+            let children = if item.is_dir && expanded.contains(&item.path) {
+                disclose(listed(&item.path, listing), expanded, listing)
+            } else {
+                Vec::new()
+            };
+            std::iter::once(item).chain(children)
+        })
+        .collect()
+}
+
+/// The selection after the folder at `row` opens (`delta` rows added under it) or closes
+/// (`-delta` rows removed), kept on the same items; items inside a closed folder drop out.
+fn shifted_selection(selection: &[usize], row: usize, delta: isize) -> Vec<usize> {
+    let removed = row + 1..=row + (-delta).max(0) as usize;
+    selection
+        .iter()
+        .filter(|index| delta >= 0 || !removed.contains(index))
+        .map(|&index| {
+            if index > row {
+                index.saturating_add_signed(delta)
+            } else {
+                index
+            }
+        })
+        .collect()
+}
+
+// Each row's depth below the window's folder, and whether its folder is open.
+fn disclosure_rows(
+    items: &[Item],
+    current: &Path,
+    expanded: &HashSet<PathBuf>,
+) -> Vec<DisclosureTableRow> {
+    items
+        .iter()
+        .map(|item| DisclosureTableRow {
+            level: item
+                .path
+                .strip_prefix(current)
+                .map_or(0, |inside| inside.components().count().saturating_sub(1)),
+            expanded: item.is_dir.then(|| expanded.contains(&item.path)),
+        })
+        .collect()
+}
+
+fn listed(folder: &Path, (order, show_hidden): Listing) -> Vec<Item> {
     let mut items = folder::list(folder, show_hidden).unwrap_or_default();
     sort(&mut items, order);
     items
@@ -467,6 +566,27 @@ mod tests {
 
     fn names(items: &[Item]) -> Vec<&str> {
         items.iter().map(|item| item.name.as_str()).collect()
+    }
+
+    #[test]
+    fn shifted_selection_keeps_items_when_a_folder_opens_or_closes() {
+        assert_eq!(shifted_selection(&[0, 2, 5], 2, 3), [0, 2, 8]);
+        assert_eq!(shifted_selection(&[0, 3, 4, 6], 2, -2), [0, 4]);
+    }
+
+    #[test]
+    fn disclosure_rows_give_each_item_its_depth_and_folder_state() {
+        let mut nested = item("a/b", true, 0, 1);
+        nested.path = PathBuf::from("/top/a/b");
+        let mut top = item("a", true, 0, 1);
+        top.path = PathBuf::from("/top/a");
+        let mut file = item("c", false, 1, 1);
+        file.path = PathBuf::from("/top/c");
+        let open = HashSet::from([PathBuf::from("/top/a")]);
+        let rows = disclosure_rows(&[top, nested, file], Path::new("/top"), &open);
+        let shape: Vec<(usize, Option<bool>)> =
+            rows.iter().map(|row| (row.level, row.expanded)).collect();
+        assert_eq!(shape, [(0, Some(true)), (1, Some(false)), (0, None)]);
     }
 
     #[test]

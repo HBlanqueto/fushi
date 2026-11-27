@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::os::unix::fs::symlink;
@@ -81,6 +82,7 @@ impl Component for FinderWindow {
         let mode = use_state(|| ViewMode::Icons);
         let selection = use_state(Vec::<usize>::new);
         let column_path = use_state(Vec::<usize>::new);
+        let expanded = use_state(HashSet::<PathBuf>::new);
         let sort_order = use_state(|| {
             Some(SortOrder {
                 column: views::NAME,
@@ -114,7 +116,11 @@ impl Component for FinderWindow {
             if preferences.read().folders_on_top && by_name {
                 items.sort_by_key(|item| !item.is_dir);
             }
-            items
+            views::disclose(
+                items,
+                &expanded.read(),
+                (*sort_order.read(), *show_hidden.read()),
+            )
         });
         use_side_effect(move || {
             items.read();
@@ -151,11 +157,29 @@ impl Component for FinderWindow {
                 selection.set(if path.len() == 1 { path } else { Vec::new() });
             }
         });
+        // Finder keeps the selection across views: column view opens on it, and closing list view's
+        // folders drops a selection that may sit inside them.
         use_side_effect(move || {
-            mode.read();
-            let (mut selection, mut column_path) = (selection, column_path);
-            selection.set(Vec::new());
-            column_path.set(Vec::new());
+            let mode = *mode.read();
+            let (mut selection, mut column_path, mut expanded) = (selection, column_path, expanded);
+            if mode != ViewMode::List && !expanded.peek().is_empty() {
+                expanded.set(HashSet::new());
+                selection.set(Vec::new());
+            }
+            column_path.set(match (mode, &selection.peek()[..]) {
+                (ViewMode::Columns, &[only]) => vec![only],
+                _ => Vec::new(),
+            });
+        });
+        // Gallery view always shows an item: the first when nothing is selected.
+        use_side_effect(move || {
+            if *mode.read() == ViewMode::Gallery
+                && selection.read().is_empty()
+                && !items.read().is_empty()
+            {
+                let mut selection = selection;
+                selection.set(vec![0]);
+            }
         });
         let current = history.read().current().clone();
         let recent_folders = use_app_storage("recent_folders", Vec::<PathBuf>::new());
@@ -164,6 +188,8 @@ impl Component for FinderWindow {
             let current = history.read().current().clone();
             place.set_if_modified(current.clone());
             selection.set(Vec::new());
+            let mut expanded = expanded;
+            expanded.set(HashSet::new());
             let mut recent = recent_folders.peek().clone();
             recent.retain(|folder| *folder != current);
             recent.insert(0, current);
@@ -577,6 +603,7 @@ impl Component for FinderWindow {
             sort_order,
             column_path,
             *show_hidden.read(),
+            (&current, expanded),
         );
 
         let detail = VStack::new()
