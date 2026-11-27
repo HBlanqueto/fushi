@@ -157,7 +157,6 @@ pub fn open_with(path: &Path, app: &App) -> std::io::Result<()> {
     Ok(())
 }
 
-#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
 /// The volumes in `/Volumes`; the boot volume is the link to `/` there and does not eject.
 pub fn volumes() -> Vec<Volume> {
     let Ok(entries) = std::fs::read_dir("/Volumes") else {
@@ -188,7 +187,6 @@ pub fn mount(volume: &Volume) -> std::io::Result<PathBuf> {
         .ok_or_else(|| std::io::ErrorKind::NotFound.into())
 }
 
-#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
 pub fn eject(volume: &Volume) -> std::io::Result<()> {
     let url = file_url(Path::new(&volume.id)).ok_or(std::io::ErrorKind::InvalidInput)?;
     NSWorkspace::sharedWorkspace()

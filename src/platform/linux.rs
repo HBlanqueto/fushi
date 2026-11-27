@@ -358,15 +358,24 @@ fn applications<'a>(mime: &str, levels: &'a [mimeapps::Level]) -> Vec<(&'a Deskt
         .collect()
 }
 
-/// `org.freedesktop.Application.Open` on the app's bus name and path (Desktop Entry spec, "D-Bus Activation").
-fn activate(entry: &DesktopEntry, files: &[PathBuf]) -> zbus::Result<()> {
+/// `org.freedesktop.Application.Open` on the app's bus name and path (Desktop Entry spec, "D-Bus Activation"),
+/// with the focus token under both keys GLib's launch context sets.
+fn activate(entry: &DesktopEntry, files: &[PathBuf], token: Option<&str>) -> zbus::Result<()> {
     let name = entry.id.strip_suffix(".desktop").unwrap_or(&entry.id);
     let object = format!("/{}", name.replace('.', "/").replace('-', "_"));
     let uris: Vec<String> = files
         .iter()
         .map(|file| bk::portal::file_uri(file))
         .collect();
-    let platform_data: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
+    let platform_data: HashMap<&str, zbus::zvariant::Value> = token
+        .into_iter()
+        .flat_map(|token| {
+            [
+                ("activation-token", token.into()),
+                ("desktop-startup-id", token.into()),
+            ]
+        })
+        .collect();
     let connection = zbus::blocking::Connection::session()?;
     connection.call_method(
         Some(name),
@@ -378,11 +387,10 @@ fn activate(entry: &DesktopEntry, files: &[PathBuf]) -> zbus::Result<()> {
     Ok(())
 }
 
-// shortcut: no xdg-activation token reaches the app yet (a BK piece, docs/linux-integration.md section 5), so the compositor may not focus it.
 /// Starts `entry` on `path` by D-Bus or by its `Exec` argv (never a shell), then records the file in Recents.
-fn launch(entry: &DesktopEntry, path: &Path, mime: &str) -> io::Result<()> {
+fn launch(entry: &DesktopEntry, path: &Path, mime: &str, token: Option<String>) -> io::Result<()> {
     let files = [path.to_path_buf()];
-    if !(entry.dbus_activatable && activate(entry, &files).is_ok()) {
+    if !(entry.dbus_activatable && activate(entry, &files, token.as_deref()).is_ok()) {
         let argvs = entry.command_lines(&files);
         if argvs.is_empty() {
             return Err(io::ErrorKind::InvalidData.into());
@@ -394,6 +402,13 @@ fn launch(entry: &DesktopEntry, path: &Path, mime: &str) -> io::Result<()> {
             if let Some(dir) = &entry.working_directory {
                 command.current_dir(dir);
             }
+            // GLib's launch context sets both; Fushi's own token, if it was started with one, is spent.
+            for variable in ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"] {
+                match &token {
+                    Some(token) => command.env(variable, token),
+                    None => command.env_remove(variable),
+                };
+            }
             let mut child = command.spawn()?;
             std::thread::spawn(move || child.wait());
         }
@@ -402,12 +417,22 @@ fn launch(entry: &DesktopEntry, path: &Path, mime: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Launches `entry` on `path` once the compositor hands over a token that lets it take the focus.
+fn launch_focused(entry: DesktopEntry, path: &Path, mime: String) {
+    let token =
+        bk::portal::activation_token(entry.id.strip_suffix(".desktop").unwrap_or(&entry.id));
+    let path = path.to_path_buf();
+    bk::prelude::spawn_global(async move {
+        let _ = launch(&entry, &path, &mime, token.await);
+    });
+}
+
 /// Opens `path` with the default app of its type (mimeapps.list, then the associated apps).
 pub fn open(path: &Path) {
     let mime = mime_type(path);
     let levels = levels();
     if let Some((entry, _)) = applications(&mime, &levels).first() {
-        let _ = launch(entry, path, &mime);
+        launch_focused((*entry).clone(), path, mime);
     }
 }
 
@@ -427,6 +452,7 @@ pub fn open_with_apps(path: &Path) -> Vec<App> {
 }
 
 #[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
+/// Fails when `app` is no longer installed; the launch itself runs once the focus token arrives.
 pub fn open_with(path: &Path, app: &App) -> io::Result<()> {
     let levels = levels();
     let entry = levels
@@ -435,7 +461,8 @@ pub fn open_with(path: &Path, app: &App) -> io::Result<()> {
         .find(|entry| entry.id == app.id)
         .filter(|entry| !entry.hidden)
         .ok_or(io::ErrorKind::NotFound)?;
-    launch(entry, path, &mime_type(path))
+    launch_focused(entry.clone(), path, mime_type(path));
+    Ok(())
 }
 
 /// GTK records the app that used a file; Fushi records itself, as `gtk_recent_manager_add_item` would.
@@ -496,7 +523,6 @@ fn accessible(path: &Path) -> bool {
     unsafe { libc::access(path.as_ptr(), libc::R_OK | libc::X_OK) == 0 }
 }
 
-#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
 /// The volumes of the sidebar's Locations: UDisks2 file systems, then the other user-visible mounts of
 /// `/proc/self/mountinfo` (network shares, FUSE mounts in home). It calls D-Bus: run it off the UI thread.
 pub fn volumes() -> Vec<Volume> {
@@ -547,8 +573,6 @@ pub fn mount(volume: &Volume) -> io::Result<PathBuf> {
     }
 }
 
-#[allow(dead_code)]
-// the sidebar, File ▸ Open With and the window call it as they land
 // shortcut: only UDisks2 volumes eject; mounts it does not manage (sshfs, NFS) need fusermount3 -u or umount, added when the sidebar shows them.
 /// Unmounts the volume's drive and powers it off or ejects it. A busy file system fails with UDisks2's `DeviceBusy`.
 pub fn eject(volume: &Volume) -> io::Result<()> {

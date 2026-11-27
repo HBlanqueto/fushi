@@ -366,9 +366,10 @@ Dolphin uses Qt's `QMimeDatabase`, which reads the same database
 - **Exec.** Otherwise spawn the expanded `Exec`.
 - **Focus.** Either way, pass an xdg-activation token: `activation-token` in
   `platform_data`, or `XDG_ACTIVATION_TOKEN` in the child's environment
-  ([xdg-activation]). BK creates tokens only for its own surfaces
-  (`platform/linux/activation.rs`), so launching another app with one is a BK
-  piece.
+  ([xdg-activation]). BK's `portal::activation_token(app_id)` asks for one
+  tied to the latest key press or click. Fushi sets it as `activation-token`
+  and `desktop-startup-id`, or `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID`,
+  as GLib's launch context does.
 - **systemd.** Desktops should put each launched app in
   `app-<launcher>-<id>@<random>.service` ([systemd-de]). That is a later step.
 - **Terminal apps.** `Terminal=true` needs a terminal. The Terminal Intent spec
