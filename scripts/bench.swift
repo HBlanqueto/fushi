@@ -19,14 +19,18 @@ func children(_ element: AXUIElement) -> [AXUIElement] {
     attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
 }
 
-// `BENCH_TITLE` pins the window with that title, as Finder may have other windows open; without it, the main window.
+// `BENCH_TITLE` pins the window with that title and nothing else is touched, as the user may have other Finder windows open; without it, the main window.
 let pinnedTitle = ProcessInfo.processInfo.environment["BENCH_TITLE"]
 
 func mainWindow(_ pid: pid_t) -> AXUIElement {
     let app = AXUIElementCreateApplication(pid)
     let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-    let pinned = pinnedTitle.flatMap { title in windows.first { attribute($0, kAXTitleAttribute) as? String == title } }
-    guard let window = pinned ?? windows.first(where: { attribute($0, kAXMainAttribute) as? Bool == true }) ?? windows.first
+    if let title = pinnedTitle {
+        guard let pinned = windows.first(where: { attribute($0, kAXTitleAttribute) as? String == title })
+        else { fail("pid \(pid) has no window titled \(title)") }
+        return pinned
+    }
+    guard let window = windows.first(where: { attribute($0, kAXMainAttribute) as? Bool == true }) ?? windows.first
     else { fail("pid \(pid) has no window") }
     return window
 }
@@ -79,6 +83,12 @@ func title(_ pid: pid_t) {
     let app = AXUIElementCreateApplication(pid)
     let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
     print(windows.first.flatMap { attribute($0, kAXTitleAttribute) as? String } ?? "")
+}
+
+// Closes the pinned window with its close button, as the bench opened it.
+func closeWindow(_ pid: pid_t) {
+    guard let button = attribute(mainWindow(pid), kAXCloseButtonAttribute) else { fail("pid \(pid) has no close button") }
+    AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
 }
 
 func up(_ pid: pid_t) {
@@ -252,9 +262,10 @@ case ("tree", 3): tree(pid_t(args[2])!)
 case ("raise", 3): activate(pid_t(args[2])!)
 case ("title", 3): title(pid_t(args[2])!)
 case ("up", 3): up(pid_t(args[2])!)
+case ("close", 3): closeWindow(pid_t(args[2])!)
 case ("view", 3): view(pid_t(args[2])!, nil)
 case ("view", 4): view(pid_t(args[2])!, Int(args[3])!)
 case ("docmenus", 4): docMenus(args[2], args[3])
 case ("compose", 6): compose(args[2], args[3], args[4], args[5])
-default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | title PID | up PID | view PID [N] | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF")
+default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | title PID | up PID | close PID | view PID [N] | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF")
 }

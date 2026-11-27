@@ -3,7 +3,7 @@
 ## Goal and scope
 
 This document runs the test bench: one command opens Finder and Fushi on the
-same folder at the same window size, captures both windows, and diffs both
+same scratch folder at the same window size, captures both windows, and diffs both
 menu bars. It starts with a built checkout and ends with images and text diffs
 in a scratch folder. It does not judge the result; a person or an agent reads
 the images.
@@ -15,7 +15,7 @@ still differs from Finder. macOS only: the bench drives Finder.
 
 ## Inputs and outputs
 
-- **Inputs:** a folder (default `$HOME`), a window width and height (default
+- **Inputs:** a window width and height (default
   907 × 859, the size of `docs/reference/finder-window-dark.png`), and
   `docs/finder-menus.md`.
 - **Outputs**, in `$BENCH_OUT` (default `$TMPDIR/fushi-bench`):
@@ -43,31 +43,32 @@ differ.
 2. Run it from the repository root:
 
    ```sh
-   scripts/bench.sh ~/src 907 859
+   scripts/bench.sh 907 859
    ```
 
    It compiles `scripts/bench.swift` into the output folder once, builds
    Fushi, bundles it there as `Fushi.app` (with the `Info.plist` of
-   `src/platform/macos/run.sh`), starts that copy on the folder and quits it
-   when it ends.
-3. It opens the folder in Finder (`open -a Finder`), then sets both windows to
+   `src/platform/macos/run.sh`), makes its own folder `fushi-bench` in the
+   output folder (five folders and three files), starts that copy on it and
+   quits it when it ends.
+3. It opens that folder in a Finder window of its own (`open -a Finder`),
+   which it closes when it ends, then sets both windows to
    the same size through `AXSize`: Finder at (40, 60), Fushi to its right.
    Both apps title the window with the folder's name, so the helper works on
-   the window of that title (`BENCH_TITLE`) and leaves Finder's other windows
-   alone.
+   the window of that title (`BENCH_TITLE`) only and fails rather than touch
+   another of Finder's windows.
 4. It raises each window (frontmost app, key window) before capturing it, so
    both show the active look, and converts each capture from the display's
-   profile to sRGB, so pixel values compare with the kit's tokens. It captures both windows, writes
-   `side-by-side.png` and `diff.png`, dumps
-   both menu bars and the document, and writes the two diffs.
+   profile to sRGB, so pixel values compare with the kit's tokens. It writes
+   `side-by-side.png` and `diff.png`, dumps both menu bars and the document,
+   and writes the two diffs.
 5. It switches both windows through the four views (the first four items of
-   the View menu, pressed through Accessibility), captures each, and puts
-   Finder's view for the folder back. Column and gallery views select the first
-   folder and Finder's window follows it, so the bench then goes back up with
-   Go ▸ Enclosing Folder. Then it narrows both windows to 745 pt and captures
-   them again.
+   the View menu, pressed through Accessibility), captures each, and goes
+   back to icon view. Column and gallery views select the first folder and the
+   window follows it, so the bench then goes back up with Go ▸ Enclosing
+   Folder. Then it narrows both windows to 745 pt and captures them again.
 6. Read `side-by-side.png` first, then `diff.png` for small offsets. Finder's
-   view settings (icon size, grouping, sidebar items) are the user's, so a
+   sidebar items and default view settings are the user's, so a
    difference there may be a setting, not a bug.
 
 ## The helper on its own
@@ -80,7 +81,7 @@ bench`):
 | `bench window PID` | Prints `id x y width height` of the pid's frontmost window |
 | `bench frame PID X Y W H` | Moves and resizes the pid's main window |
 | `bench view PID [N]` | Prints the checked view (0–3), or picks view N from the View menu |
-| `bench title PID`, `bench up PID` | Prints the front window's title; presses Go ▸ Enclosing Folder |
+| `bench title PID`, `bench up PID`, `bench close PID` | Prints the front window's title; presses Go ▸ Enclosing Folder; closes the pinned window |
 | `bench raise PID` | Makes the pid's app frontmost and raises its main window |
 | `bench tree PID` | Prints the main window's Accessibility tree with frames relative to the window |
 | `bench menus PID` | Prints the menu bar as in `fushi-menus.txt` |

@@ -1,16 +1,19 @@
 #!/bin/sh
-# Opens Finder and Fushi on one folder at one window size, captures and diffs both windows and menu bars (docs/testing.md).
-# Usage: scripts/bench.sh [folder] [width] [height]   (macOS; the terminal needs Accessibility and Screen Recording)
+# Opens Finder and Fushi on a scratch folder at one window size, captures and diffs both windows and menu bars (docs/testing.md).
+# Usage: scripts/bench.sh [width] [height]   (macOS; the terminal needs Accessibility and Screen Recording)
 set -eu
 cd "$(dirname "$0")/.."
-folder=$(cd "${1:-$HOME}" && pwd)
-width=${2:-907}
-height=${3:-859}
+width=${1:-907}
+height=${2:-859}
 out=${BENCH_OUT:-${TMPDIR:-/tmp}/fushi-bench}
+# The bench's own folder, so it never changes the view or folder of a Finder window the user has open.
+folder=$out/fushi-bench
+mkdir -p "$folder"
+for name in Apps Documents Media Notes Projects; do mkdir -p "$folder/$name"; done
+for name in readme.txt notes.md data.csv; do [ -e "$folder/$name" ] || echo "$name" >"$folder/$name"; done
 # Finder and Fushi title the window with the folder's name; the helper works on that window only.
 BENCH_TITLE=$(basename "$folder")
 export BENCH_TITLE
-mkdir -p "$out"
 helper=$out/bench
 [ "$helper" -nt scripts/bench.swift ] || swiftc -O scripts/bench.swift -o "$helper"
 
@@ -24,9 +27,9 @@ codesign --force --sign - "$app" >/dev/null 2>&1
 mkdir -p "$out/tmp"
 TMPDIR="$out/tmp" "$app/Contents/MacOS/Fushi" "$folder" >"$out/fushi.log" 2>&1 &
 fushi=$!
-trap 'kill $fushi 2>/dev/null || true' EXIT
 open -a Finder "$folder"
 finder=$(pgrep -x Finder)
+trap 'kill $fushi 2>/dev/null || true; "$helper" close "$finder" 2>/dev/null || true' EXIT
 sleep 2
 
 "$helper" frame "$finder" 40 60 "$width" "$height"
@@ -52,8 +55,7 @@ for side in finder fushi; do
     "$helper" menus "$pid" >"$out/$side-menus.txt"
 done
 
-# The four views (View ▸ as Icons … as Gallery); Finder's own choice for the folder is put back.
-finder_view=$("$helper" view "$finder")
+# The four views (View ▸ as Icons … as Gallery).
 for view in 1 2 3 4; do
     for side in finder fushi; do
         eval pid=\$$side
@@ -64,14 +66,15 @@ for view in 1 2 3 4; do
     sleep 1
     capture "view$view-"
 done
-# A View menu item acts on the frontmost window, so Finder comes forward before its view is put back.
-"$helper" raise "$finder"
-sleep 0.5
-"$helper" view "$finder" "$finder_view"
-# Column and gallery views select the first folder, and Finder's window follows it; it goes back up to the folder.
-sleep 0.5
-[ "$("$helper" title "$finder")" = "$BENCH_TITLE" ] || "$helper" up "$finder"
-"$helper" view "$fushi" 0
+# Column and gallery views select the first folder and the windows follow it; both go back up to the bench folder.
+for side in finder fushi; do
+    eval pid=\$$side
+    "$helper" raise "$pid"
+    sleep 0.5
+    "$helper" view "$pid" 0
+    sleep 0.5
+    [ "$("$helper" title "$pid")" = "$BENCH_TITLE" ] || "$helper" up "$pid"
+done
 
 # A narrow window, where toolbar items move into the » menu.
 "$helper" frame "$finder" 40 60 745 "$height"
