@@ -875,20 +875,29 @@ impl Component for FinderWindow {
                         let mut content_size = content_size;
                         content_size.set_if_modified((event.area.width(), event.area.height()));
                     })
-                    .child(content),
-            )
-            .maybe_child(
-                path_bar_shown
-                    .read()
-                    .then(|| bars::path_bar(&current, history)),
-            )
-            .maybe_child(status_bar_shown.read().then(|| {
-                bars::status_bar(
-                    &current,
-                    items.read().len(),
-                    (*mode.read() == ViewMode::Icons).then_some(icon_size),
-                )
-            }));
+                    // Finder's path and status bars float over the views, which scroll behind them.
+                    .child(
+                        rect()
+                            .width(Size::fill())
+                            .height(Size::fill())
+                            .child(content)
+                            .safe_area_inset(
+                                VStack::new()
+                                    .maybe_child(
+                                        path_bar_shown
+                                            .read()
+                                            .then(|| bars::path_bar(&current, history)),
+                                    )
+                                    .maybe_child(status_bar_shown.read().then(|| {
+                                        bars::status_bar(
+                                            &current,
+                                            items.read().len(),
+                                            (*mode.read() == ViewMode::Icons).then_some(icon_size),
+                                        )
+                                    })),
+                            ),
+                    ),
+            );
 
         rect()
             .width(Size::fill())
