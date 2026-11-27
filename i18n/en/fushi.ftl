@@ -182,3 +182,5 @@ put-back-failed = { $count ->
 }
 paste-into-itself = You can’t paste “{ $name }” at this location because you can’t paste an item into itself.
 original-missing = The alias “{ $name }” can’t be opened because the original item can’t be found.
+# A drive without a label, named by its size as GNOME and Finder do: "16 GB Volume".
+volume-size = { $size } Volume

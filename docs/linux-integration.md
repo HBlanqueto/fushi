@@ -116,6 +116,10 @@ specs.
 - **Which to show.** GLib's rule: mounts under `/run/media/$USER/`, `/media/`
   or `$HOME/`, none inside a dot path, none of the system's own
   ([G-unixmounts]). Fushi uses the same rule.
+- **Fushi.** `src/platform/volumes.rs` parses mountinfo and applies the rule;
+  `src/platform/udisks.rs` lists, mounts and ejects. A `HintSystem` block
+  shows only when it is mounted where the rule allows. `platform::volumes()`
+  merges both.
 - **Reference FMs.** Nautilus reads volumes through GIO's volume monitors,
   which GVfs implements ([gvfs]); COSMIC calls `gio::VolumeMonitor`
   ([C-gvfs]); Dolphin uses Solid inside KIO's places model ([K-places]).
@@ -132,8 +136,9 @@ specs.
   ([GTK-recent]).
 - **Writers.** Nautilus adds each file it opens ([N-program-choosing]).
 - **COSMIC.** It reads it with the `recently-used-xbel` crate ([C-recents]).
-- **Fushi.** Read it with `quick-xml`, keep `href`, `modified`, `visited` and
-  the MIME type. Decode `href` with `ctappearance::file_path`. Adding the files
+- **Fushi.** `src/platform/recents.rs` reads and rewrites it as GLib's
+  GBookmarkFile does, with GTK's 1000-item and 30-day limits. `platform::open`
+  adds each file it opens; `platform::recents()` lists them. Adding the files
   Fushi opens is a writer that every BK document app needs, so it belongs in BK.
 
 **Trash item.** Count entries of every `info/` directory (section 2). The icon
@@ -221,13 +226,12 @@ Dolphin uses Qt's `QMimeDatabase`, which reads the same database
 
 **Fushi.**
 
-- Read `globs2`, `aliases`, `subclasses`, `icons` and `generic-icons` as text
-  (about 150 lines, one test per rule). This replaces the `kind` shortcut in
-  `src/platform/linux.rs`.
+- `src/platform/mime.rs` reads `globs2`, `magic`, `aliases`, `subclasses`,
+  `icons` and `generic-icons`, with one test per rule. `platform::kind` uses it.
 - The Get Info "Kind" is the `comment` of `MEDIA/SUBTYPE.xml`, read with
   `quick-xml` in the user's language.
-- Magic comes later, only for files whose globs fail or conflict. If it is
-  needed sooner, add `xdg-mime`; it is the one crate worth the cost.
+- Magic runs only when the globs fail or conflict, in the spec's checking
+  order. The `magic` file parser is short, so Fushi needs no `xdg-mime`.
 - **BK.** Yes: it is the `UTType` gap D13 of `docs/research/appkit-gap.md`.
 
 **Icon theme.** Icon Theme spec 0.13 and Icon Naming spec 0.8.90
@@ -239,7 +243,10 @@ Dolphin uses Qt's `QMimeDatabase`, which reads the same database
   `hicolor` is the last fallback.
 - **Theme.** Malaysia's theme is `malaysia-icon-theme` (BK ADR 0081). Fushi
   reads its `index.theme`, follows `Inherits`, then `hicolor`.
-- **Fushi.** This replaces the `icon` shortcut in `src/platform/linux.rs`.
+- **Fushi.** `src/platform/icon_theme.rs` does the lookup for `platform::icon`.
+  The theme name is GTK's `gtk-icon-theme-name` in `settings.ini`, which
+  Malaysia's settings write. The base dirs add `$XDG_DATA_HOME/icons` after
+  `~/.icons`, as GTK does. XPM is skipped: BK decodes only PNG and SVG.
   BK's `use_artwork(path)` loads the chosen file off the main thread with a
   cache (`crates/bk/src/media.rs`).
 - **BK.** Not now: ADR 0081 says the kit does not read the theme. Moving this
@@ -384,8 +391,11 @@ Dolphin uses Qt's `QMimeDatabase`, which reads the same database
   itself is not sandboxed and launches directly.
 - **xdg-open.** On an unknown desktop it runs its generic path,
   `xdg-mime query default`, which reads `mimeapps.list` ([xdg-open]). When
-  Fushi writes that file, `xdg-open` agrees with it. This replaces the
-  `xdg-open` shortcut in `src/platform/linux.rs`.
+  Fushi writes that file, `xdg-open` agrees with it.
+- **Fushi.** `src/platform/desktop_entry.rs` and `src/platform/mimeapps.rs`
+  back `platform::open`, `open_with_apps` and `open_with`. A desktop-specific
+  list only sets defaults. Terminal apps are hidden until the Terminal Intent
+  spec settles.
 
 **BK.** Yes: desktop entries, `mimeapps.list`, launch with a token, and
 `open_file`. They are `NSWorkspace.open(_:withApplicationAt:)` and
@@ -420,6 +430,9 @@ Dolphin uses Qt's `QMimeDatabase`, which reads the same database
   `ShowItems` opens the parent and selects. `ShowItemProperties` opens Get Info.
 - A non-empty `StartupId` is the activation token for the new window.
 - Ship the D-Bus service file of section 14, so a call starts Fushi.
+- **Today.** `src/platform/file_manager1.rs` serves it once the window calls
+  `platform::serve_file_manager`. `data/org.freedesktop.FileManager1.service`
+  has no `SystemdService` until BK can start without a window.
 - **BK.** The server stays in Fushi. The client
   (`NSWorkspace.activateFileViewerSelecting`, one `ShowItems` call) goes into
   BK.

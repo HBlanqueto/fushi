@@ -182,3 +182,5 @@ put-back-failed = { $count ->
 }
 paste-into-itself = No puedes pegar “{ $name }” en esta ubicación porque un elemento no puede pegarse sobre sí mismo.
 original-missing = El alias “{ $name }” no se puede abrir porque no se encuentra el elemento original.
+# A drive without a label, named by its size: "Volumen de 16 GB".
+volume-size = Volumen de { $size }

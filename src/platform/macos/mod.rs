@@ -9,6 +9,7 @@ use objc2_foundation::{
 };
 
 use crate::places::{Place, PlaceKind};
+use crate::platform::{App, ShowRequest, Volume};
 
 pub fn places(home: &Path) -> Vec<Place> {
     [
@@ -111,4 +112,116 @@ pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
         0 => Ok(()),
         _ => Err(std::io::Error::last_os_error()),
     }
+}
+
+fn file_url(path: &Path) -> Option<objc2::rc::Retained<NSURL>> {
+    Some(NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?)))
+}
+
+#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
+/// The apps Launch Services offers for `path`, the default first.
+pub fn open_with_apps(path: &Path) -> Vec<App> {
+    let Some(url) = file_url(path) else {
+        return Vec::new();
+    };
+    let workspace = NSWorkspace::sharedWorkspace();
+    let default = workspace
+        .URLForApplicationToOpenURL(&url)
+        .and_then(|app| app.path())
+        .map(|app| app.to_string());
+    let mut apps: Vec<App> = workspace
+        .URLsForApplicationsToOpenURL(&url)
+        .iter()
+        .filter_map(|app| {
+            let id = app.path()?.to_string();
+            Some(App {
+                name: display_name(Path::new(&id)),
+                path: PathBuf::from(&id),
+                is_default: default.as_ref() == Some(&id),
+                id,
+            })
+        })
+        .collect();
+    apps.sort_by_key(|app| !app.is_default);
+    apps
+}
+
+#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
+pub fn open_with(path: &Path, app: &App) -> std::io::Result<()> {
+    let mut child = Command::new("open")
+        .arg("-a")
+        .arg(&app.path)
+        .arg(path)
+        .spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
+/// The volumes in `/Volumes`; the boot volume is the link to `/` there and does not eject.
+pub fn volumes() -> Vec<Volume> {
+    let Ok(entries) = std::fs::read_dir("/Volumes") else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .map(|entry| {
+            let path = entry.path();
+            let boot = std::fs::read_link(&path).is_ok();
+            Volume {
+                name: display_name(&path),
+                id: path.to_string_lossy().into_owned(),
+                path: Some(if boot { PathBuf::from("/") } else { path }),
+                ejectable: !boot,
+            }
+        })
+        .collect()
+}
+
+#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
+/// macOS mounts every volume it lists.
+pub fn mount(volume: &Volume) -> std::io::Result<PathBuf> {
+    volume
+        .path
+        .clone()
+        .ok_or_else(|| std::io::ErrorKind::NotFound.into())
+}
+
+#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
+pub fn eject(volume: &Volume) -> std::io::Result<()> {
+    let url = file_url(Path::new(&volume.id)).ok_or(std::io::ErrorKind::InvalidInput)?;
+    NSWorkspace::sharedWorkspace()
+        .unmountAndEjectDeviceAtURL_error(&url)
+        .map_err(|error| std::io::Error::other(error.localizedDescription().to_string()))
+}
+
+#[allow(dead_code)]
+// the sidebar, File ▸ Open With and the window call it as they land
+// shortcut: an mdfind child, unsorted; upgrade to NSMetadataQuery sorted by kMDItemLastUsedDate when Recents needs Finder's order.
+/// Finder's Recents: the files Spotlight saw opened in the last 30 days.
+pub fn recents() -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("HOME") else {
+        return Vec::new();
+    };
+    Command::new("mdfind")
+        .arg("-onlyin")
+        .arg(home)
+        .arg("kMDItemLastUsedDate >= $time.today(-30)")
+        .output()
+        .map(|output| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(PathBuf::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
+/// macOS has no FileManager1: Finder's reveal comes from Apple Events, so nothing is served.
+pub fn serve_file_manager(
+    _on_request: impl Fn(ShowRequest) + Send + Sync + 'static,
+) -> std::io::Result<()> {
+    Ok(())
 }

@@ -1,4 +1,4 @@
-# No DBusActivatable=true and no D-Bus service file: Fushi does not serve D-Bus activation yet.
+# No DBusActivatable=true: BK cannot start without a window yet, so org.malaysia.Fushi has no D-Bus service file; org.freedesktop.FileManager1.service starts Fushi for FileManager1 calls.
 [Desktop Entry]
 Type=Application
 Version=1.5

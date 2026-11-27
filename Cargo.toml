@@ -28,6 +28,15 @@ codegen-units = 16
 panic = "abort"
 strip = true
 
+# quick-xml reads shared-mime-info comments and recently-used.xbel; zbus serves FileManager1 and calls UDisks2. Both are already in BK's tree.
+[target.'cfg(target_os = "linux")'.dependencies]
+quick-xml = "0.41"
+zbus = "5"
+
+# The pure freedesktop parsers also run their tests on macOS.
+[dev-dependencies]
+quick-xml = "0.41"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = "0.3"

@@ -1,9 +1,112 @@
+use std::collections::HashMap;
 use std::env;
+use std::fs;
+use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::localize::tr;
 use crate::places::{Place, PlaceKind};
-use crate::platform::xdg;
+use crate::platform::desktop_entry::{self, DesktopEntry};
+use crate::platform::icon_theme::Icons;
+use crate::platform::mime::{self, Database};
+use crate::platform::{App, ShowRequest, Volume, file_manager1, mimeapps, udisks, xdg};
+// As modules they would clash with `recents()` and `volumes()` below.
+use crate::platform::recents as xbel;
+use crate::platform::volumes as mounts;
+
+fn home() -> PathBuf {
+    env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+}
+
+fn search_dirs(variable: &str, default: &[&str]) -> Vec<PathBuf> {
+    let dirs: Vec<PathBuf> = env::var_os(variable)
+        .map(|value| {
+            env::split_paths(&value)
+                .filter(|path| path.is_absolute())
+                .collect()
+        })
+        .unwrap_or_default();
+    if dirs.is_empty() {
+        default.iter().map(PathBuf::from).collect()
+    } else {
+        dirs
+    }
+}
+
+fn data_dirs() -> Vec<PathBuf> {
+    search_dirs("XDG_DATA_DIRS", &["/usr/local/share", "/usr/share"])
+}
+
+fn config_dirs() -> Vec<PathBuf> {
+    search_dirs("XDG_CONFIG_DIRS", &["/etc/xdg"])
+}
+
+/// A text file, lossy: freedesktop files are UTF-8, but one bad byte must not hide the whole file.
+fn read_text(path: &Path) -> Option<String> {
+    fs::read(path)
+        .ok()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn languages() -> Vec<String> {
+    vec![crate::localize::LOADER.current_language().to_string()]
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs() as i64)
+}
+
+fn mime_dirs() -> Vec<PathBuf> {
+    std::iter::once(data_home(&home()))
+        .chain(data_dirs())
+        .map(|dir| dir.join("mime"))
+        .collect()
+}
+
+static MIME: LazyLock<Database> = LazyLock::new(|| Database::load(&mime_dirs()));
+
+// shortcut: a file's type is worked out once per path per process; upgrade with the folder's inotify watch when a file changes type in place.
+static TYPES: LazyLock<Mutex<HashMap<PathBuf, String>>> = LazyLock::new(Mutex::default);
+
+/// The MIME type of `path`, following links: `inode/*` for non-regular files, else shared-mime-info's checking order.
+fn mime_type(path: &Path) -> String {
+    if let Some(known) = lock(&TYPES).get(path) {
+        return known.clone();
+    }
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+    let found = match fs::metadata(path).map(|metadata| metadata.file_type()) {
+        Ok(kind) if kind.is_dir() => "inode/directory".to_owned(),
+        Ok(kind) if kind.is_char_device() => "inode/chardevice".to_owned(),
+        Ok(kind) if kind.is_block_device() => "inode/blockdevice".to_owned(),
+        Ok(kind) if kind.is_fifo() => "inode/fifo".to_owned(),
+        Ok(kind) if kind.is_socket() => "inode/socket".to_owned(),
+        Ok(_) => MIME.guess(&name, |length| {
+            let mut head = Vec::new();
+            if let Ok(file) = fs::File::open(path) {
+                let _ = file.take(length as u64).read_to_end(&mut head);
+            }
+            head
+        }),
+        Err(_) if path.is_symlink() => "inode/symlink".to_owned(),
+        Err(_) => MIME.guess(&name, |_| Vec::new()),
+    };
+    lock(&TYPES).insert(path.to_path_buf(), found.clone());
+    found
+}
 
 fn config_home(home: &Path) -> PathBuf {
     env::var_os("XDG_CONFIG_HOME")
@@ -42,16 +145,425 @@ pub fn places(home: &Path) -> Vec<Place> {
     .collect()
 }
 
-// shortcut: no icon theme lookup yet, so every file draws the kit's symbol; upgrade with the Icon Theme spec (docs/linux-integration.md).
-pub fn icon(_path: &Path, _size: u32) -> Option<Vec<u8>> {
-    None
+// shortcut: the theme name is read once per process; upgrade with an inotify watch on settings.ini to follow a theme change live.
+/// The desktop's icon theme: GTK's `gtk-icon-theme-name`, which Malaysia's settings write, else `hicolor`.
+static THEME: LazyLock<String> = LazyLock::new(|| {
+    std::iter::once(config_home(&home()))
+        .chain(config_dirs())
+        .chain([PathBuf::from("/etc")])
+        .flat_map(|dir| ["gtk-4.0", "gtk-3.0"].map(|gtk| dir.join(gtk).join("settings.ini")))
+        .find_map(|file| {
+            let groups = xdg::key_file(&read_text(&file)?);
+            xdg::group(&groups, "Settings")?
+                .get("gtk-icon-theme-name")
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "hicolor".to_owned())
+});
+
+/// The icon base dirs (`~/.icons`, as GTK also `$XDG_DATA_HOME/icons`, each `$XDG_DATA_DIRS/icons`, pixmaps) and
+/// the files found per (names, size).
+type IconCache = (Icons, HashMap<(Vec<String>, u32), Option<PathBuf>>);
+static ICONS: LazyLock<Mutex<IconCache>> = LazyLock::new(|| {
+    let home = home();
+    let bases = [home.join(".icons"), data_home(&home).join("icons")]
+        .into_iter()
+        .chain(data_dirs().into_iter().map(|dir| dir.join("icons")))
+        .chain([PathBuf::from("/usr/share/pixmaps")])
+        .collect();
+    Mutex::new((Icons::new(bases), HashMap::new()))
+});
+
+/// The user dirs, home and `/` with their Icon Naming spec names, as Nautilus maps them.
+static SPECIAL_FOLDERS: LazyLock<Vec<(PathBuf, &str)>> = LazyLock::new(|| {
+    let home = home();
+    let names = [
+        ("DESKTOP", "user-desktop"),
+        ("DOCUMENTS", "folder-documents"),
+        ("DOWNLOAD", "folder-download"),
+        ("MUSIC", "folder-music"),
+        ("PICTURES", "folder-pictures"),
+        ("PUBLICSHARE", "folder-publicshare"),
+        ("TEMPLATES", "folder-templates"),
+        ("VIDEOS", "folder-videos"),
+        ("PROJECTS", "folder-projects"),
+    ];
+    let file = read_text(&config_home(&home).join("user-dirs.dirs")).unwrap_or_default();
+    xdg::user_dirs(&file, &home)
+        .into_iter()
+        .filter_map(|(key, dir)| Some((dir, names.iter().find(|(name, _)| *name == key)?.1)))
+        .chain([
+            (home.clone(), "user-home"),
+            (PathBuf::from("/"), "drive-harddisk"),
+        ])
+        .collect()
+});
+
+fn icon_names(path: &Path) -> Vec<String> {
+    if path.is_dir() {
+        let trash = data_home(&home()).join("Trash/files");
+        let special = if path == trash {
+            let full = fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some());
+            Some(if full {
+                "user-trash-full"
+            } else {
+                "user-trash"
+            })
+        } else {
+            SPECIAL_FOLDERS
+                .iter()
+                .find(|(dir, _)| dir == path)
+                .map(|(_, name)| *name)
+        };
+        return special
+            .into_iter()
+            .chain(["folder"])
+            .map(str::to_owned)
+            .collect();
+    }
+    MIME.icon_names(&mime_type(path)).into()
 }
 
-// shortcut: xdg-open picks the app; upgrade to mimeapps.list and Desktop Entry Exec (docs/linux-integration.md) for Open With.
-pub fn open(path: &Path) {
-    if let Ok(mut child) = Command::new("xdg-open").arg(path).spawn() {
-        std::thread::spawn(move || child.wait());
+/// The PNG or SVG bytes of the theme icon for `path`, `size` pixels square: special folders by name, a `.desktop`
+/// launcher by its `Icon` (as Finder draws an app bundle), any other file by its MIME type.
+pub fn icon(path: &Path, size: u32) -> Option<Vec<u8>> {
+    let launcher = path
+        .extension()
+        .filter(|extension| *extension == "desktop")
+        .and_then(|_| {
+            DesktopEntry::parse(String::new(), path.to_path_buf(), &read_text(path)?, &[])?.icon
+        });
+    let names = match launcher {
+        Some(icon) if Path::new(&icon).is_absolute() => return fs::read(icon).ok(),
+        Some(icon) => vec![icon],
+        None => icon_names(path),
+    };
+    let file = {
+        let mut cache = lock(&ICONS);
+        let (icons, found) = &mut *cache;
+        found
+            .entry((names.clone(), size))
+            .or_insert_with(|| {
+                icons.find(
+                    &names.iter().map(String::as_str).collect::<Vec<_>>(),
+                    size,
+                    1,
+                    &THEME,
+                )
+            })
+            .clone()
+    };
+    fs::read(file?).ok()
+}
+
+/// The mimeapps levels with their desktop entries, read on each call so a new app shows at once.
+fn levels() -> Vec<mimeapps::Level> {
+    fn entries(
+        applications: &Path,
+        dir: &Path,
+        languages: &[String],
+        found: &mut Vec<DesktopEntry>,
+    ) {
+        let mut paths: Vec<PathBuf> = fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        paths.sort();
+        for path in paths {
+            if path.is_dir() {
+                entries(applications, &path, languages, found);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "desktop")
+            {
+                let id = desktop_entry::id(applications, &path);
+                if let Some(id) = id {
+                    let text = read_text(&path).unwrap_or_default();
+                    let entry = DesktopEntry::parse(id.clone(), path.clone(), &text, languages);
+                    found.push(entry.unwrap_or_else(|| DesktopEntry::shadow(id, path)));
+                }
+            }
+        }
     }
+    let home = home();
+    let names = mimeapps::list_names(&env::var("XDG_CURRENT_DESKTOP").unwrap_or_default());
+    let languages = languages();
+    mimeapps::level_dirs(
+        config_home(&home),
+        &config_dirs(),
+        data_home(&home),
+        &data_dirs(),
+    )
+    .into_iter()
+    .map(|(dir, has_entries)| {
+        let mut level = mimeapps::Level {
+            lists: names
+                .iter()
+                .filter_map(|name| {
+                    Some(mimeapps::parse(
+                        &read_text(&dir.join(name))?,
+                        name != "mimeapps.list",
+                    ))
+                })
+                .collect(),
+            entries: Vec::new(),
+        };
+        if has_entries {
+            entries(&dir, &dir, &languages, &mut level.entries);
+        }
+        level
+    })
+    .collect()
+}
+
+fn installed(program: &str) -> bool {
+    let executable = |path: &Path| {
+        path.metadata()
+            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    };
+    if program.contains('/') {
+        return executable(Path::new(program));
+    }
+    env::var_os("PATH")
+        .is_some_and(|paths| env::split_paths(&paths).any(|dir| executable(&dir.join(program))))
+}
+
+// shortcut: Terminal=true apps are left out until the Terminal Intent spec (draft) settles which terminal runs them.
+/// An app Fushi can launch: its `TryExec` and program are installed, or it starts by D-Bus.
+fn usable(entry: &DesktopEntry) -> bool {
+    !entry.terminal
+        && entry.try_exec.as_deref().is_none_or(installed)
+        && (entry.dbus_activatable || entry.program().is_some_and(|program| installed(&program)))
+}
+
+/// The apps for `mime`, the default first, then the associated apps of the type and of each parent type.
+fn applications<'a>(mime: &str, levels: &'a [mimeapps::Level]) -> Vec<(&'a DesktopEntry, bool)> {
+    let same = |a: &str, b: &str| MIME.unalias(a) == MIME.unalias(b);
+    let lineage = MIME.lineage(mime);
+    let default = lineage
+        .iter()
+        .find_map(|mime| mimeapps::default(mime, levels, same, usable));
+    let mut apps: Vec<&DesktopEntry> = default.into_iter().collect();
+    for mime in &lineage {
+        for entry in mimeapps::associated(mime, levels, same) {
+            if usable(entry) && !apps.iter().any(|known| known.id == entry.id) {
+                apps.push(entry);
+            }
+        }
+    }
+    apps.into_iter()
+        .map(|entry| (entry, default.is_some_and(|default| default.id == entry.id)))
+        .collect()
+}
+
+/// `org.freedesktop.Application.Open` on the app's bus name and path (Desktop Entry spec, "D-Bus Activation").
+fn activate(entry: &DesktopEntry, files: &[PathBuf]) -> zbus::Result<()> {
+    let name = entry.id.strip_suffix(".desktop").unwrap_or(&entry.id);
+    let object = format!("/{}", name.replace('.', "/").replace('-', "_"));
+    let uris: Vec<String> = files
+        .iter()
+        .map(|file| bk::portal::file_uri(file))
+        .collect();
+    let platform_data: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
+    let connection = zbus::blocking::Connection::session()?;
+    connection.call_method(
+        Some(name),
+        object.as_str(),
+        Some("org.freedesktop.Application"),
+        "Open",
+        &(uris, platform_data),
+    )?;
+    Ok(())
+}
+
+// shortcut: no xdg-activation token reaches the app yet (a BK piece, docs/linux-integration.md section 5), so the compositor may not focus it.
+/// Starts `entry` on `path` by D-Bus or by its `Exec` argv (never a shell), then records the file in Recents.
+fn launch(entry: &DesktopEntry, path: &Path, mime: &str) -> io::Result<()> {
+    let files = [path.to_path_buf()];
+    if !(entry.dbus_activatable && activate(entry, &files).is_ok()) {
+        let argvs = entry.command_lines(&files);
+        if argvs.is_empty() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        for argv in argvs {
+            let (program, args) = argv.split_first().ok_or(io::ErrorKind::InvalidData)?;
+            let mut command = Command::new(program);
+            command.args(args);
+            if let Some(dir) = &entry.working_directory {
+                command.current_dir(dir);
+            }
+            let mut child = command.spawn()?;
+            std::thread::spawn(move || child.wait());
+        }
+    }
+    add_recent(path, mime);
+    Ok(())
+}
+
+/// Opens `path` with the default app of its type (mimeapps.list, then the associated apps).
+pub fn open(path: &Path) {
+    let mime = mime_type(path);
+    let levels = levels();
+    if let Some((entry, _)) = applications(&mime, &levels).first() {
+        let _ = launch(entry, path, &mime);
+    }
+}
+
+#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
+/// The apps that open `path`, the default first: what File ▸ Open With lists.
+pub fn open_with_apps(path: &Path) -> Vec<App> {
+    let levels = levels();
+    applications(&mime_type(path), &levels)
+        .into_iter()
+        .map(|(entry, is_default)| App {
+            id: entry.id.clone(),
+            name: entry.name.clone(),
+            path: entry.path.clone(),
+            is_default,
+        })
+        .collect()
+}
+
+#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
+pub fn open_with(path: &Path, app: &App) -> io::Result<()> {
+    let levels = levels();
+    let entry = levels
+        .iter()
+        .flat_map(|level| &level.entries)
+        .find(|entry| entry.id == app.id)
+        .filter(|entry| !entry.hidden)
+        .ok_or(io::ErrorKind::NotFound)?;
+    launch(entry, path, &mime_type(path))
+}
+
+/// GTK records the app that used a file; Fushi records itself, as `gtk_recent_manager_add_item` would.
+const RECENTS_APP: (&str, &str) = ("Fushi", "fushi %u");
+
+fn recents_file() -> PathBuf {
+    data_home(&home()).join("recently-used.xbel")
+}
+
+fn add_recent(path: &Path, mime: &str) {
+    let file = recents_file();
+    let mut bookmarks = match fs::read(&file) {
+        Ok(bytes) => match xbel::parse(&String::from_utf8_lossy(&bytes)) {
+            Some(bookmarks) => bookmarks,
+            None => return,
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(_) => return,
+    };
+    xbel::add(
+        &mut bookmarks,
+        &bk::portal::file_uri(path),
+        mime,
+        RECENTS_APP,
+        &xbel::iso8601(now()),
+    );
+    // A temporary file renamed over the old one, as GLib's g_file_set_contents, so readers never see half a file.
+    let temporary = file.with_extension("xbel.fushi");
+    let written = file
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(&temporary, xbel::write(&bookmarks)))
+        .and_then(|()| fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600)))
+        .and_then(|()| fs::rename(&temporary, &file));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+}
+
+#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
+/// The files of the Recents place, newest first: what GTK lists from `recently-used.xbel`.
+pub fn recents() -> Vec<PathBuf> {
+    let bookmarks = read_text(&recents_file())
+        .and_then(|text| xbel::parse(&text))
+        .unwrap_or_default();
+    xbel::listed(&bookmarks, now(), RECENTS_APP.0)
+        .into_iter()
+        .filter_map(|bookmark| bk::portal::file_path(&bookmark.href))
+        .filter(|path| path.exists())
+        .collect()
+}
+
+fn accessible(path: &Path) -> bool {
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `path` is NUL-terminated and outlives the call.
+    unsafe { libc::access(path.as_ptr(), libc::R_OK | libc::X_OK) == 0 }
+}
+
+#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
+/// The volumes of the sidebar's Locations: UDisks2 file systems, then the other user-visible mounts of
+/// `/proc/self/mountinfo` (network shares, FUSE mounts in home). It calls D-Bus: run it off the UI thread.
+pub fn volumes() -> Vec<Volume> {
+    let home = home();
+    // shortcut: the user name comes from $USER or $LOGNAME, which login sets; upgrade to getpwuid_r if a session lacks both.
+    let user = env::var("USER")
+        .or_else(|_| env::var("LOGNAME"))
+        .unwrap_or_default();
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let is_root = unsafe { libc::getuid() } == 0;
+    let block = |source: &str| {
+        fs::metadata(source).is_ok_and(|metadata| metadata.file_type().is_block_device())
+    };
+    let shown = |mount: &mounts::Mount| {
+        mounts::user_visible(mount, &home, &user, is_root, accessible, block)
+    };
+    let mounts =
+        mounts::mountinfo(&read_text(Path::new("/proc/self/mountinfo")).unwrap_or_default());
+    let visible = |path: &Path| {
+        mounts
+            .iter()
+            .any(|mount| mount.path == path && shown(mount))
+    };
+    let unnamed = |size| tr!("volume-size", size = crate::format::byte_count(size));
+    let mut found = udisks::volumes(visible, display_name, unnamed).unwrap_or_default();
+    for mount in mounts.iter().filter(|mount| shown(mount)) {
+        if !found
+            .iter()
+            .any(|volume| volume.path.as_deref() == Some(mount.path.as_path()))
+        {
+            found.push(Volume {
+                name: display_name(&mount.path),
+                path: Some(mount.path.clone()),
+                ejectable: false,
+                id: String::new(),
+            });
+        }
+    }
+    found
+}
+
+#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
+/// The volume's mount point, mounting it through UDisks2 first when needed.
+pub fn mount(volume: &Volume) -> io::Result<PathBuf> {
+    match &volume.path {
+        Some(path) => Ok(path.clone()),
+        None => udisks::mount(&volume.id).map_err(io::Error::other),
+    }
+}
+
+#[allow(dead_code)]
+// the sidebar, File ▸ Open With and the window call it as they land
+// shortcut: only UDisks2 volumes eject; mounts it does not manage (sshfs, NFS) need fusermount3 -u or umount, added when the sidebar shows them.
+/// Unmounts the volume's drive and powers it off or ejects it. A busy file system fails with UDisks2's `DeviceBusy`.
+pub fn eject(volume: &Volume) -> io::Result<()> {
+    if volume.id.is_empty() {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    udisks::eject(&volume.id).map_err(io::Error::other)
+}
+
+#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
+/// Owns `org.freedesktop.FileManager1` and calls `on_request` (on a D-Bus thread) for each request.
+pub fn serve_file_manager(
+    on_request: impl Fn(ShowRequest) + Send + Sync + 'static,
+) -> io::Result<()> {
+    file_manager1::serve(on_request).map_err(io::Error::other)
 }
 
 pub fn display_name(path: &Path) -> String {
@@ -65,14 +577,29 @@ pub fn utilities() -> Option<PathBuf> {
     None
 }
 
-// shortcut: no shared-mime-info lookup yet, so a file is only a folder or a document; upgrade with its comment (docs/linux-integration.md).
-pub fn kind(_path: &Path, is_dir: bool) -> String {
-    let kind = if is_dir {
-        crate::localize::tr!("folder")
-    } else {
-        crate::localize::tr!("document")
-    };
-    kind.to_owned()
+static COMMENTS: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(Mutex::default);
+
+/// Finder's Kind column: "Folder", else the `comment` of the file's MIME type in the app's language, capitalized
+/// as Finder writes kinds ("Plain text document").
+pub fn kind(path: &Path, is_dir: bool) -> String {
+    if is_dir {
+        return tr!("folder").to_owned();
+    }
+    let mime = mime_type(path);
+    let comment = lock(&COMMENTS)
+        .entry(mime.clone())
+        .or_insert_with(|| {
+            let xml = mime_dirs()
+                .iter()
+                .find_map(|dir| read_text(&dir.join(format!("{mime}.xml"))))?;
+            mime::comment(&xml, &languages())
+        })
+        .clone();
+    let mut chars = comment.as_deref().unwrap_or(tr!("document")).chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 pub fn hidden_flag(_metadata: &std::fs::Metadata) -> bool {
