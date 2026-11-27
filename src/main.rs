@@ -27,7 +27,7 @@ use crate::info::{
     INSPECTOR_ID, Info, InfoWindow, Inspector, InspectorWindow, Summary, SummaryWindow,
 };
 use crate::settings::SettingsView;
-use crate::window::{FinderWindow, Open};
+use crate::window::{FOLDER_WINDOW, FinderWindow, Open};
 
 const ID: &str = "org.malaysia.Fushi";
 
@@ -58,12 +58,14 @@ fn main() -> Result<(), RunError> {
                 .window_style(WindowStyle::HiddenTitleBar)
         })
         .scene(
-            WindowGroup::for_value("folder", "Fushi", |open: Open| FinderWindow(Some(open)))
-                .options(|window| {
-                    window
-                        .size((920, 436))
-                        .window_style(WindowStyle::HiddenTitleBar)
-                }),
+            WindowGroup::for_value(FOLDER_WINDOW, "Fushi", |open: Open| {
+                FinderWindow(Some(open))
+            })
+            .options(|window| {
+                window
+                    .size((920, 436))
+                    .window_style(WindowStyle::HiddenTitleBar)
+            }),
         )
         .scene(Settings::new(|| SettingsView).options(|window| window.size((377, 527))))
         .scene(

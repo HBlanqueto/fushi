@@ -76,7 +76,10 @@ get-summary-info = Get Summary Info
 duplicate-exactly = Duplicate Exactly
 slideshow = Slideshow “{ $name }”
 delete-immediately = Delete Immediately…
-copy-pathname = Copy “{ $name }” as Pathname
+copy-pathname = { $count ->
+    [one] Copy “{ $name }” as Pathname
+   *[other] Copy { $count } Items as Pathnames
+}
 copy-as-link = Copy as Link
 move-item-here = Move Item Here
 paste-exactly = Paste Exactly

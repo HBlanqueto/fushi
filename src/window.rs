@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
 use bk::app::{
-    COPY, OpenWindowAction, PASTE, REDO, SELECT_ALL, UNDO, use_defaults, use_dismiss_window,
-    use_menu_action, use_open_window, use_published,
+    COPY, MAIN_WINDOW, OpenWindowAction, PASTE, REDO, SELECT_ALL, UNDO, use_defaults,
+    use_dismiss_window, use_menu_action, use_open_window, use_published,
 };
 use bk::main_menu::{use_menu_checked, use_menu_enabled, use_menu_label, use_submenu_items};
 use bk::menu::MenuItem;
@@ -34,6 +34,8 @@ use crate::settings::{NEW_WINDOW_TARGETS, Preferences};
 use crate::views::ViewMode;
 use crate::{ID, bars, platform, sidebar, toolbar, views};
 
+/// The scene of the windows that open on a folder (`Open`), beside the first window's.
+pub const FOLDER_WINDOW: &str = "folder";
 const RECENT_FOLDERS_KEPT: usize = 10;
 const RECENT_FOLDER: &str = "recent-folder:";
 const CLEAR_RECENT_FOLDERS: &str = "clear-recent-folders";
@@ -488,6 +490,20 @@ impl Component for FinderWindow {
                     let mut revision = files.revision;
                     *revision.write() += 1;
                 }
+                _ if id == COPY_PATHNAME.id => {
+                    let selected = files.selected();
+                    let paths = match selected.is_empty() {
+                        true => vec![files.current()],
+                        false => selected,
+                    };
+                    let lines: Vec<String> = paths
+                        .iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect();
+                    Pasteboard::general().copy(&lines.join("\n"));
+                    let mut revision = files.revision;
+                    *revision.write() += 1;
+                }
                 _ if id == PASTE.id => files.paste(false),
                 _ if id == MOVE_ITEM_HERE.id => files.paste(true),
                 _ if id == MOVE_TO_TRASH.id && menu_trash.as_ref() == Some(&files.current()) => {
@@ -540,6 +556,22 @@ impl Component for FinderWindow {
                 _ if id == OPEN_AND_CLOSE.id => {
                     files.open_in_windows(&open_window);
                     dismiss.dismiss();
+                }
+                _ if id == CLOSE_ALL.id => {
+                    for scene in [MAIN_WINDOW, FOLDER_WINDOW] {
+                        dismiss.dismiss_id(scene);
+                    }
+                }
+                // Holding Option on Enclosing Folder leaves this window for one on the parent (feature-catalogue.md, not measured).
+                _ if id == ENCLOSING_FOLDER_ALONE.id => {
+                    let current = files.current();
+                    if let Some(parent) = current.parent().filter(|_| current.is_dir()) {
+                        open_window.open_value(Open {
+                            folder: parent.to_path_buf(),
+                            select: vec![current.clone()],
+                        });
+                        dismiss.dismiss();
+                    }
                 }
                 _ if id == ENCLOSING_FOLDER_NEW_WINDOW.id => {
                     let current = files.current();
@@ -603,10 +635,6 @@ impl Component for FinderWindow {
         use_menu_label(
             SLIDESHOW.id,
             tr!("slideshow", name = platform::display_name(&current)),
-        );
-        use_menu_label(
-            COPY_PATHNAME.id,
-            tr!("copy-pathname", name = platform::display_name(&current)),
         );
         let selected: Vec<Item> = {
             let listed = items.read();
@@ -710,6 +738,26 @@ impl Component for FinderWindow {
             trash_folder.as_deref().is_some_and(trash::has_items),
         );
         use_menu_enabled(COPY.id, has_selection);
+        use_menu_enabled(COPY_PATHNAME.id, has_selection || real_folder);
+        use_menu_label(
+            COPY_PATHNAME.id,
+            match has_selection {
+                true => tr!(
+                    "copy-pathname",
+                    count = selected.len(),
+                    name = first_name.clone()
+                ),
+                false => tr!(
+                    "copy-pathname",
+                    count = 1,
+                    name = platform::display_name(&current)
+                ),
+            },
+        );
+        use_menu_enabled(
+            ENCLOSING_FOLDER_ALONE.id,
+            real_folder && current.parent().is_some(),
+        );
         use_menu_label(
             COPY.id,
             if has_selection {

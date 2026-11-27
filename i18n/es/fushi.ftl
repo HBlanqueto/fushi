@@ -76,7 +76,10 @@ get-summary-info = Obtener resumen de información
 duplicate-exactly = Duplicar exactamente
 slideshow = Presentación de diapositivas “{ $name }”
 delete-immediately = Eliminar permanentemente…
-copy-pathname = Copiar “{ $name }” como ruta de acceso
+copy-pathname = { $count ->
+    [one] Copiar “{ $name }” como ruta de acceso
+   *[other] Copiar { $count } elementos como ruta de acceso
+}
 copy-as-link = Copiar como enlace
 move-item-here = Transferir elemento aquí
 paste-exactly = Pegar exactamente
