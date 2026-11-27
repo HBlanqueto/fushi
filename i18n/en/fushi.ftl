@@ -262,3 +262,15 @@ access-none = You have no access
 account-me = { $name } (Me)
 account-everyone = everyone
 path-separator = {" ▸ "}
+conflict-copying = An item named “{ $name }” already exists in this location. Do you want to replace it with the one you’re copying?
+conflict-folder = A folder named “{ $name }” already exists in this location. Do you want to replace it with the one you’re copying?
+conflict-moving = An item named “{ $name }” already exists in this location. Do you want to replace it with the one you’re moving?
+replace = Replace
+stop = Stop
+keep-both = Keep Both
+skip = Skip
+apply-to-all = Apply to All
+move-items-here = { $count ->
+    [one] Move Item Here
+   *[other] Move { $count } Items Here
+}

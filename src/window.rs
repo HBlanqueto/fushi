@@ -212,7 +212,22 @@ impl Component for FinderWindow {
             rename_text: use_state(String::new),
             prompt: use_state(|| Prompt::Notice(String::new(), String::new())),
             alert_shown: use_state(|| false),
+            queued: use_state(|| None),
+            transfer: use_state(|| None),
+            apply_all: use_state(|| false),
         };
+        // BK closes an alert after its button's callback, so a prompt raised there waits until it has closed.
+        use_side_effect(move || {
+            let shown = *files.alert_shown.read();
+            let queued = files.queued.read().clone();
+            if let (false, Some(next)) = (shown, queued) {
+                let (mut prompt, mut queued, mut alert_shown) =
+                    (files.prompt, files.queued, files.alert_shown);
+                prompt.set(next);
+                queued.set(None);
+                alert_shown.set(true);
+            }
+        });
         // The listing refreshes in its own task, so the items an operation touched are selected once it lands.
         use_side_effect(move || {
             let listed = items.read();
@@ -361,11 +376,17 @@ impl Component for FinderWindow {
                     let mut revision = files.revision;
                     *revision.write() += 1;
                 }
-                _ if id == PASTE.id => files.paste(),
+                _ if id == PASTE.id => files.paste(false),
+                _ if id == MOVE_ITEM_HERE.id => files.paste(true),
                 _ if id == MOVE_TO_TRASH.id && menu_trash.as_ref() == Some(&files.current()) => {
                     files.put_back()
                 }
                 _ if id == MOVE_TO_TRASH.id => files.move_to_trash(),
+                _ if id == EMPTY_TRASH_NOW.id => {
+                    if let Some(trash) = menu_trash.clone() {
+                        files.empty_trash(&trash);
+                    }
+                }
                 _ if id == EMPTY_TRASH.id => {
                     if let Some(trash) = menu_trash.clone() {
                         if preferences.peek().warn_before_emptying_trash {
@@ -523,6 +544,11 @@ impl Component for FinderWindow {
             .paste::<Vec<PathBuf>>()
             .map_or(0, |paths| paths.len());
         use_menu_enabled(PASTE.id, pasteable > 0 && !in_trash && real_folder);
+        use_menu_enabled(MOVE_ITEM_HERE.id, pasteable > 0 && !in_trash && real_folder);
+        use_menu_label(
+            MOVE_ITEM_HERE.id,
+            tr!("move-items-here", count = pasteable.max(1)),
+        );
         use_menu_label(
             PASTE.id,
             if pasteable > 0 {
@@ -661,6 +687,31 @@ struct Reveal {
 enum Prompt {
     EmptyTrash(PathBuf),
     Notice(String, String),
+    /// A pasted or moved item's name is taken in the folder; `more` when other items are still to go.
+    Conflict {
+        name: String,
+        is_dir: bool,
+        more: bool,
+    },
+}
+
+/// What to do with an item whose name the folder already has, as Finder's conflict alert offers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Choice {
+    Replace,
+    KeepBoth,
+    Skip,
+}
+
+/// A Paste or Move Item Here under way: the items still to go, the changes so far, and a choice for every further conflict.
+#[derive(Clone, Debug, PartialEq)]
+struct Transfer {
+    moving: bool,
+    folder: PathBuf,
+    left: Vec<PathBuf>,
+    changes: Vec<Change>,
+    all: Option<Choice>,
+    name: String,
 }
 
 fn step_title(undo: bool, step: &Step) -> String {
@@ -752,6 +803,53 @@ fn open_with_items(apps: &[App]) -> Vec<MenuItem> {
         .collect()
 }
 
+/// Puts `from` in the transfer's folder and records the change: under its name, under Finder's copy name in its own
+/// folder, as "name 2" to keep both, or in place of the item it replaces, which goes to the Trash first.
+fn place(transfer: &mut Transfer, from: &Path, choice: Option<Choice>) -> io::Result<()> {
+    let (name, is_dir) = name_and_kind(from)?;
+    let here = from.parent() == Some(transfer.folder.as_path());
+    let moving = transfer.moving;
+    let put = |to: &Path| match moving {
+        true => ops::move_item(from, to),
+        false => ops::copy_item(from, to),
+    };
+    let placed = |to: PathBuf| match moving {
+        true => Change::Moved(from.to_path_buf(), to),
+        false => Change::Created(to),
+    };
+    match choice {
+        Some(Choice::Skip) => Ok(()),
+        _ if moving && here => Ok(()),
+        Some(Choice::Replace) => {
+            let target = transfer.folder.join(&name);
+            if from.starts_with(&target) {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            // Finder deletes the replaced item; Fushi trashes it, so Undo can bring it back.
+            let trashed = platform::trash(&target)?;
+            transfer.changes.push(Change::Trashed {
+                original: target.clone(),
+                trashed,
+            });
+            put(&target)?;
+            transfer.changes.push(placed(target));
+            Ok(())
+        }
+        Some(Choice::KeepBoth) | None => {
+            let to = ops::create_free(
+                &transfer.folder,
+                |n| match here && !moving {
+                    true => ops::renamed(&name, is_dir, n, copy_stem),
+                    false => ops::renamed(&name, is_dir, n, ops::numbered),
+                },
+                put,
+            )?;
+            transfer.changes.push(placed(to));
+            Ok(())
+        }
+    }
+}
+
 fn name_and_kind(path: &Path) -> io::Result<(String, bool)> {
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     Ok((
@@ -774,6 +872,9 @@ struct Files {
     rename_text: State<String>,
     prompt: State<Prompt>,
     alert_shown: State<bool>,
+    queued: State<Option<Prompt>>,
+    transfer: State<Option<Transfer>>,
+    apply_all: State<bool>,
 }
 
 impl Files {
@@ -791,8 +892,7 @@ impl Files {
     }
 
     fn alert(mut self, prompt: Prompt) {
-        self.prompt.set(prompt);
-        self.alert_shown.set(true);
+        self.queued.set(Some(prompt));
     }
 
     fn notice(self, title: impl Into<String>, message: impl Into<String>) {
@@ -806,8 +906,32 @@ impl Files {
                     .destructive()
                     .confirm(tr!("empty-trash-button"), move |_| self.empty_trash(&trash))
             }
-            // shortcut: BK's Alert always draws Cancel beside OK; upgrade when it gains NSAlert's single-button form.
-            Prompt::Notice(title, message) => Alert::new(title, message).confirm(tr!("ok"), |_| {}),
+            Prompt::Notice(title, message) => Alert::new(title, message)
+                .confirm(tr!("ok"), |_| {})
+                .single_button(),
+            Prompt::Conflict { name, is_dir, more } => {
+                let moving = self
+                    .transfer
+                    .peek()
+                    .as_ref()
+                    .is_some_and(|transfer| transfer.moving);
+                let message = match (moving, is_dir) {
+                    (true, _) => tr!("conflict-moving", name = name),
+                    (false, true) => tr!("conflict-folder", name = name),
+                    (false, false) => tr!("conflict-copying", name = name),
+                };
+                let choose = move |choice: Option<Choice>| move |_| self.resume(choice);
+                let alert = Alert::new(message, "")
+                    .confirm(tr!("replace"), choose(Some(Choice::Replace)))
+                    .add_button(tr!("keep-both"), choose(Some(Choice::KeepBoth)))
+                    .cancel(tr!("stop"), choose(None));
+                match more {
+                    true => alert
+                        .add_button(tr!("skip"), choose(Some(Choice::Skip)))
+                        .accessory_view(Checkbox::new(tr!("apply-to-all"), self.apply_all)),
+                    false => alert,
+                }
+            }
         }
     }
 
@@ -1070,7 +1194,8 @@ impl Files {
         }
     }
 
-    fn paste(self) {
+    /// Edit ▸ Paste copies the board's items here, Move Item Here (`moving`) moves them.
+    fn paste(self, moving: bool) {
         let Some(sources) = Pasteboard::general().paste::<Vec<PathBuf>>() else {
             return;
         };
@@ -1081,24 +1206,88 @@ impl Files {
                 "",
             );
         }
-        // shortcut: a taken name keeps both items ("name 2") without Finder's Replace / Keep Both / Stop alert; upgrade with that alert.
-        self.apply(
-            "copy",
-            sources,
-            |_| tr!("copy-failed").to_owned(),
-            |from| {
-                let (name, is_dir) = name_and_kind(from)?;
-                let here = from.parent() == Some(folder.as_path());
-                ops::create_free(
-                    &folder,
-                    |n| match here {
-                        true => ops::renamed(&name, is_dir, n, copy_stem),
-                        false => ops::renamed(&name, is_dir, n, ops::numbered),
-                    },
-                    |to| ops::copy_item(from, to),
-                )
-                .map(Change::Created)
+        let name = sources
+            .first()
+            .map(|first| platform::display_name(first))
+            .unwrap_or_default();
+        self.transfer(Transfer {
+            moving,
+            folder,
+            left: sources,
+            changes: Vec::new(),
+            all: None,
+            name,
+        });
+    }
+
+    /// Places the items left until one's name is taken here; then asks as Finder does, unless a choice applies to all.
+    fn transfer(mut self, mut transfer: Transfer) {
+        while let Some(from) = transfer.left.first().cloned() {
+            let target = from.file_name().map(|name| transfer.folder.join(name));
+            let here = from.parent() == Some(transfer.folder.as_path());
+            let taken = !here && target.is_some_and(|target| target.symlink_metadata().is_ok());
+            let choice = match (taken, transfer.all) {
+                (false, _) => None,
+                (true, Some(choice)) => Some(choice),
+                (true, None) => {
+                    let (name, is_dir) = match name_and_kind(&from) {
+                        Ok(found) => found,
+                        Err(error) => return self.end_transfer(transfer, Some(error)),
+                    };
+                    let more = transfer.left.len() > 1;
+                    self.apply_all.set(false);
+                    self.transfer.set(Some(transfer));
+                    return self.alert(Prompt::Conflict { name, is_dir, more });
+                }
+            };
+            if let Err(error) = place(&mut transfer, &from, choice) {
+                return self.end_transfer(transfer, Some(error));
+            }
+            transfer.left.remove(0);
+        }
+        self.end_transfer(transfer, None);
+    }
+
+    /// The conflict alert's answer: `None` is Stop, which keeps what was already placed.
+    fn resume(mut self, choice: Option<Choice>) {
+        let Some(mut transfer) = self.transfer.peek().clone() else {
+            return;
+        };
+        self.transfer.set(None);
+        let Some(choice) = choice else {
+            return self.end_transfer(transfer, None);
+        };
+        if *self.apply_all.peek() {
+            transfer.all = Some(choice);
+        }
+        let Some(from) = transfer.left.first().cloned() else {
+            return self.end_transfer(transfer, None);
+        };
+        if let Err(error) = place(&mut transfer, &from, Some(choice)) {
+            return self.end_transfer(transfer, Some(error));
+        }
+        transfer.left.remove(0);
+        self.transfer(transfer);
+    }
+
+    fn end_transfer(self, transfer: Transfer, error: Option<io::Error>) {
+        let count = transfer
+            .changes
+            .iter()
+            .filter(|change| !matches!(change, Change::Trashed { .. }))
+            .count();
+        let (action, failure) = match transfer.moving {
+            true => ("move", tr!("operation-failed")),
+            false => ("copy", tr!("copy-failed")),
+        };
+        self.finish(
+            Step {
+                action,
+                name: transfer.name,
+                count,
+                changes: transfer.changes,
             },
+            error.map(|error| (failure.to_owned(), error)),
         );
     }
 
@@ -1277,4 +1466,68 @@ fn recent_folder_items(folders: &[PathBuf]) -> Vec<MenuItem> {
             MenuItem::action(CLEAR_RECENT_FOLDERS, tr!("clear-menu")),
         ])
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn transfer(folder: &Path, moving: bool) -> Transfer {
+        Transfer {
+            moving,
+            folder: folder.to_path_buf(),
+            left: Vec::new(),
+            changes: Vec::new(),
+            all: None,
+            name: String::new(),
+        }
+    }
+
+    #[test]
+    fn place_keeps_both_skips_and_never_overwrites() {
+        let dir = std::env::temp_dir().join(format!("fushi-place-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("from")).unwrap();
+        fs::create_dir_all(dir.join("to")).unwrap();
+        fs::write(dir.join("from/nota.txt"), "new").unwrap();
+        fs::write(dir.join("to/nota.txt"), "old").unwrap();
+        let mut copying = transfer(&dir.join("to"), false);
+        place(&mut copying, &dir.join("from/nota.txt"), Some(Choice::Skip)).unwrap();
+        place(
+            &mut copying,
+            &dir.join("from/nota.txt"),
+            Some(Choice::KeepBoth),
+        )
+        .unwrap();
+        place(&mut copying, &dir.join("from/nota.txt"), None).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("to/nota.txt")).unwrap(), "old");
+        assert_eq!(
+            fs::read_to_string(dir.join("to/nota 2.txt")).unwrap(),
+            "new"
+        );
+        assert_eq!(
+            copying.changes,
+            vec![
+                Change::Created(dir.join("to/nota 2.txt")),
+                Change::Created(dir.join("to/nota 3.txt")),
+            ]
+        );
+        let mut moving = transfer(&dir.join("to"), true);
+        place(&mut moving, &dir.join("to/nota.txt"), None).unwrap();
+        place(
+            &mut moving,
+            &dir.join("from/nota.txt"),
+            Some(Choice::KeepBoth),
+        )
+        .unwrap();
+        assert!(!dir.join("from/nota.txt").exists());
+        assert_eq!(
+            moving.changes,
+            vec![Change::Moved(
+                dir.join("from/nota.txt"),
+                dir.join("to/nota 4.txt")
+            )]
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

@@ -262,3 +262,15 @@ access-none = No tienes acceso
 account-me = { $name } (Yo)
 account-everyone = everyone
 path-separator = {" ▸ "}
+conflict-copying = Ya existe un elemento llamado “{ $name }” en esta ubicación. ¿Quieres reemplazarlo por el que estás copiando?
+conflict-folder = Ya existe una carpeta denominada “{ $name }” en esta ubicación. ¿Quieres reemplazarla por la que estás copiando?
+conflict-moving = Ya existe un elemento denominado “{ $name }” en esta ubicación. ¿Quieres reemplazarlo por el que estás transfiriendo?
+replace = Reemplazar
+stop = Detener
+keep-both = Conservar ambos
+skip = Omitir
+apply-to-all = Aplicar a todo
+move-items-here = { $count ->
+    [one] Transferir elemento aquí
+   *[other] Transferir { $count } elementos aquí
+}
