@@ -467,6 +467,7 @@ impl Component for FinderWindow {
                 _ if id == HOME.id => go(Some(menu_home.clone())),
                 _ if id == COMPUTER.id => go(Some(PathBuf::from("/"))),
                 _ if id == SELECT_ALL.id => selection.set((0..items.read().len()).collect()),
+                _ if id == DESELECT_ALL.id => selection.set(Vec::new()),
                 _ if id == OPEN.id => open_rows(selection.peek().clone()),
                 _ if id == CLEAR_RECENT_FOLDERS => {
                     let mut recent_folders = recent_folders;
@@ -622,6 +623,7 @@ impl Component for FinderWindow {
         use_menu_enabled(OPEN.id, has_selection);
         use_menu_enabled(QUICK_LOOK.id, has_selection);
         use_menu_enabled(SELECT_ALL.id, !items.read().is_empty());
+        use_menu_enabled(DESELECT_ALL.id, !selection.read().is_empty());
         use_menu_enabled(
             APPLICATIONS.id,
             sidebar::place_of(&places, PlaceKind::Applications).is_some(),
@@ -860,6 +862,17 @@ impl Component for FinderWindow {
 
         let sidebar = sidebar::sidebar(&places, &preferences.read(), place);
 
+        // The item menu's Open With lists the clicked item's apps at once; the menu's ids index the same list.
+        let open_with_menu = Callback::new(move |targets: Vec<usize>| {
+            let Some(path) = open_with_target(&items.peek(), &targets) else {
+                return Vec::new();
+            };
+            let apps = platform::open_with_apps(&path);
+            let menu = open_with_items(&apps);
+            let mut open_with = open_with;
+            open_with.set(Some((path, apps)));
+            menu
+        });
         let content = views::content(
             *mode.read(),
             &items.read(),
@@ -874,6 +887,7 @@ impl Component for FinderWindow {
             *show_hidden.read(),
             (&current, expanded, *content_size.read()),
             *grouped.read(),
+            open_with_menu,
         );
 
         let detail = VStack::new()

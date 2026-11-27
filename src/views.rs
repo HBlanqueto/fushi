@@ -66,7 +66,10 @@ pub fn content(
     show_hidden: bool,
     (current, expanded, content_size): (&Path, State<HashSet<PathBuf>>, (f32, f32)),
     grouped: bool,
+    open_with_menu: Callback<Vec<usize>, Vec<MenuItem>>,
 ) -> Element {
+    let menu =
+        Rc::new(move |targets: Vec<usize>| context_menu(selection, targets, &open_with_menu));
     let editor = rename.map(|rename| {
         let editor =
             FieldEditor::new(rename.name, rename.commit, rename.cancel).selection(0..rename.stem);
@@ -74,7 +77,9 @@ pub fn content(
     });
     match mode {
         ViewMode::Icons => {
-            let view = icon_view(items, selection, open, on_action, icon_size, grouped)
+            let menu = menu.clone();
+            let view = icon_view(items, selection, open, icon_size, grouped)
+                .context_menu(move |targets| menu(targets), on_action)
                 .rename_action(on_start_rename);
             match editor {
                 Some((index, editor)) => view.editing(index, editor),
@@ -83,7 +88,9 @@ pub fn content(
             .into_element()
         }
         ViewMode::List => {
+            let menu = menu.clone();
             let view = list_view(items, selection, open, sort_order)
+                .context_menu(move |targets| menu(targets), on_action)
                 .disclosure_rows(disclosure_rows(items, current, &expanded.read()), {
                     let paths: Vec<PathBuf> = items.iter().map(|item| item.path.clone()).collect();
                     let listing = (*sort_order.read(), show_hidden);
@@ -126,9 +133,31 @@ pub fn content(
             }
             .into_element()
         }
-        ViewMode::Gallery => gallery_view(items, selection, open, content_size).into_element(),
+        ViewMode::Gallery => {
+            gallery_view(items, selection, open, content_size, on_action).into_element()
+        }
         ViewMode::Columns => {
-            let view = column_view(items, column_path, (*sort_order.read(), show_hidden));
+            let listing = (*sort_order.read(), show_hidden);
+            let shown = items.to_vec();
+            let view = column_view(items, column_path, listing)
+                .primary_action(move |path: Vec<usize>| match path[..] {
+                    [index] => open(vec![index]),
+                    _ => {
+                        if let Some(item) =
+                            item_at(&shown, &path, listing).filter(|item| !item.is_dir)
+                        {
+                            platform::open(&item.path);
+                        }
+                    }
+                })
+                // Item actions read the window's selection, which holds the first column only.
+                .context_menu(
+                    move |path: Vec<usize>| match path[..] {
+                        [index] => menu(vec![index]),
+                        _ => Vec::new(),
+                    },
+                    on_action,
+                );
             match editor {
                 Some((index, editor)) => view.editing(vec![index], editor),
                 None => view,
@@ -294,7 +323,11 @@ fn item_image(item: &Item, size: f32) -> Image {
 }
 
 // Finder's context menus for items and for the folder's background (docs/finder-menus.md).
-fn context_menu(mut selection: State<Vec<usize>>, targets: Vec<usize>) -> Vec<MenuItem> {
+fn context_menu(
+    mut selection: State<Vec<usize>>,
+    targets: Vec<usize>,
+    open_with: &Callback<Vec<usize>, Vec<MenuItem>>,
+) -> Vec<MenuItem> {
     if targets.is_empty() {
         return vec![
             NEW_FOLDER.item(true),
@@ -305,21 +338,33 @@ fn context_menu(mut selection: State<Vec<usize>>, targets: Vec<usize>) -> Vec<Me
         ];
     }
     let one = targets.len() == 1;
+    let apps = open_with.call(targets.clone());
     selection.set_if_modified(targets);
-    vec![
+    item_menu(one, apps)
+}
+
+// Finder's item menu (docs/finder-behavior/context-menus.md), with Open With when apps are known.
+fn item_menu(one: bool, open_with: Vec<MenuItem>) -> Vec<MenuItem> {
+    let open_with = (!open_with.is_empty()).then(|| MenuItem::submenu(tr!("open-with"), open_with));
+    [
         OPEN.item(true),
         OPEN_IN_NEW_WINDOW.item(true).with_alternate(true),
+    ]
+    .into_iter()
+    .chain(open_with)
+    .chain([
         MenuItem::Separator,
         MOVE_TO_TRASH.item(true),
         MenuItem::Separator,
-        GET_INFO.item(false),
+        GET_INFO.item(true),
         RENAME.item(one),
         DUPLICATE.item(true),
         MAKE_ALIAS.item(true),
-        QUICK_LOOK.item(false),
+        QUICK_LOOK.item(true),
         MenuItem::Separator,
         COPY.item(true),
-    ]
+    ])
+    .collect()
 }
 
 // Finder's grid, measured with its icon size slider: columns stay 112 pt apart up to 80 pt icons,
@@ -337,7 +382,6 @@ fn icon_view(
     items: &[Item],
     selection: State<Vec<usize>>,
     open: impl Fn(Vec<usize>) + 'static,
-    on_action: Callback<String, ()>,
     icon_size: f32,
     grouped: bool,
 ) -> CollectionView {
@@ -365,7 +409,6 @@ fn icon_view(
         )
         .selection(selection)
         .primary_action(open)
-        .context_menu(move |targets| context_menu(selection, targets), on_action)
 }
 
 fn list_view(
@@ -444,6 +487,7 @@ fn list_view(
                 )
         })
         .truncation_mode(NAME, TruncationMode::Middle)
+        .prefers_default_focus(true)
         .sort_order(sort_order)
         .selection(selection)
         .primary_action(open)
@@ -599,6 +643,7 @@ fn column_view(items: &[Item], column_path: State<Vec<usize>>, listing: Listing)
             ..style
         })
         .selection(column_path)
+        .prefers_default_focus(true)
         .preview(move |path| {
             item_at(&items, &path, listing).map_or_else(
                 || rect().into_element(),
@@ -612,6 +657,7 @@ fn gallery_view(
     mut selection: State<Vec<usize>>,
     open: impl Fn(Vec<usize>) + 'static,
     (width, height): (f32, f32),
+    on_action: Callback<String, ()>,
 ) -> impl IntoElement {
     let strip = THUMBNAIL + 2.0 * THUMBNAIL_BACKING + GALLERY_SCROLLER;
     let preview = (width.min(height - strip) - 2.0 * GALLERY_INSET).max(THUMBNAIL);
@@ -633,11 +679,32 @@ fn gallery_view(
                     open(vec![index]);
                 }
             })
+            .context_menu(item_menu(true, Vec::new()), on_action.clone())
             .child(item_image(item, THUMBNAIL))
             .into_element()
     });
+    let (count, step_open) = (items.len(), open.clone());
     VStack::new()
         .expanded()
+        .a11y_focusable(true)
+        .a11y_auto_focus(true)
+        // ← and → step through the strip; ⌘↓ opens, as Finder's gallery.
+        .on_key_down(move |event: Event<KeyboardEventData>| {
+            let command = event
+                .modifiers
+                .intersects(Modifiers::META | Modifiers::CONTROL);
+            let at = selection.peek().last().copied();
+            match (&event.key, at) {
+                (Key::Named(NamedKey::ArrowDown), Some(at)) if command => step_open(vec![at]),
+                (Key::Named(NamedKey::ArrowLeft), Some(at)) => {
+                    selection.set(vec![at.saturating_sub(1)])
+                }
+                (Key::Named(NamedKey::ArrowRight), Some(at)) => {
+                    selection.set(vec![(at + 1).min(count.saturating_sub(1))])
+                }
+                _ => {}
+            }
+        })
         .child(
             rect()
                 .width(Size::fill())
