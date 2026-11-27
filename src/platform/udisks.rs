@@ -92,14 +92,6 @@ pub fn volumes(
         .collect())
 }
 
-/// `Filesystem.Mount`; a polkit agent may ask the user first.
-pub fn mount(id: &str) -> zbus::Result<PathBuf> {
-    let options: HashMap<&str, Value> = HashMap::new();
-    let reply =
-        Connection::system()?.call_method(Some(BUS), id, Some(FILESYSTEM), "Mount", &(options,))?;
-    Ok(PathBuf::from(reply.body().deserialize::<String>()?))
-}
-
 /// Unmounts every file system of the volume's drive, then powers the drive off (a USB stick) or ejects it (a disc).
 pub fn eject(id: &str) -> zbus::Result<()> {
     let connection = Connection::system()?;

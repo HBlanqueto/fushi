@@ -248,6 +248,30 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_is_no_application_still_hides_its_id_in_lower_dirs() {
+        let shadow = DesktopEntry::shadow("gedit.desktop".into(), "/home/ana/gedit.desktop".into());
+        let levels = vec![
+            level(&[], vec![shadow]),
+            level(
+                &[],
+                vec![
+                    app("gedit.desktop", &["text/plain"]),
+                    app("mousepad.desktop", &["text/plain"]),
+                ],
+            ),
+        ];
+        assert_eq!(
+            names(associated("text/plain", &levels, same)),
+            ["mousepad.desktop"]
+        );
+        let default = default("text/plain", &levels, same, |_| true);
+        assert_eq!(
+            default.map(|entry| entry.id.as_str()),
+            Some("mousepad.desktop")
+        );
+    }
+
+    #[test]
     fn level_dirs_and_desktop_prefixed_names_follow_the_lookup_order() {
         let dirs = level_dirs(
             "/c".into(),

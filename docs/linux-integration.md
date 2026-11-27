@@ -117,9 +117,10 @@ specs.
   or `$HOME/`, none inside a dot path, none of the system's own
   ([G-unixmounts]). Fushi uses the same rule.
 - **Fushi.** `src/platform/volumes.rs` parses mountinfo and applies the rule;
-  `src/platform/udisks.rs` lists, mounts and ejects. A `HintSystem` block
+  `src/platform/udisks.rs` lists and ejects. A `HintSystem` block
   shows only when it is mounted where the rule allows. `platform::volumes()`
-  merges both.
+  merges both. Nothing mounts an inserted drive yet: without GVfs that is
+  Fushi's job (UDisks2 `Filesystem.Mount`), still to build.
 - **Reference FMs.** Nautilus reads volumes through GIO's volume monitors,
   which GVfs implements ([gvfs]); COSMIC calls `gio::VolumeMonitor`
   ([C-gvfs]); Dolphin uses Solid inside KIO's places model ([K-places]).

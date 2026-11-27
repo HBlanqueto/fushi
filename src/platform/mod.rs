@@ -9,25 +9,18 @@ mod udisks;
 
 // Pure freedesktop parsers: they build on Linux and in the tests of every OS.
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(test, allow(dead_code))]
 mod desktop_entry;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(test, allow(dead_code))]
 mod icon_theme;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(test, allow(dead_code))]
 mod mime;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(test, allow(dead_code))]
 mod mimeapps;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(test, allow(dead_code))]
 mod recents;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(test, allow(dead_code))]
 mod volumes;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(test, allow(dead_code))]
 mod xdg;
 
 // The Trash spec (pure, tested on every OS); macOS trashes through NSFileManager, so `put` serves Linux only.
@@ -42,12 +35,9 @@ use macos as sys;
 use std::path::PathBuf;
 
 pub use sys::{
-    display_name, hidden_flag, icon, kind, open, open_with, open_with_apps, places, recents,
-    rename_new, serve_file_manager, trash, utilities,
+    display_name, eject, hidden_flag, icon, kind, open, open_with, open_with_apps, places, recents,
+    rename_new, serve_file_manager, trash, utilities, volumes,
 };
-// The sidebar's volumes call these as they land; the allow goes then.
-#[allow(unused_imports)]
-pub use sys::{eject, mount, volumes};
 
 /// An app that opens a file. `path` is its desktop entry (Linux) or bundle (macOS): `icon(&app.path, size)` draws it.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,8 +48,7 @@ pub struct App {
     pub is_default: bool,
 }
 
-/// A volume for the sidebar's Locations. `path` is None until `mount` mounts it.
-#[allow(dead_code)]
+/// A volume for the sidebar's Locations. `path` is None while it is not mounted.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Volume {
     pub name: String,

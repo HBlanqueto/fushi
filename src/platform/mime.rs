@@ -611,6 +611,46 @@ mod tests {
     }
 
     #[test]
+    fn load_reads_every_file_of_each_dir_and_the_first_dir_wins() {
+        let root = std::env::temp_dir().join(format!("fushi-mime-{}", std::process::id()));
+        let (user, system) = (root.join("user"), root.join("system"));
+        let mut magic = b"MIME-Magic\0\n[50:image/png]\n".to_vec();
+        magic.extend(magic_line("", 0, b"\x89PNG", b""));
+        let files: [(&PathBuf, &str, &[u8]); 8] = [
+            (
+                &system,
+                "globs2",
+                b"50:text/plain:*.txt\n50:text/x-old:*.old\n",
+            ),
+            (&system, "magic", &magic),
+            (&system, "aliases", b"text/x-alias text/plain\n"),
+            (&system, "subclasses", b"text/x-csrc text/x-alias\n"),
+            (&system, "icons", b"text/plain:system-text\n"),
+            (&system, "generic-icons", b"text/x-csrc:text-x-script\n"),
+            (&user, "globs2", b"50:text/x-old:__NOGLOBS__\n"),
+            (&user, "icons", b"text/plain:user-text\n"),
+        ];
+        for (dir, name, contents) in files {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(name), contents).unwrap();
+        }
+        let database = Database::load(&[user, system]);
+        assert_eq!(database.by_name("a.txt"), ["text/plain"]);
+        assert!(database.by_name("a.old").is_empty());
+        assert_eq!(database.by_data(b"\x89PNG"), Some("image/png"));
+        assert_eq!(
+            database.lineage("text/x-csrc")[..2],
+            ["text/x-csrc", "text/plain"]
+        );
+        assert_eq!(
+            database.icon_names("text/x-alias"),
+            ["user-text", "text-x-generic"]
+        );
+        assert_eq!(database.icon_names("text/x-csrc")[1], "text-x-script");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn comment_picks_the_language_then_its_base_then_the_default() {
         let xml = r#"<?xml version="1.0"?><mime-type xmlns="http://www.freedesktop.org/standards/shared-mime-info" type="image/png"><comment>PNG image</comment><comment xml:lang="es">imagen PNG &amp; más</comment><glob pattern="*.png"/></mime-type>"#;
         assert_eq!(

@@ -561,15 +561,6 @@ pub fn volumes() -> Vec<Volume> {
     found
 }
 
-#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
-/// The volume's mount point, mounting it through UDisks2 first when needed.
-pub fn mount(volume: &Volume) -> io::Result<PathBuf> {
-    match &volume.path {
-        Some(path) => Ok(path.clone()),
-        None => udisks::mount(&volume.id).map_err(io::Error::other),
-    }
-}
-
 // shortcut: only UDisks2 volumes eject; mounts it does not manage (sshfs, NFS) need fusermount3 -u or umount, added when the sidebar shows them.
 /// Unmounts the volume's drive and powers it off or ejects it. A busy file system fails with UDisks2's `DeviceBusy`.
 pub fn eject(volume: &Volume) -> io::Result<()> {
