@@ -1,13 +1,14 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
+use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::localize::tr;
@@ -16,7 +17,11 @@ use crate::platform::desktop_entry::{self, DesktopEntry};
 use crate::platform::icon_theme::Icons;
 pub use crate::platform::inotify::Watcher;
 use crate::platform::mime::{self, Database};
-use crate::platform::{App, ShowRequest, Volume, file_manager1, inotify, mimeapps, udisks, xdg};
+use crate::platform::{
+    App, ShowRequest, Volume, file_manager1, inotify, mimeapps, search as walk, udisks, xdg,
+};
+use nix::errno::Errno;
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 // As modules they would clash with `recents()` and `volumes()` below.
 use crate::platform::recents as xbel;
 use crate::platform::volumes as mounts;
@@ -586,12 +591,139 @@ pub fn volumes() -> Vec<Volume> {
 }
 
 // shortcut: only UDisks2 volumes eject; mounts it does not manage (sshfs, NFS) need fusermount3 -u or umount, added when the sidebar shows them.
-/// Unmounts the volume's drive and powers it off or ejects it. A busy file system fails with UDisks2's `DeviceBusy`.
-pub fn eject(volume: &Volume) -> io::Result<()> {
+/// Unmounts the volume's drive and powers it off or ejects it; `force` unmounts busy file systems too. A busy file
+/// system fails with `ResourceBusy` (UDisks2's `DeviceBusy`).
+pub fn eject(volume: &Volume, force: bool) -> io::Result<()> {
     if volume.id.is_empty() {
         return Err(io::ErrorKind::Unsupported.into());
     }
-    udisks::eject(&volume.id).map_err(io::Error::other)
+    udisks::eject(&volume.id, force).map_err(|error| {
+        let busy = matches!(&error, zbus::Error::MethodError(name, ..) if name.as_str() == "org.freedesktop.UDisks2.Error.DeviceBusy");
+        io::Error::new(if busy { io::ErrorKind::ResourceBusy } else { io::ErrorKind::Other }, error)
+    })
+}
+
+/// Calls `changed` from its own threads with the volumes: at once, after each mount or unmount (`poll` on
+/// mountinfo, proc(5)) and after each disk UDisks2 adds or removes, until the `Watcher` drops. A disk UDisks2 says
+/// to mount on its own is mounted, as a desktop without GVfs must (docs/linux-integration.md, section 1).
+pub fn watch_volumes(changed: impl Fn(Vec<Volume>) + Send + Sync + 'static) -> io::Result<Watcher> {
+    let changed = Arc::new(changed);
+    let mut mountinfo = fs::File::open("/proc/self/mountinfo")?;
+    let (stopped, stop) = io::pipe()?;
+    let alive = Arc::new(());
+    let (disks, weak) = (changed.clone(), Arc::downgrade(&alive));
+    std::thread::spawn(move || udisks::follow(&weak, || disks(volumes())));
+    std::thread::spawn(move || {
+        let _alive = alive;
+        changed(volumes());
+        let mut scratch = Vec::new();
+        loop {
+            let mut fds = [
+                PollFd::new(mountinfo.as_fd(), PollFlags::POLLPRI),
+                PollFd::new(stopped.as_fd(), PollFlags::POLLIN),
+            ];
+            match poll(&mut fds, PollTimeout::NONE) {
+                Ok(_) | Err(Errno::EINTR) => {}
+                Err(_) => return,
+            }
+            if fds[1].revents().is_some_and(|events| !events.is_empty()) {
+                return;
+            }
+            // proc(5): the file stays marked until it is read again from the start.
+            scratch.clear();
+            let _ = mountinfo.rewind();
+            let _ = mountinfo.read_to_end(&mut scratch);
+            changed(volumes());
+        }
+    });
+    Ok(Watcher::new(stop))
+}
+
+/// A search under way; dropping it stops the walk at the next folder.
+pub struct Search(Arc<AtomicBool>);
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Finds what under `scope` (home for This Mac) has `query` in its name, on its own thread: `found` gets each batch,
+/// then an empty one with `true` when the search ends. LocalSearch's index answers first when it runs, and the walk
+/// adds what the index left out, as Nautilus pairs its LocalSearch and simple engines (docs/linux-integration.md, section 9).
+pub fn search(
+    query: String,
+    scope: PathBuf,
+    found: impl Fn(Vec<PathBuf>, bool) + Send + 'static,
+) -> Search {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let stop = cancelled.clone();
+    std::thread::spawn(move || {
+        let indexed = localsearch(&query, &scope).unwrap_or_default();
+        let mut seen: HashSet<PathBuf> = indexed.iter().cloned().collect();
+        if !indexed.is_empty() {
+            found(indexed, false);
+        }
+        walk::walk(&query, &scope, &stop, |batch| {
+            let fresh: Vec<PathBuf> = batch
+                .into_iter()
+                .filter(|path| seen.insert(path.clone()))
+                .collect();
+            if !fresh.is_empty() {
+                found(fresh, false);
+            }
+        });
+        if !stop.load(Ordering::Relaxed) {
+            found(Vec::new(), true);
+        }
+    });
+    Search(cancelled)
+}
+
+/// LocalSearch's `Endpoint.Query` (docs/linux-integration.md, section 9, v2): the indexed files under `scope` whose
+/// names contain `query`; an error when no index runs.
+fn localsearch(query: &str, scope: &Path) -> zbus::Result<Vec<PathBuf>> {
+    // The query is user text: escaped as a SPARQL string literal, it cannot change the query around it.
+    let literal = |text: &str| {
+        text.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+    };
+    let sparql = format!(
+        "SELECT ?url WHERE {{ ?file a nfo:FileDataObject ; nie:url ?url ; nfo:fileName ?name . \
+         FILTER (STRSTARTS(?url, \"{}/\") && CONTAINS(LCASE(?name), \"{}\")) }}",
+        literal(&bk::portal::file_uri(scope)),
+        literal(&query.to_lowercase())
+    );
+    let (mut reader, writer) = io::pipe()?;
+    let reading = std::thread::spawn(move || {
+        let mut rows = Vec::new();
+        let _ = reader.read_to_end(&mut rows);
+        rows
+    });
+    let arguments: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
+    let called = zbus::blocking::Connection::session().and_then(|connection| {
+        connection.call_method(
+            Some("org.freedesktop.Tracker3.Miner.Files"),
+            "/org/freedesktop/Tracker3/Endpoint",
+            Some("org.freedesktop.Tracker3.Endpoint"),
+            "Query",
+            &(
+                sparql.as_str(),
+                zbus::zvariant::Fd::from(&writer),
+                arguments,
+            ),
+        )
+    });
+    // The endpoint writes its rows to its own copy of the pipe; ours closes so the reader sees the end.
+    drop(writer);
+    let rows = reading.join().unwrap_or_default();
+    called?;
+    Ok(walk::cursor_rows(&rows)
+        .iter()
+        .filter_map(|uri| bk::portal::file_path(uri))
+        .collect())
 }
 
 /// Owns `org.freedesktop.FileManager1` and calls `on_request` (on a D-Bus thread) for each request.

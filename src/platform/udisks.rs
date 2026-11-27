@@ -5,10 +5,12 @@ use std::collections::HashMap;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
+use std::sync::Weak;
 use zbus::blocking::Connection;
 use zbus::blocking::fdo::ObjectManagerProxy;
 use zbus::fdo::ManagedObjects;
 use zbus::names::OwnedInterfaceName;
+
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use crate::platform::Volume;
@@ -93,7 +95,8 @@ pub fn volumes(
 }
 
 /// Unmounts every file system of the volume's drive, then powers the drive off (a USB stick) or ejects it (a disc).
-pub fn eject(id: &str) -> zbus::Result<()> {
+/// `force` unmounts a busy file system too (UDisks2's `force` option).
+pub fn eject(id: &str, force: bool) -> zbus::Result<()> {
     let connection = Connection::system()?;
     let objects = objects(&connection)?;
     let drive_of = |interfaces: &Interfaces| get::<OwnedObjectPath>(interfaces, BLOCK, "Drive");
@@ -103,7 +106,10 @@ pub fn eject(id: &str) -> zbus::Result<()> {
         .and_then(|(_, interfaces)| drive_of(interfaces))
         .filter(|drive| drive.as_str() != "/")
         .ok_or_else(|| zbus::Error::Failure(format!("{id} has no drive")))?;
-    let options: HashMap<&str, Value> = HashMap::new();
+    let options: HashMap<&str, Value> = [("force", Value::from(force))]
+        .into_iter()
+        .filter(|_| force)
+        .collect();
     for (object, interfaces) in &objects {
         let mounted = mount_points(interfaces).is_some_and(|points| !points.is_empty());
         if mounted && drive_of(interfaces).as_ref() == Some(&drive) {
@@ -129,4 +135,59 @@ pub fn eject(id: &str) -> zbus::Result<()> {
     };
     connection.call_method(Some(BUS), drive.as_str(), Some(DRIVE), method, &(&options,))?;
     Ok(())
+}
+
+/// Mounts each file system UDisks2 adds that asks to be (`HintAuto`, not `HintIgnore`), as a desktop without GVfs
+/// must, and calls `changed` after each object UDisks2 adds or removes, until `alive` is gone (checked at each signal).
+pub fn follow(alive: &Weak<()>, changed: impl Fn()) -> zbus::Result<()> {
+    let connection = Connection::system()?;
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender(BUS)?
+        .interface("org.freedesktop.DBus.ObjectManager")?
+        .build();
+    for message in zbus::blocking::MessageIterator::for_match_rule(rule, &connection, None)? {
+        if alive.upgrade().is_none() {
+            break;
+        }
+        let added = message.as_ref().ok().filter(|message| {
+            message
+                .header()
+                .member()
+                .is_some_and(|member| member.as_str() == "InterfacesAdded")
+        });
+        if let Some((object, interfaces)) = added.and_then(|message| {
+            message
+                .body()
+                .deserialize::<(OwnedObjectPath, Interfaces)>()
+                .ok()
+        }) && interfaces.keys().any(|name| name.as_str() == FILESYSTEM)
+        {
+            mount_if_asked(&connection, &object);
+        }
+        changed();
+    }
+    Ok(())
+}
+
+// The Block hints may come in an earlier signal than the Filesystem interface, so they are read from the daemon.
+fn mount_if_asked(connection: &Connection, object: &OwnedObjectPath) {
+    let Ok(objects) = objects(connection) else {
+        return;
+    };
+    let Some(interfaces) = objects.get(object) else {
+        return;
+    };
+    let flag = |key| get(interfaces, BLOCK, key).unwrap_or(false);
+    let unmounted = mount_points(interfaces).is_some_and(|points| points.is_empty());
+    if unmounted && flag("HintAuto") && !flag("HintIgnore") {
+        let options: HashMap<&str, Value> = HashMap::new();
+        let _ = connection.call_method(
+            Some(BUS),
+            object.as_str(),
+            Some(FILESYSTEM),
+            "Mount",
+            &(options,),
+        );
+    }
 }

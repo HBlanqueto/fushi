@@ -117,10 +117,11 @@ specs.
   or `$HOME/`, none inside a dot path, none of the system's own
   ([G-unixmounts]). Fushi uses the same rule.
 - **Fushi.** `src/platform/volumes.rs` parses mountinfo and applies the rule;
-  `src/platform/udisks.rs` lists and ejects. A `HintSystem` block
-  shows only when it is mounted where the rule allows. `platform::volumes()`
-  merges both. Nothing mounts an inserted drive yet: without GVfs that is
-  Fushi's job (UDisks2 `Filesystem.Mount`), still to build.
+  `src/platform/udisks.rs` lists, mounts and ejects. A `HintSystem` block
+  shows only when it is mounted where the rule allows. `platform::watch_volumes`
+  merges both and hands the list over again after each mount change (`poll` on
+  mountinfo) and each disk UDisks2 adds or removes; it mounts a disk whose
+  `HintAuto` asks for it, as a desktop without GVfs must.
 - **Reference FMs.** Nautilus reads volumes through GIO's volume monitors,
   which GVfs implements ([gvfs]); COSMIC calls `gio::VolumeMonitor`
   ([C-gvfs]); Dolphin uses Solid inside KIO's places model ([K-places]).
@@ -578,6 +579,11 @@ in-process ([baloo-searchstore]). Fushi cannot use it without KDE's library.
 - **v1.** A worker thread walks from the current folder (or home for "This
   Mac"). It matches names case-insensitively, skips dot entries, stays on one
   device, and streams results.
+- **Today.** `platform::search` (`src/platform/search.rs`) asks LocalSearch's
+  `Endpoint.Query` first when it runs, then walks for what the index left out,
+  as Nautilus pairs its LocalSearch and simple engines; macOS asks Spotlight
+  (`mdfind -name`). The window shows the results of the typed text for This Mac
+  in place of the folder; scopes and tokens are not built.
 - **v2.** When `org.freedesktop.Tracker3.Miner.Files` has an owner or is
   activatable, Fushi sends the `Query` over `zbus` with a pipe for content
   search. The row parser is about 40 lines with a test.

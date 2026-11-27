@@ -1,15 +1,15 @@
 //! Live updates: Finder shows at once what other apps change in the folders on screen.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use bk::app::{Publisher, use_published};
 use bk::prelude::*;
 
-use crate::platform::{self, Watcher};
+use crate::platform::{self, Volume, Watcher};
 
 /// A count that goes up each time one of `folders` changes, a burst at a time; the watch follows `folders`.
 pub fn use_folder_changes(folders: Vec<PathBuf>) -> State<u64> {
@@ -28,4 +28,59 @@ pub fn use_folder_changes(folders: Vec<PathBuf>) -> State<u64> {
         *watching.borrow_mut() = (folders, watcher.ok());
     }
     changes
+}
+
+/// The volumes, kept current by `platform::watch_volumes` while the component lives: a disk that comes or goes shows.
+pub fn use_volumes() -> State<Vec<Volume>> {
+    let watcher = use_hook(|| Rc::new(RefCell::new(None::<Watcher>)));
+    let slot = watcher.clone();
+    use_published(Vec::new(), move |publisher| {
+        *slot.borrow_mut() = platform::watch_volumes(move |volumes| publisher.send(volumes)).ok();
+    })
+}
+
+/// The ejectable volume that holds `folder`: what File ▸ Eject ejects for a window.
+pub fn volume_of(volumes: &[Volume], folder: &Path) -> Option<Volume> {
+    volumes
+        .iter()
+        .filter(|volume| volume.ejectable)
+        .find(|volume| {
+            volume
+                .path
+                .as_ref()
+                .is_some_and(|root| folder.starts_with(root))
+        })
+        .cloned()
+}
+
+/// What `platform::search` finds for `query` under `scope`, growing as it is found; empty for an empty query.
+pub fn use_search(query: String, scope: PathBuf) -> State<Vec<PathBuf>> {
+    let publisher = use_hook(|| Rc::new(RefCell::new(None::<Arc<Publisher<Vec<PathBuf>>>>)));
+    let slot = publisher.clone();
+    let found = use_published(Vec::new(), move |sender| {
+        *slot.borrow_mut() = Some(Arc::new(sender))
+    });
+    let generation = use_hook(|| Arc::new(AtomicU64::new(0)));
+    let searching = use_hook(|| Rc::new(RefCell::new((String::new(), None::<platform::Search>))));
+    if searching.borrow().0 != query {
+        // A batch from a search the user typed past must not land over the new one's.
+        let current = generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let sender = publisher.borrow().clone();
+        if let Some(sender) = &sender {
+            sender.send(Vec::new());
+        }
+        let (generation, results) = (generation.clone(), Mutex::new(Vec::new()));
+        let search = (!query.is_empty()).then(|| {
+            platform::search(query.clone(), scope, move |batch, _ended| {
+                if let (Some(sender), Ok(mut all)) = (&sender, results.lock())
+                    && generation.load(Ordering::Relaxed) == current
+                {
+                    all.extend(batch);
+                    sender.send(all.clone());
+                }
+            })
+        });
+        *searching.borrow_mut() = (query, search);
+    }
+    found
 }

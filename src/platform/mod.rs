@@ -22,6 +22,8 @@ mod mimeapps;
 #[cfg(any(target_os = "linux", test))]
 mod recents;
 #[cfg(any(target_os = "linux", test))]
+mod search;
+#[cfg(any(target_os = "linux", test))]
 mod volumes;
 #[cfg(any(target_os = "linux", test))]
 mod xdg;
@@ -38,9 +40,9 @@ use macos as sys;
 use std::path::PathBuf;
 
 pub use sys::{
-    Watcher, display_name, eject, hidden_flag, icon, icon_revision, is_package, kind, open,
-    open_with, open_with_apps, places, recents, rename_new, serve_file_manager, trash, utilities,
-    volumes, watch,
+    Search, Watcher, display_name, eject, hidden_flag, icon, icon_revision, is_package, kind, open,
+    open_with, open_with_apps, places, recents, rename_new, search, serve_file_manager, trash,
+    utilities, watch, watch_volumes,
 };
 
 /// An app that opens a file. `path` is its desktop entry (Linux) or bundle (macOS): `icon(&app.path, size)` draws it.

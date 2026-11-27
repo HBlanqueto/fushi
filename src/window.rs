@@ -122,10 +122,18 @@ impl Component for FinderWindow {
         let icon_size = use_state(|| CollectionViewStyle::tengen().icon_size);
         let revision = use_state(|| 0u64);
         let (recents, recents_request) = use_worker(Vec::new(), |()| platform::recents());
+        // Typed text searches This Mac by name (`platform::search`); the results stand in for the folder.
+        let found = crate::live::use_search(search.read().clone(), home.clone());
         let items = use_memo(move || {
             revision.read();
             let folder = history.read().current().clone();
-            let mut items = if folder == Path::new(sidebar::RECENTS) {
+            let mut items = if !search.read().is_empty() {
+                found
+                    .read()
+                    .iter()
+                    .filter_map(|path| recent_item(path))
+                    .collect()
+            } else if folder == Path::new(sidebar::RECENTS) {
                 recents
                     .read()
                     .iter()
@@ -265,6 +273,7 @@ impl Component for FinderWindow {
             folders
         });
         let changes = crate::live::use_folder_changes(on_screen.read().clone());
+        let volumes = crate::live::use_volumes();
         use_side_effect(move || {
             if *changes.read() > 0 {
                 files.refresh(Vec::new());
@@ -464,6 +473,12 @@ impl Component for FinderWindow {
                 _ if id == DOWNLOADS.id => go(place(PlaceKind::Downloads)),
                 _ if id == APPLICATIONS.id => go(place(PlaceKind::Applications)),
                 _ if id == UTILITIES.id => go(platform::utilities()),
+                _ if id == EJECT.id => {
+                    let volume = crate::live::volume_of(&volumes.peek(), history.peek().current());
+                    if let Some(volume) = volume {
+                        files.eject(volume, false);
+                    }
+                }
                 _ if id == HOME.id => go(Some(menu_home.clone())),
                 _ if id == COMPUTER.id => go(Some(PathBuf::from("/"))),
                 _ if id == SELECT_ALL.id => selection.set((0..items.read().len()).collect()),
@@ -629,6 +644,15 @@ impl Component for FinderWindow {
             sidebar::place_of(&places, PlaceKind::Applications).is_some(),
         );
         use_menu_enabled(UTILITIES.id, platform::utilities().is_some());
+        let ejectable = crate::live::volume_of(&volumes.read(), &current);
+        use_menu_enabled(EJECT.id, ejectable.is_some());
+        use_menu_label(
+            EJECT.id,
+            ejectable.map_or_else(
+                || tr!("eject").to_owned(),
+                |volume| tr!("eject-volume", name = volume.name),
+            ),
+        );
         use_submenu_items(RECENT_FOLDERS, recent_folder_items(&recent_folders.read()));
         use_menu_label(
             QUICK_LOOK.id,
@@ -860,7 +884,13 @@ impl Component for FinderWindow {
             },
         );
 
-        let sidebar = sidebar::sidebar(&places, &preferences.read(), place);
+        let sidebar = sidebar::sidebar(
+            &places,
+            &preferences.read(),
+            place,
+            &volumes.read(),
+            Callback::new(move |volume| files.eject(volume, false)),
+        );
 
         // The item menu's Open With lists the clicked item's apps at once; the menu's ids index the same list.
         let open_with_menu = Callback::new(move |targets: Vec<usize>| {
@@ -1075,6 +1105,8 @@ enum Prompt {
         merge: bool,
     },
     DeleteImmediately(Vec<PathBuf>),
+    /// A volume in use, which Force Eject unmounts anyway (Finder's NE31).
+    EjectBusy(platform::Volume),
 }
 
 /// What to do with an item whose name the folder already has, as Finder's conflict alert offers.
@@ -1333,6 +1365,18 @@ impl Files {
         self.queued.set(Some(prompt));
     }
 
+    // shortcut: the unmount runs on the UI thread, as the sidebar's did; move it to a worker if a slow flush shows.
+    /// File ▸ Eject and the sidebar's eject button; a disk in use asks to force it, as Finder's alert does.
+    fn eject(self, volume: platform::Volume, force: bool) {
+        match platform::eject(&volume, force) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::ResourceBusy => {
+                self.alert(Prompt::EjectBusy(volume))
+            }
+            Err(error) => self.notice(tr!("operation-failed"), error.to_string()),
+        }
+    }
+
     fn notice(self, title: impl Into<String>, message: impl Into<String>) {
         self.alert(Prompt::Notice(title.into(), message.into()));
     }
@@ -1347,6 +1391,11 @@ impl Files {
             Prompt::Notice(title, message) => Alert::new(title, message)
                 .confirm(tr!("ok"), |_| {})
                 .single_button(),
+            Prompt::EjectBusy(volume) => {
+                Alert::new(tr!("disk-in-use", name = volume.name.clone()), "")
+                    .destructive()
+                    .confirm(tr!("force-eject"), move |_| self.eject(volume.clone(), true))
+            }
             Prompt::DeleteImmediately(paths) => {
                 let (count, name) = (
                     paths.len(),

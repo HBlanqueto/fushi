@@ -56,7 +56,13 @@ pub fn place_of(places: &[Place], kind: PlaceKind) -> Option<PathBuf> {
         .map(|place| place.path.clone())
 }
 
-pub fn sidebar(places: &[Place], preferences: &Preferences, place: State<PathBuf>) -> Sidebar {
+pub fn sidebar(
+    places: &[Place],
+    preferences: &Preferences,
+    place: State<PathBuf>,
+    volumes: &[platform::Volume],
+    on_eject: Callback<platform::Volume, ()>,
+) -> Sidebar {
     let shown = |kinds: &[PlaceKind]| -> Vec<Place> {
         kinds
             .iter()
@@ -70,23 +76,18 @@ pub fn sidebar(places: &[Place], preferences: &Preferences, place: State<PathBuf
             .tag(place, entry.path)
             .style(finder_glyph)
     });
-    let mut volumes = use_state(platform::volumes);
     let tags_expanded = use_state(|| false);
     let mounted: Vec<(platform::Volume, PathBuf)> = volumes
-        .read()
         .iter()
         .filter(|volume| volume.ejectable)
         .filter_map(|volume| Some((volume.clone(), volume.path.clone()?)))
         .collect();
     let drives = mounted.into_iter().map(|(volume, path)| {
+        let on_eject = on_eject.clone();
         SidebarItem::new(volume.name.clone())
             .symbol(Symbol::ExternalDrive)
             .tag(place, path)
-            .on_eject(move |_| {
-                if platform::eject(&volume).is_ok() {
-                    volumes.set(platform::volumes());
-                }
-            })
+            .on_eject(move |_| on_eject.call(volume.clone()))
             .style(gray_symbol)
     });
     let (before_trash, trash) = shown(&LOCATIONS)

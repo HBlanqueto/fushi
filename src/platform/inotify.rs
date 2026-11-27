@@ -16,6 +16,12 @@ pub struct Watcher {
     _stop: PipeWriter,
 }
 
+impl Watcher {
+    pub(crate) fn new(stop: PipeWriter) -> Self {
+        Self { _stop: stop }
+    }
+}
+
 const EVENTS: AddWatchFlags = AddWatchFlags::IN_CREATE
     .union(AddWatchFlags::IN_DELETE)
     .union(AddWatchFlags::IN_MOVED_FROM)
@@ -70,5 +76,5 @@ pub fn watch(
             }
         }
     });
-    Ok(Watcher { _stop: stop })
+    Ok(Watcher::new(stop))
 }

@@ -380,3 +380,7 @@ show-package-contents = Show Package Contents
 go-to-placeholder = Enter a Path
 cancel-button = Cancel
 folder-not-found = The folder “{ $name }” can’t be found.
+# File ▸ Eject with a volume shown (Finder N57), and a disk in use (NE31).
+eject-volume = Eject “{ $name }”
+disk-in-use = You can’t eject “{ $name }” because it’s in use.
+force-eject = Force Eject

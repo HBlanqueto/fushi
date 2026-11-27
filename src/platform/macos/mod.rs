@@ -162,12 +162,18 @@ pub fn open_with(path: &Path, app: &App) -> std::io::Result<()> {
 
 /// The volumes in `/Volumes`; the boot volume is the link to `/` there and does not eject.
 pub fn volumes() -> Vec<Volume> {
-    let Ok(entries) = std::fs::read_dir("/Volumes") else {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(entries), Ok(folder)) = (std::fs::read_dir("/Volumes"), std::fs::metadata("/Volumes"))
+    else {
         return Vec::new();
     };
+    // A mount point lies on a device of its own; a plain folder left in /Volumes is no volume.
+    let mounted =
+        |path: &Path| std::fs::metadata(path).is_ok_and(|metadata| metadata.dev() != folder.dev());
     entries
         .flatten()
         .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .filter(|entry| mounted(&entry.path()))
         .map(|entry| {
             let path = entry.path();
             let boot = std::fs::read_link(&path).is_ok();
@@ -181,11 +187,93 @@ pub fn volumes() -> Vec<Volume> {
         .collect()
 }
 
-pub fn eject(volume: &Volume) -> std::io::Result<()> {
-    let url = file_url(Path::new(&volume.id)).ok_or(std::io::ErrorKind::InvalidInput)?;
+/// Unmounts and ejects the volume; `force` unmounts it even in use (`diskutil unmount force`). An open file makes it
+/// fail with `ResourceBusy`.
+pub fn eject(volume: &Volume, force: bool) -> io::Result<()> {
+    if force {
+        let unmounted = Command::new("diskutil")
+            .args(["unmount", "force"])
+            .arg(&volume.id)
+            .status()?;
+        return if unmounted.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other("diskutil unmount force failed"))
+        };
+    }
+    let url = file_url(Path::new(&volume.id)).ok_or(io::ErrorKind::InvalidInput)?;
     NSWorkspace::sharedWorkspace()
         .unmountAndEjectDeviceAtURL_error(&url)
-        .map_err(|error| std::io::Error::other(error.localizedDescription().to_string()))
+        .map_err(|error| {
+            // fBsyErr (-47): a file on the volume is open.
+            let kind = if error.code() == -47 {
+                io::ErrorKind::ResourceBusy
+            } else {
+                io::ErrorKind::Other
+            };
+            io::Error::new(kind, error.localizedDescription().to_string())
+        })
+}
+
+/// Calls `changed` with the volumes at once and each time `/Volumes` gains or loses one, until the `Watcher` drops.
+pub fn watch_volumes(changed: impl Fn(Vec<Volume>) + Send + Sync + 'static) -> io::Result<Watcher> {
+    let changed = std::sync::Arc::new(changed);
+    let first = changed.clone();
+    std::thread::spawn(move || first(volumes()));
+    watch(vec![PathBuf::from("/Volumes")], move |_| changed(volumes()))
+}
+
+/// A Spotlight search under way; dropping it ends `mdfind`.
+pub struct Search(Option<std::process::Child>);
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Finds what under `scope` (home for This Mac) has `query` in its name, through Spotlight (`mdfind -name`): `found`
+/// gets each batch, then an empty one with `true` when the search ends.
+pub fn search(
+    query: String,
+    scope: PathBuf,
+    found: impl Fn(Vec<PathBuf>, bool) + Send + 'static,
+) -> Search {
+    let child = Command::new("mdfind")
+        .arg("-onlyin")
+        .arg(&scope)
+        .arg("-name")
+        .arg(&query)
+        .stdout(std::process::Stdio::piped())
+        .spawn();
+    let Ok(mut child) = child else {
+        found(Vec::new(), true);
+        return Search(None);
+    };
+    if let Some(stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let (mut batch, mut since) = (Vec::new(), Instant::now());
+            for line in std::io::BufReader::new(stdout)
+                .lines()
+                .map_while(Result::ok)
+            {
+                batch.push(PathBuf::from(line));
+                if since.elapsed() >= std::time::Duration::from_millis(100) {
+                    found(std::mem::take(&mut batch), false);
+                    since = Instant::now();
+                }
+            }
+            if !batch.is_empty() {
+                found(batch, false);
+            }
+            found(Vec::new(), true);
+        });
+    }
+    Search(Some(child))
 }
 
 // shortcut: an mdfind child, unsorted; upgrade to NSMetadataQuery sorted by kMDItemLastUsedDate when Recents needs Finder's order.
