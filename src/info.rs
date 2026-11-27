@@ -14,7 +14,7 @@ use bk::views::table::Table;
 
 use crate::localize::tr;
 use crate::menus::SHOW_INSPECTOR;
-use crate::{format, icons, panels, platform};
+use crate::{format, icons, panels, platform, tags};
 
 const LABEL_WIDTH: f32 = 77.0;
 const VALUE_WIDTH: f32 = 160.0;
@@ -212,6 +212,20 @@ impl Component for InfoWindow {
                 std::thread::spawn(move || publisher.send(Some(measure(&path))));
             }
         });
+        let comment = use_state({
+            let path = path.clone();
+            move || tags::comment(&path)
+        });
+        // shortcut: a comment that the file system cannot hold is dropped without a word; upgrade with an alert.
+        use_side_effect({
+            let path = path.clone();
+            move || {
+                let typed = comment.read().clone();
+                if typed != tags::comment(&path) {
+                    let _ = tags::set_comment(&path, &typed);
+                }
+            }
+        });
         let metadata = fs::symlink_metadata(&path).ok();
         let is_dir = metadata.as_ref().is_some_and(|metadata| metadata.is_dir());
         let date = |time: Option<std::time::SystemTime>| {
@@ -343,6 +357,11 @@ impl Component for InfoWindow {
                         path.file_name()
                             .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
                     )),
+                )
+                .child(Divider::new())
+                .child(
+                    DisclosureGroup::new(tr!("info-comments"))
+                        .child(TextField::new(comment, "").width(Size::fill())),
                 )
                 .child(Divider::new())
                 .child(

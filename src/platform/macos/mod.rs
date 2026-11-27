@@ -429,3 +429,53 @@ pub fn is_package(path: &Path) -> bool {
         NSWorkspace::sharedWorkspace().isFilePackageAtPath(&NSString::from_str(path))
     })
 }
+
+/// The value of the extended attribute `name` of `path`, following a symlink; None when it has none.
+pub fn attribute(path: &Path, name: &str) -> Option<Vec<u8>> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let name = std::ffi::CString::new(name).ok()?;
+    // SAFETY: both strings are NUL-terminated; a null buffer of size 0 asks only for the value's size.
+    let size =
+        unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0, 0, 0) };
+    let mut value = vec![0u8; usize::try_from(size).ok()?];
+    // SAFETY: `value` holds `value.len()` writable bytes for the call to fill.
+    let read = unsafe {
+        libc::getxattr(
+            path.as_ptr(),
+            name.as_ptr(),
+            value.as_mut_ptr().cast(),
+            value.len(),
+            0,
+            0,
+        )
+    };
+    value.truncate(usize::try_from(read).ok()?);
+    Some(value)
+}
+
+/// Sets the extended attribute `name` of `path`; an empty `value` removes it.
+pub fn set_attribute(path: &Path, name: &str, value: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    let name = std::ffi::CString::new(name)?;
+    // SAFETY: both strings are NUL-terminated and `value` is readable for its length.
+    let result = unsafe {
+        match value.is_empty() {
+            true => libc::removexattr(path.as_ptr(), name.as_ptr(), 0),
+            false => libc::setxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            ),
+        }
+    };
+    match (result, std::io::Error::last_os_error()) {
+        (0, _) => Ok(()),
+        (_, error) if value.is_empty() && error.raw_os_error() == Some(libc::ENOATTR) => Ok(()),
+        (_, error) => Err(error),
+    }
+}

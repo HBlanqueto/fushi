@@ -15,6 +15,7 @@ mod progress;
 mod quick_look;
 mod settings;
 mod sidebar;
+mod tags;
 mod toolbar;
 mod views;
 mod window;

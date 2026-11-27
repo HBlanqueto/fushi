@@ -288,6 +288,7 @@ pub fn commands() -> Commands {
                 alternate(EJECT_CONTROL, false).with_icon(System(Symbol::Eject)),
                 alternate(EJECT_OPTION, false).with_icon(System(Symbol::Eject)),
                 separator(),
+                tag_dots(),
                 EDIT_TAGS.item(false).with_icon(System(Symbol::Tag)),
                 separator(),
                 PRINT.item(false).with_icon(System(Symbol::Printer)),
@@ -402,4 +403,30 @@ pub fn commands() -> Commands {
             WindowArrangement,
             vec![separator(), SHOW_PROGRESS_WINDOW.item(false)],
         ))
+}
+
+/// The ids of the tag dots, one per color of `tags::COLORS`, in its order.
+pub const TAG_DOTS: [&str; 7] = [
+    "tag-dot:0",
+    "tag-dot:1",
+    "tag-dot:2",
+    "tag-dot:3",
+    "tag-dot:4",
+    "tag-dot:5",
+    "tag-dot:6",
+];
+
+/// Finder's row of color dots in the File menu (macOS's menu bar does not draw palettes yet: barrierkit-gaps.md).
+fn tag_dots() -> MenuItem {
+    MenuItem::palette(
+        crate::tags::COLORS
+            .iter()
+            .zip(TAG_DOTS)
+            .map(|(color, id)| {
+                MenuItem::action(id, color.name())
+                    .with_icon(bk::menu::MenuIcon::Swatch(color.rgba()))
+                    .with_enabled(false)
+            })
+            .collect(),
+    )
 }

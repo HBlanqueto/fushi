@@ -40,8 +40,8 @@ use macos as sys;
 use std::path::PathBuf;
 
 pub use sys::{
-    Search, Watcher, display_name, eject, hidden_flag, icon, icon_revision, is_package, kind, open,
-    open_with, open_with_apps, places, recents, rename_new, search, serve_file_manager, trash,
+    Search, Watcher, attribute, display_name, eject, hidden_flag, icon, icon_revision, is_package, kind, open,
+    open_with, open_with_apps, places, recents, rename_new, search, serve_file_manager, set_attribute, trash,
     utilities, watch, watch_volumes,
 };
 

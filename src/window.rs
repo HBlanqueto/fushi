@@ -32,6 +32,7 @@ use crate::platform::{App, Show, ShowRequest, trash};
 use crate::progress::{self, Job, PROGRESS_ID, Progress};
 use crate::quick_look;
 use crate::settings::{NEW_WINDOW_TARGETS, Preferences};
+use crate::tags;
 use crate::views::ViewMode;
 use crate::{ID, bars, icons, panels, platform, sidebar, toolbar, views};
 
@@ -534,6 +535,19 @@ impl Component for FinderWindow {
                     let mut revision = files.revision;
                     *revision.write() += 1;
                 }
+                _ if TAG_DOTS.contains(&id) => {
+                    let color = TAG_DOTS
+                        .iter()
+                        .position(|dot| *dot == id)
+                        .and_then(|index| tags::COLORS.get(index));
+                    if let Some(color) = color
+                        && let Err(error) = tags::toggle(&files.selected(), &color.name())
+                    {
+                        files.notice(tr!("operation-failed"), error.to_string());
+                    }
+                    let mut revision = files.revision;
+                    *revision.write() += 1;
+                }
                 _ if id == COPY_PATHNAME.id => {
                     let selected = files.selected();
                     let paths = match selected.is_empty() {
@@ -804,6 +818,20 @@ impl Component for FinderWindow {
             trash_folder.as_deref().is_some_and(trash::has_items),
         );
         use_menu_enabled(COPY.id, has_selection);
+        // A dot reads "Remove Tag" once every selected item has its tag (N160.1), else "Add" (TG5).
+        files.revision.read();
+        let selected_paths: Vec<PathBuf> = selected.iter().map(|item| item.path.clone()).collect();
+        for (color, id) in tags::COLORS.iter().zip(TAG_DOTS) {
+            let name = color.name();
+            use_menu_enabled(id, has_selection && !in_trash);
+            use_menu_label(
+                id,
+                match tags::all_have(&selected_paths, &name) {
+                    true => tr!("remove-tag", name = name),
+                    false => tr!("add-tag", name = name),
+                },
+            );
+        }
         use_menu_enabled(COPY_PATHNAME.id, has_selection || real_folder);
         use_menu_label(
             COPY_PATHNAME.id,
