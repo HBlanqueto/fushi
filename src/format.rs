@@ -32,6 +32,15 @@ fn local(when: SystemTime) -> Option<CivilDateTime> {
 /// Finder's Date Modified at its default column width: "Today at 9:30 AM", "Yesterday at …",
 /// else "Mar 1, 2025 at 12:00 PM" (NSDateFormatter, medium date, short time, relative).
 pub fn date_modified(when: SystemTime) -> String {
+    date_text(when, true)
+}
+
+/// The same date always written out, as Get Info's General rows (docs/finder-behavior/get-info.md).
+pub fn date_absolute(when: SystemTime) -> String {
+    date_text(when, false)
+}
+
+fn date_text(when: SystemTime, relative: bool) -> String {
     let (Some(at), Some(now)) = (local(when), local(SystemTime::now())) else {
         return String::new();
     };
@@ -49,9 +58,9 @@ pub fn date_modified(when: SystemTime) -> String {
             minute = format!("{:02}", at.minute)
         )
     };
-    if at.date == now.date {
+    if relative && at.date == now.date {
         tr!("today-at", time = time)
-    } else if at.date == now.date.add_days(-1) {
+    } else if relative && at.date == now.date.add_days(-1) {
         tr!("yesterday-at", time = time)
     } else {
         tr!(

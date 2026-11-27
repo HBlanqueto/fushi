@@ -436,7 +436,6 @@ pub fn open(path: &Path) {
     }
 }
 
-#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
 /// The apps that open `path`, the default first: what File ▸ Open With lists.
 pub fn open_with_apps(path: &Path) -> Vec<App> {
     let levels = levels();
@@ -451,7 +450,6 @@ pub fn open_with_apps(path: &Path) -> Vec<App> {
         .collect()
 }
 
-#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
 /// Fails when `app` is no longer installed; the launch itself runs once the focus token arrives.
 pub fn open_with(path: &Path, app: &App) -> io::Result<()> {
     let levels = levels();
@@ -502,7 +500,6 @@ fn add_recent(path: &Path, mime: &str) {
     }
 }
 
-#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
 /// The files of the Recents place, newest first: what GTK lists from `recently-used.xbel`.
 pub fn recents() -> Vec<PathBuf> {
     let bookmarks = read_text(&recents_file())
@@ -582,7 +579,6 @@ pub fn eject(volume: &Volume) -> io::Result<()> {
     udisks::eject(&volume.id).map_err(io::Error::other)
 }
 
-#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
 /// Owns `org.freedesktop.FileManager1` and calls `on_request` (on a D-Bus thread) for each request.
 pub fn serve_file_manager(
     on_request: impl Fn(ShowRequest) + Send + Sync + 'static,

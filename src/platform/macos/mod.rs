@@ -118,7 +118,6 @@ fn file_url(path: &Path) -> Option<objc2::rc::Retained<NSURL>> {
     Some(NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?)))
 }
 
-#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
 /// The apps Launch Services offers for `path`, the default first.
 pub fn open_with_apps(path: &Path) -> Vec<App> {
     let Some(url) = file_url(path) else {
@@ -146,7 +145,6 @@ pub fn open_with_apps(path: &Path) -> Vec<App> {
     apps
 }
 
-#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
 pub fn open_with(path: &Path, app: &App) -> std::io::Result<()> {
     let mut child = Command::new("open")
         .arg("-a")
@@ -194,8 +192,6 @@ pub fn eject(volume: &Volume) -> std::io::Result<()> {
         .map_err(|error| std::io::Error::other(error.localizedDescription().to_string()))
 }
 
-#[allow(dead_code)]
-// the sidebar, File ▸ Open With and the window call it as they land
 // shortcut: an mdfind child, unsorted; upgrade to NSMetadataQuery sorted by kMDItemLastUsedDate when Recents needs Finder's order.
 /// Finder's Recents: the files Spotlight saw opened in the last 30 days.
 pub fn recents() -> Vec<PathBuf> {
@@ -216,7 +212,6 @@ pub fn recents() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-#[allow(dead_code)] // the sidebar, File ▸ Open With and the window call it as they land
 /// macOS has no FileManager1: Finder's reveal comes from Apple Events, so nothing is served.
 pub fn serve_file_manager(
     _on_request: impl Fn(ShowRequest) + Send + Sync + 'static,

@@ -41,14 +41,15 @@ use macos as sys;
 
 use std::path::PathBuf;
 
-pub use sys::{display_name, hidden_flag, icon, kind, open, places, rename_new, trash, utilities};
-// The sidebar (volumes, Recents), File ▸ Open With and the window (FileManager1) call these as they land;
-// the allows go then.
+pub use sys::{
+    display_name, hidden_flag, icon, kind, open, open_with, open_with_apps, places, recents,
+    rename_new, serve_file_manager, trash, utilities,
+};
+// The sidebar's volumes call these as they land; the allow goes then.
 #[allow(unused_imports)]
-pub use sys::{eject, mount, open_with, open_with_apps, recents, serve_file_manager, volumes};
+pub use sys::{eject, mount, volumes};
 
 /// An app that opens a file. `path` is its desktop entry (Linux) or bundle (macOS): `icon(&app.path, size)` draws it.
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct App {
     pub id: String,
@@ -69,7 +70,8 @@ pub struct Volume {
 }
 
 /// What another app asks through `org.freedesktop.FileManager1`.
-#[allow(dead_code)]
+// Only the Linux D-Bus server builds these; macOS serves no FileManager1.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Show {
     /// Open each folder in a window.
@@ -80,7 +82,6 @@ pub enum Show {
     ItemProperties,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShowRequest {
     pub show: Show,

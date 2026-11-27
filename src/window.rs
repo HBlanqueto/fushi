@@ -1,9 +1,16 @@
+use std::cell::RefCell;
 use std::fs;
 use std::io;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{OnceLock, mpsc};
 
-use bk::app::{COPY, PASTE, REDO, SELECT_ALL, UNDO, use_defaults, use_menu_action};
+use bk::app::{
+    COPY, OpenWindowAction, PASTE, REDO, SELECT_ALL, UNDO, use_defaults, use_menu_action,
+    use_open_window, use_published,
+};
 use bk::main_menu::{use_menu_checked, use_menu_enabled, use_menu_label, use_submenu_items};
 use bk::menu::MenuItem;
 use bk::pasteboard::Pasteboard;
@@ -14,11 +21,12 @@ use bk::views::table::SortOrder;
 use torin::prelude::Content;
 
 use crate::folder::{self, Item};
+use crate::info::Info;
 use crate::localize::tr;
 use crate::menus::*;
 use crate::ops::{self, Change, Refusal, Rename, Step};
 use crate::places::{Place, PlaceKind};
-use crate::platform::trash;
+use crate::platform::{App, Show, ShowRequest, trash};
 use crate::settings::{NEW_WINDOW_TARGETS, Preferences};
 use crate::views::ViewMode;
 use crate::{ID, bars, platform, sidebar, toolbar, views};
@@ -26,6 +34,7 @@ use crate::{ID, bars, platform, sidebar, toolbar, views};
 const RECENT_FOLDERS_KEPT: usize = 10;
 const RECENT_FOLDER: &str = "recent-folder:";
 const CLEAR_RECENT_FOLDERS: &str = "clear-recent-folders";
+const OPEN_WITH_APP: &str = "open-with:";
 
 fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
@@ -85,10 +94,19 @@ impl Component for FinderWindow {
         let search = use_state(String::new);
         let icon_size = use_state(|| CollectionViewStyle::tengen().icon_size);
         let revision = use_state(|| 0u64);
+        let (recents, recents_request) = use_worker(Vec::new(), |()| platform::recents());
         let items = use_memo(move || {
             revision.read();
-            let mut items =
-                folder::list(history.read().current(), *show_hidden.read()).unwrap_or_default();
+            let folder = history.read().current().clone();
+            let mut items = if folder == Path::new(sidebar::RECENTS) {
+                recents
+                    .read()
+                    .iter()
+                    .filter_map(|path| recent_item(path))
+                    .collect()
+            } else {
+                folder::list(&folder, *show_hidden.read()).unwrap_or_default()
+            };
             views::sort(&mut items, *sort_order.read());
             let by_name = sort_order
                 .read()
@@ -175,6 +193,38 @@ impl Component for FinderWindow {
                         .collect(),
                 );
                 reveal.set(None);
+            }
+        });
+        use_side_effect(move || {
+            revision.read();
+            if history.read().current() == Path::new(sidebar::RECENTS) {
+                let _ = recents_request.send(());
+            }
+        });
+        let (open_with, open_with_request) = use_worker(None, |path: PathBuf| {
+            Some((path.clone(), platform::open_with_apps(&path)))
+        });
+        use_side_effect(move || {
+            if let Some(path) = open_with_target(&items.read(), &selection.read()) {
+                let _ = open_with_request.send(path);
+            }
+        });
+        let open_window = use_open_window();
+        let requested = use_published(None, |publisher| {
+            static SERVING: OnceLock<()> = OnceLock::new();
+            if SERVING.set(()).is_ok() {
+                let count = AtomicU64::new(0);
+                // A count keeps two equal requests apart: the publisher only passes changes.
+                let _ = platform::serve_file_manager(move |request| {
+                    publisher.send(Some((count.fetch_add(1, Ordering::Relaxed), request)));
+                });
+            }
+        });
+        let shower = open_window.clone();
+        use_side_effect(move || {
+            let request = requested.read().clone();
+            if let Some((_, request)) = request {
+                files.show(request, &shower);
             }
         });
         let trash_folder = sidebar::place_of(&places, PlaceKind::Trash);
@@ -273,6 +323,21 @@ impl Component for FinderWindow {
                         }
                     }
                 }
+                _ if id == GET_INFO.id => files.get_info(&open_window),
+                _ if id.starts_with(OPEN_WITH_APP) => {
+                    let app = id[OPEN_WITH_APP.len()..]
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|index| {
+                            open_with
+                                .peek()
+                                .as_ref()
+                                .and_then(|(_, apps)| apps.get(index).cloned())
+                        });
+                    if let Some(app) = app {
+                        files.open_with(&app);
+                    }
+                }
                 _ if id == UNDO.id => files.revert(files.undo, files.redo),
                 _ if id == REDO.id => files.revert(files.redo, files.undo),
                 _ => {}
@@ -284,7 +349,11 @@ impl Component for FinderWindow {
         let has_selection = !selection.read().is_empty();
         use_menu_enabled(BACK.id, history.read().can_go_back());
         use_menu_enabled(FORWARD.id, history.read().can_go_forward());
-        use_menu_enabled(ENCLOSING_FOLDER.id, current.parent().is_some());
+        let real_folder = current.is_dir();
+        use_menu_enabled(
+            ENCLOSING_FOLDER.id,
+            real_folder && current.parent().is_some(),
+        );
         use_menu_enabled(OPEN.id, has_selection);
         use_menu_enabled(SELECT_ALL.id, !items.read().is_empty());
         use_menu_enabled(
@@ -296,14 +365,6 @@ impl Component for FinderWindow {
         use_menu_label(
             QUICK_LOOK.id,
             tr!("quick-look-item", name = platform::display_name(&current)),
-        );
-        use_menu_label(
-            SLIDESHOW.id,
-            tr!("slideshow", name = platform::display_name(&current)),
-        );
-        use_menu_label(
-            COPY_PATHNAME.id,
-            tr!("copy-pathname", name = platform::display_name(&current)),
         );
         let selected: Vec<Item> = {
             let listed = items.read();
@@ -319,7 +380,19 @@ impl Component for FinderWindow {
         let rename = files.rename();
         let editing = rename.is_some();
         let writable = has_selection && !in_trash;
-        use_menu_enabled(NEW_FOLDER_WITH_SELECTION.id, writable);
+        use_menu_enabled(NEW_FOLDER.id, real_folder && !in_trash);
+        use_menu_enabled(NEW_FOLDER_WITH_SELECTION.id, writable && real_folder);
+        use_menu_enabled(GET_INFO.id, has_selection || real_folder);
+        let apps: Vec<App> = open_with
+            .read()
+            .as_ref()
+            .filter(|(path, _)| {
+                Some(path) == open_with_target(&items.read(), &selection.read()).as_ref()
+            })
+            .map(|(_, apps)| apps.clone())
+            .unwrap_or_default();
+        use_menu_enabled(OPEN_WITH, !apps.is_empty());
+        use_submenu_items(OPEN_WITH, open_with_items(&apps));
         use_menu_label(
             NEW_FOLDER_WITH_SELECTION.id,
             if has_selection {
@@ -377,7 +450,7 @@ impl Component for FinderWindow {
         let pasteable = Pasteboard::general()
             .paste::<Vec<PathBuf>>()
             .map_or(0, |paths| paths.len());
-        use_menu_enabled(PASTE.id, pasteable > 0 && !in_trash);
+        use_menu_enabled(PASTE.id, pasteable > 0 && !in_trash && real_folder);
         use_menu_label(
             PASTE.id,
             if pasteable > 0 {
@@ -523,6 +596,78 @@ fn alias_stem(stem: &str, n: u32) -> String {
     tr!("alias-name", name = stem, number = n)
 }
 
+/// Runs `work` on a thread for each request sent and keeps its latest answer.
+fn use_worker<Q: Send + 'static, A: Clone + PartialEq + Send + 'static>(
+    initial: A,
+    work: fn(Q) -> A,
+) -> (State<A>, mpsc::Sender<Q>) {
+    let (sender, receiver) = use_hook(|| {
+        let (sender, receiver) = mpsc::channel();
+        (sender, Rc::new(RefCell::new(Some(receiver))))
+    });
+    let answer = use_published(initial, move |publisher| {
+        if let Some(requests) = receiver.borrow_mut().take() {
+            std::thread::spawn(move || {
+                while let Ok(request) = requests.recv() {
+                    publisher.send(work(request));
+                }
+            });
+        }
+    });
+    (answer, sender)
+}
+
+fn recent_item(path: &Path) -> Option<Item> {
+    let metadata = fs::metadata(path).ok()?;
+    Some(Item {
+        name: path.file_name()?.to_string_lossy().into_owned(),
+        display: platform::display_name(path),
+        path: path.to_path_buf(),
+        is_dir: metadata.is_dir(),
+        size: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
+}
+
+/// The file File ▸ Open With lists apps for: the first selected item, unless it is a folder or an alias, as in Finder.
+fn open_with_target(items: &[Item], selection: &[usize]) -> Option<PathBuf> {
+    selection
+        .first()
+        .and_then(|&index| items.get(index))
+        .filter(|item| !item.is_dir && !item.path.is_symlink())
+        .map(|item| item.path.clone())
+}
+
+/// Finder's Open With submenu: the default app with its suffix, a separator, then the others by name.
+// App Store… is Apple's and Other… needs an app chooser, so neither is listed.
+fn open_with_items(apps: &[App]) -> Vec<MenuItem> {
+    let item = |(index, app): (usize, &App)| {
+        let label = match app.is_default {
+            true => tr!("default-app", name = app.name.clone()),
+            false => app.name.clone(),
+        };
+        MenuItem::action(format!("{OPEN_WITH_APP}{index}"), label)
+    };
+    let mut others: Vec<(usize, &App)> = apps
+        .iter()
+        .enumerate()
+        .filter(|(_, app)| !app.is_default)
+        .collect();
+    others.sort_by(|a, b| folder::natural_order(&a.1.name, &b.1.name));
+    let defaults: Vec<MenuItem> = apps
+        .iter()
+        .enumerate()
+        .filter(|(_, app)| app.is_default)
+        .map(item)
+        .collect();
+    let separator = (!defaults.is_empty() && !others.is_empty()).then_some(MenuItem::Separator);
+    defaults
+        .into_iter()
+        .chain(separator)
+        .chain(others.into_iter().map(item))
+        .collect()
+}
+
 fn name_and_kind(path: &Path) -> io::Result<(String, bool)> {
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     Ok((
@@ -596,7 +741,11 @@ impl Files {
                 .map(|change| change.path().to_path_buf())
                 .collect(),
         );
-        if !step.changes.is_empty() {
+        if step.action == "alias" {
+            // Finder registers no Undo for Make Alias, and Undo reads disabled after it (item-flows.md).
+            self.undo.write().clear();
+            self.redo.write().clear();
+        } else if !step.changes.is_empty() {
             self.undo.write().push(step);
             self.redo.write().clear();
         }
@@ -732,7 +881,7 @@ impl Files {
         );
     }
 
-    fn show_original(mut self) {
+    fn show_original(self) {
         let Some(alias) = self.selected().into_iter().find(|path| path.is_symlink()) else {
             return;
         };
@@ -745,16 +894,77 @@ impl Files {
                 "",
             );
         };
+        self.select_in(folder, vec![original]);
+    }
+
+    /// Shows `folder` with `paths` selected, at once when the window already shows it.
+    fn select_in(mut self, folder: PathBuf, paths: Vec<PathBuf>) {
         if folder == self.current() {
-            let index = self
+            let indices = self
                 .items
                 .peek()
                 .iter()
-                .position(|item| item.path == original);
-            self.selection.set(index.into_iter().collect());
+                .enumerate()
+                .filter(|(_, item)| paths.contains(&item.path))
+                .map(|(index, _)| index)
+                .collect();
+            self.selection.set(indices);
         } else {
-            self.reveal.set(Some(vec![original]));
+            self.reveal.set(Some(paths));
             self.history.write().push(folder);
+        }
+    }
+
+    // shortcut: Finder opens a window per folder; the window that serves FileManager1 shows the first one, and the request's activation token is not used yet.
+    fn show(self, request: ShowRequest, open_window: &OpenWindowAction) {
+        match request.show {
+            Show::Folders => {
+                if let Some(folder) = request.paths.into_iter().find(|path| path.is_dir()) {
+                    self.select_in(folder, Vec::new());
+                }
+            }
+            Show::Items => {
+                let folder = request
+                    .paths
+                    .first()
+                    .and_then(|path| path.parent())
+                    .map(Path::to_path_buf);
+                if let Some(folder) = folder {
+                    let paths = request
+                        .paths
+                        .into_iter()
+                        .filter(|path| path.parent() == Some(folder.as_path()))
+                        .collect();
+                    self.select_in(folder, paths);
+                }
+            }
+            Show::ItemProperties => request
+                .paths
+                .into_iter()
+                .for_each(|path| open_window.open_value(Info(path))),
+        }
+    }
+
+    /// One Info window per selected item, or for the folder when nothing is selected, as Finder's ⌘I.
+    fn get_info(self, open_window: &OpenWindowAction) {
+        let selected = self.selected();
+        let paths = match selected.is_empty() {
+            true => vec![self.current()],
+            false => selected,
+        };
+        paths
+            .into_iter()
+            .for_each(|path| open_window.open_value(Info(path)));
+    }
+
+    fn open_with(self, app: &App) {
+        let failed = self
+            .selected()
+            .iter()
+            .filter(|path| !path.is_dir())
+            .find_map(|path| platform::open_with(path, app).err());
+        if let Some(error) = failed {
+            self.notice(tr!("operation-failed"), error.to_string());
         }
     }
 
@@ -928,7 +1138,14 @@ impl Files {
                 None,
             ),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                self.notice(tr!("name-taken", name = name.clone()), "")
+                let is_dir = fs::symlink_metadata(&from).is_ok_and(|metadata| metadata.is_dir());
+                let taken = match ops::split_extension(&name, is_dir) {
+                    (stem, "") => tr!("name-taken", name = stem),
+                    (stem, extension) => {
+                        tr!("name-extension-taken", name = stem, extension = extension)
+                    }
+                };
+                self.notice(taken, "")
             }
             Err(error) if error.kind() == io::ErrorKind::InvalidFilename => unusable(),
             Err(error) => self.notice(tr!("rename-failed"), error.to_string()),

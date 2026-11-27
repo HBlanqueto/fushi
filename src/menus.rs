@@ -159,58 +159,6 @@ fn sort_items() -> Vec<MenuItem> {
     .collect()
 }
 
-// Finder's Option, Control and Shift alternates (docs/finder-menus.md); each replaces the item above it while held.
-const OPTION_SHIFT_COMMAND: Modifiers = OPTION_COMMAND.union(Modifiers::SHIFT);
-const CONTROL_SHIFT_COMMAND: Modifiers = CONTROL_COMMAND.union(Modifiers::SHIFT);
-pub const EMPTY_TRASH_NOW: Action = Action::new("empty-trash-now", || tr!("empty-trash-now"))
-    .shortcut(named(OPTION_SHIFT_COMMAND, NamedKey::Backspace));
-pub const OPEN_IN_NEW_TAB: Action =
-    Action::new("open-in-new-tab", || tr!("open-in-new-tab")).shortcut(keys(CONTROL_COMMAND, 'o'));
-pub const OPEN_AND_CLOSE: Action =
-    Action::new("open-and-close", || tr!("open-and-close")).shortcut(keys(OPTION_COMMAND, 'o'));
-pub const CLOSE_ALL: Action =
-    Action::new("close-all", || tr!("close-all")).shortcut(keys(OPTION_COMMAND, 'w'));
-pub const SHOW_INSPECTOR: Action =
-    Action::new("show-inspector", || tr!("show-inspector")).shortcut(keys(OPTION_COMMAND, 'i'));
-pub const GET_SUMMARY_INFO: Action = Action::new("get-summary-info", || tr!("get-summary-info"))
-    .shortcut(keys(CONTROL_COMMAND, 'i'));
-pub const DUPLICATE_EXACTLY: Action = Action::new("duplicate-exactly", || tr!("duplicate-exactly"))
-    .shortcut(keys(OPTION_SHIFT_COMMAND, 'd'));
-pub const SLIDESHOW: Action =
-    Action::new("slideshow", || tr!("slideshow")).shortcut(keys(OPTION_COMMAND, 'y'));
-pub const DELETE_IMMEDIATELY: Action =
-    Action::new("delete-immediately", || tr!("delete-immediately"))
-        .shortcut(named(OPTION_COMMAND, NamedKey::Backspace));
-pub const EJECT_CONTROL: Action =
-    Action::new("eject-control", || tr!("eject")).shortcut(keys(CONTROL_COMMAND, 'e'));
-pub const EJECT_OPTION: Action =
-    Action::new("eject-option", || tr!("eject")).shortcut(keys(OPTION_COMMAND, 'e'));
-pub const COPY_PATHNAME: Action =
-    Action::new("copy-pathname", || tr!("copy-pathname")).shortcut(keys(OPTION_COMMAND, 'c'));
-pub const COPY_AS_LINK: Action =
-    Action::new("copy-as-link", || tr!("copy-as-link")).shortcut(keys(CONTROL_OPTION_COMMAND, 'c'));
-pub const MOVE_ITEM_HERE: Action =
-    Action::new("move-item-here", || tr!("move-item-here")).shortcut(keys(OPTION_COMMAND, 'v'));
-pub const PASTE_EXACTLY: Action =
-    Action::new("paste-exactly", || tr!("paste-exactly")).shortcut(keys(OPTION_SHIFT_COMMAND, 'v'));
-pub const DESELECT_ALL: Action =
-    Action::new("deselect-all", || tr!("deselect-all")).shortcut(keys(OPTION_COMMAND, 'a'));
-pub const SEARCH_BY_NAME: Action = Action::new("search-by-name", || tr!("search-by-name"))
-    .shortcut(keys(CONTROL_SHIFT_COMMAND, 'f'));
-pub const CLEAN_UP_SELECTION: Action =
-    Action::new("clean-up-selection", || tr!("clean-up-selection"));
-pub const ENCLOSING_FOLDER_ALONE: Action =
-    Action::new("enclosing-folder-alone", || tr!("enclosing-folder"))
-        .shortcut(named(OPTION_COMMAND, NamedKey::ArrowUp));
-pub const ENCLOSING_FOLDER_NEW_WINDOW: Action = Action::new("enclosing-folder-new-window", || {
-    tr!("enclosing-folder-new-window")
-})
-.shortcut(named(CONTROL_COMMAND, NamedKey::ArrowUp));
-
-fn alternate(action: Action, enabled: bool) -> MenuItem {
-    action.item(enabled).with_alternate(true)
-}
-
 /// Finder's menu bar (docs/finder-menus.md); Apple-only items (AirDrop, iCloud, Share) are left out.
 pub fn commands() -> Commands {
     use CommandGroupPlacement::*;
@@ -222,7 +170,6 @@ pub fn commands() -> Commands {
                 labeled(SETTINGS.item(true), tr!("settings-item")),
                 separator(),
                 EMPTY_TRASH.item(true),
-                alternate(EMPTY_TRASH_NOW, true),
             ],
         ))
         .group(CommandGroup::replacing(AppTermination, Vec::new()))
@@ -235,37 +182,27 @@ pub fn commands() -> Commands {
                 NEW_SMART_FOLDER.item(false),
                 NEW_TAB.item(false),
                 OPEN.item(false),
-                alternate(OPEN_IN_NEW_TAB, false),
-                alternate(OPEN_AND_CLOSE, false),
                 MenuItem::submenu(tr!("open-with"), Vec::new())
                     .with_id(OPEN_WITH)
                     .with_enabled(false),
                 labeled(CLOSE_WINDOW.item(true), tr!("close-window")),
-                alternate(CLOSE_ALL, true),
             ],
         ))
         .group(CommandGroup::replacing(
             SaveItem,
             vec![
                 GET_INFO.item(false),
-                alternate(SHOW_INSPECTOR, false),
-                alternate(GET_SUMMARY_INFO, false),
                 RENAME.item(false),
                 COMPRESS.item(false),
                 DUPLICATE.item(false),
-                alternate(DUPLICATE_EXACTLY, false),
                 MAKE_ALIAS.item(false),
                 QUICK_LOOK.item(false),
-                alternate(SLIDESHOW, false),
                 separator(),
                 SHOW_ORIGINAL.item(false),
                 ADD_TO_SIDEBAR.item(false),
                 separator(),
                 MOVE_TO_TRASH.item(false),
-                alternate(DELETE_IMMEDIATELY, false),
                 EJECT.item(false),
-                alternate(EJECT_CONTROL, false),
-                alternate(EJECT_OPTION, false),
                 separator(),
                 EDIT_TAGS.item(false),
                 separator(),
@@ -274,26 +211,14 @@ pub fn commands() -> Commands {
         ))
         .group(CommandGroup::replacing(
             Pasteboard,
-            vec![
-                CUT.item(false),
-                COPY.item(false),
-                alternate(COPY_PATHNAME, true),
-                alternate(COPY_AS_LINK, false),
-                PASTE.item(false),
-                alternate(MOVE_ITEM_HERE, false),
-                alternate(PASTE_EXACTLY, false),
-                SELECT_ALL.item(false),
-                alternate(DESELECT_ALL, false),
-            ],
+            [CUT, COPY, PASTE, SELECT_ALL]
+                .iter()
+                .map(|action| action.item(false))
+                .collect(),
         ))
         .group(CommandGroup::replacing(
             TextEditing,
-            vec![
-                SHOW_CLIPBOARD.item(false),
-                separator(),
-                SEARCH.item(false),
-                alternate(SEARCH_BY_NAME, false),
-            ],
+            vec![SHOW_CLIPBOARD.item(false), separator(), SEARCH.item(false)],
         ))
         .group(CommandGroup::replacing(
             Toolbar,
@@ -306,7 +231,6 @@ pub fn commands() -> Commands {
                 USE_GROUPS.item(false),
                 MenuItem::submenu(tr!("sort-by"), sort_items()).with_id(SORT_BY),
                 CLEAN_UP.item(false),
-                alternate(CLEAN_UP_SELECTION, false),
                 MenuItem::submenu(tr!("clean-up-by"), Vec::new())
                     .with_id(CLEAN_UP_BY)
                     .with_enabled(false),
@@ -317,7 +241,7 @@ pub fn commands() -> Commands {
                 TOGGLE_SIDEBAR.item(true),
                 TOGGLE_PREVIEW.item(false),
                 separator(),
-                TOGGLE_TOOLBAR.item(true),
+                TOGGLE_TOOLBAR.item(false),
                 TOGGLE_PATH_BAR.item(true),
                 TOGGLE_STATUS_BAR.item(true),
                 separator(),
@@ -333,10 +257,8 @@ pub fn commands() -> Commands {
                 BACK.item(false),
                 FORWARD.item(false),
                 ENCLOSING_FOLDER.item(true),
-                alternate(ENCLOSING_FOLDER_ALONE, true),
-                alternate(ENCLOSING_FOLDER_NEW_WINDOW, false),
                 separator(),
-                RECENTS.item(false),
+                RECENTS.item(true),
                 DOCUMENTS.item(true),
                 DESKTOP.item(true),
                 DOWNLOADS.item(true),

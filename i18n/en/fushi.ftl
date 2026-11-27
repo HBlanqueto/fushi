@@ -65,24 +65,6 @@ menu-go = Go
 back = Back
 forward = Forward
 enclosing-folder = Enclosing Folder
-# Menu alternates.
-empty-trash-now = Empty Trash
-open-in-new-tab = Open in New Tab
-open-and-close = Open and Close Window
-close-all = Close All
-show-inspector = Show Inspector
-get-summary-info = Get Summary Info
-duplicate-exactly = Duplicate Exactly
-slideshow = Slideshow “{ $name }”
-delete-immediately = Delete Immediately…
-copy-pathname = Copy “{ $name }” as Pathname
-copy-as-link = Copy as Link
-move-item-here = Move Item Here
-paste-exactly = Paste Exactly
-deselect-all = Deselect All
-search-by-name = Search by Name…
-clean-up-selection = Clean Up Selection
-enclosing-folder-new-window = Enclosing Folder in New Window
 recents = Recents
 documents = Documents
 desktop = Desktop
@@ -234,3 +216,31 @@ date-at = { $month ->
 # Column view preview.
 kind-and-size = { $kind } - { $size }
 modified-at = Modified { $date }
+default-app = { $name } (default)
+name-extension-taken = The name “{ $name }” with extension “{ $extension }” is already taken. Please choose a different name.
+info-title = { $name } Info
+info-general = General:
+info-kind = Kind:
+info-size = Size:
+info-where = Where:
+info-created = Created:
+info-modified = Modified:
+info-name-extension = Name & Extension:
+info-sharing = Sharing & Permissions:
+info-on-disk = { $size } ({ $disk } on disk)
+info-on-disk-items = { $size } ({ $disk } on disk) for { $count ->
+    [one] 1 item
+   *[other] { $count } items
+}
+info-privilege = Privilege
+privilege-read-write = Read & Write
+privilege-read-only = Read only
+privilege-write-only = Write only (Drop Box)
+privilege-none = No Access
+access-read-write = You can read and write
+access-read-only = You can only read
+access-write-only = You can only write (Drop Box)
+access-none = You have no access
+account-me = { $name } (Me)
+account-everyone = everyone
+path-separator = {" ▸ "}

@@ -65,24 +65,6 @@ menu-go = Ir
 back = Atrás
 forward = Adelante
 enclosing-folder = Carpeta contenedora
-# Menu alternates.
-empty-trash-now = Vaciar basurero
-open-in-new-tab = Abrir en una pestaña nueva
-open-and-close = Abrir y cerrar ventana
-close-all = Cerrar todo
-show-inspector = Mostrar inspector
-get-summary-info = Obtener resumen de información
-duplicate-exactly = Duplicar exactamente
-slideshow = Presentación de diapositivas “{ $name }”
-delete-immediately = Eliminar permanentemente…
-copy-pathname = Copiar “{ $name }” como ruta de acceso
-copy-as-link = Copiar como enlace
-move-item-here = Transferir elemento aquí
-paste-exactly = Pegar exactamente
-deselect-all = No seleccionar nada
-search-by-name = Buscar por nombre…
-clean-up-selection = Alinear selección
-enclosing-folder-new-window = Carpeta contenedora en una ventana nueva
 recents = Recientes
 documents = Documentos
 desktop = Escritorio
@@ -234,3 +216,31 @@ date-at = { $day } { $month ->
 # Column view preview.
 kind-and-size = { $kind } - { $size }
 modified-at = Modificación { $date }
+default-app = { $name } (predeterminada)
+name-extension-taken = El nombre “{ $name }” con la extensión “{ $extension }” ya existe. Elige otro.
+info-title = Información de { $name }
+info-general = General:
+info-kind = Clase:
+info-size = Tamaño:
+info-where = Ubicación:
+info-created = Creación:
+info-modified = Modificación:
+info-name-extension = Nombre y extensión:
+info-sharing = Compartir y permisos:
+info-on-disk = { $size } ({ $disk } en el disco)
+info-on-disk-items = { $size } ({ $disk } en el disco) para { $count ->
+    [one] 1 elemento
+   *[other] { $count } elementos
+}
+info-privilege = Privilegio
+privilege-read-write = Leer y escribir
+privilege-read-only = Sólo leer
+privilege-write-only = Sólo escribir (Buzón de entrega)
+privilege-none = Sin acceso
+access-read-write = Puedes leer y escribir
+access-read-only = Sólo puedes leer
+access-write-only = Sólo puedes escribir (Buzón de Entrega)
+access-none = No tienes acceso
+account-me = { $name } (Yo)
+account-everyone = everyone
+path-separator = {" ▸ "}
