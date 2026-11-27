@@ -349,3 +349,10 @@ compress-items = { $count ->
 }
 archive-name = Archivo
 compress-failed = No se pudieron comprimir los elementos.
+# Quick Look's generic layout.
+quick-look-folder = { $size }, { $count ->
+        [0] ningún elemento
+        [one] 1 elemento
+       *[other] { $count } elementos
+    }
+quick-look-modified = Última modificación { $date }

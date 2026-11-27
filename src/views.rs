@@ -87,21 +87,32 @@ pub fn content(
                 .disclosure_rows(disclosure_rows(items, current, &expanded.read()), {
                     let paths: Vec<PathBuf> = items.iter().map(|item| item.path.clone()).collect();
                     let listing = (*sort_order.read(), show_hidden);
-                    move |row: usize| {
+                    move |(row, nested): (usize, bool)| {
                         let (mut expanded, mut selection) = (expanded, selection);
                         let Some(path) = paths.get(row) else {
                             return;
                         };
                         let mut open = expanded.peek().clone();
-                        let delta = if open.insert(path.clone()) {
+                        let opening = !open.contains(path);
+                        let inside: Vec<PathBuf> = if nested {
+                            nested_folders(path, listing)
+                        } else {
+                            Vec::new()
+                        };
+                        let delta = if opening {
+                            open.insert(path.clone());
+                            open.extend(inside);
                             disclose(listed(path, listing), &open, listing).len() as isize
                         } else {
                             open.remove(path);
-                            let inside = paths[row + 1..]
+                            for folder in &inside {
+                                open.remove(folder);
+                            }
+                            let shown = paths[row + 1..]
                                 .iter()
                                 .take_while(|below| below.starts_with(path))
                                 .count();
-                            -(inside as isize)
+                            -(shown as isize)
                         };
                         let kept = shifted_selection(&selection.peek(), row, delta);
                         selection.set(kept);
@@ -478,6 +489,18 @@ pub fn disclose(items: Vec<Item>, expanded: &HashSet<PathBuf>, listing: Listing)
                 Vec::new()
             };
             std::iter::once(item).chain(children)
+        })
+        .collect()
+}
+
+// Every folder inside `folder`, at any depth: what an Option-click on its triangle opens or closes.
+fn nested_folders(folder: &Path, listing: Listing) -> Vec<PathBuf> {
+    listed(folder, listing)
+        .into_iter()
+        .filter(|item| item.is_dir)
+        .flat_map(|item| {
+            let deeper = nested_folders(&item.path, listing);
+            std::iter::once(item.path).chain(deeper)
         })
         .collect()
 }

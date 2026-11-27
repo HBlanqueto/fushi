@@ -8,6 +8,7 @@ mod localize;
 mod menus;
 mod ops;
 mod places;
+mod quick_look;
 mod platform;
 mod settings;
 mod sidebar;
@@ -67,6 +68,13 @@ fn main() -> Result<(), RunError> {
                 InfoWindow(info.0)
             })
             .options(|window| window.size((265, 600))),
+        )
+        .scene(
+            WindowGroup::for_value(quick_look::ID, localize::tr!("quick-look"), |_: quick_look::QuickLook| {
+                quick_look::QuickLookPanel
+            })
+            // docs/finder-behavior/quick-look.md: the generic layout's panel.
+            .options(|window| window.size((594, 328))),
         )
         .commands(menus::commands())
         .run()

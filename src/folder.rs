@@ -28,6 +28,19 @@ pub fn available_space(dir: &Path) -> Option<u64> {
     Some(stats.f_bavail as u64 * stats.f_frsize as u64)
 }
 
+/// The item at `path`, described as `list` describes the entries of a folder.
+pub fn item(path: &Path) -> Option<Item> {
+    let metadata = fs::metadata(path).ok()?;
+    Some(Item {
+        name: path.file_name()?.to_string_lossy().into_owned(),
+        display: crate::platform::display_name(path),
+        is_dir: metadata.is_dir(),
+        size: metadata.len(),
+        modified: metadata.modified().ok(),
+        path: path.to_path_buf(),
+    })
+}
+
 /// The names a `.hidden` file lists, one per line, as Nautilus and Dolphin read it.
 pub fn hidden_names(contents: &str) -> Vec<&str> {
     contents

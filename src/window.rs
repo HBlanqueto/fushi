@@ -29,6 +29,7 @@ use crate::ops::{self, Change, Refusal, Rename, Step};
 use crate::places::{Place, PlaceKind};
 use crate::platform::{App, Show, ShowRequest, trash};
 use crate::settings::{NEW_WINDOW_TARGETS, Preferences};
+use crate::quick_look;
 use crate::views::ViewMode;
 use crate::{ID, bars, platform, sidebar, toolbar, views};
 
@@ -327,6 +328,33 @@ impl Component for FinderWindow {
         });
         let open_window = use_open_window();
         let dismiss = use_dismiss_window();
+        let (quick_look_key, quick_look_steps) = quick_look::use_steps();
+        // Space and File ▸ Quick Look open the shared panel on the selection, or close it.
+        let toggle_quick_look = std::rc::Rc::new({
+            let (open_window, dismiss) = (open_window.clone(), dismiss.clone());
+            move || {
+                if quick_look::is_open() {
+                    dismiss.dismiss_id(quick_look::ID);
+                } else if !files.selected().is_empty() {
+                    quick_look::show(&open_window, quick_look_key, files.selected());
+                }
+            }
+        });
+        use_side_effect(move || {
+            selection.read();
+            items.read();
+            quick_look::follow(quick_look_key, files.selected());
+        });
+        // The panel's arrow keys step through the window's items, and the panel follows.
+        use_side_effect(move || {
+            let (serial, by) = *quick_look_steps.read();
+            let mut selection = selection;
+            let last = items.peek().len().saturating_sub(1);
+            let at = selection.peek().last().copied().filter(|_| serial > 0);
+            if let Some(at) = at {
+                selection.set(vec![at.saturating_add_signed(by).min(last)]);
+            }
+        });
         // A second `fushi <path>`, FileManager1 and `Application.Open` hand their files over through BK's `launch`.
         use_hook(|| {
             if let Some(instance) = crate::INSTANCE.get() {
@@ -365,6 +393,7 @@ impl Component for FinderWindow {
                 }
             }
         };
+        let menu_quick_look = toggle_quick_look.clone();
         let handle = std::rc::Rc::new(move |id: &str| {
             let (mut history, mut mode, mut selection) = (history, mode, selection);
             let (mut sidebar_shown, mut path_bar_shown, mut status_bar_shown) =
@@ -465,6 +494,7 @@ impl Component for FinderWindow {
                     }
                 }
                 _ if id == GET_INFO.id => files.get_info(&open_window),
+                _ if id == QUICK_LOOK.id => menu_quick_look(),
                 _ if id == COMPRESS.id => files.compress(),
                 _ if id == OPEN_IN_NEW_WINDOW.id => files.open_in_windows(&open_window),
                 _ if id == OPEN_AND_CLOSE.id => {
@@ -518,6 +548,7 @@ impl Component for FinderWindow {
             real_folder && current.parent().is_some(),
         );
         use_menu_enabled(OPEN.id, has_selection);
+        use_menu_enabled(QUICK_LOOK.id, has_selection);
         use_menu_enabled(SELECT_ALL.id, !items.read().is_empty());
         use_menu_enabled(
             APPLICATIONS.id,
@@ -765,6 +796,31 @@ impl Component for FinderWindow {
                 rect()
                     .width(Size::fill())
                     .height(Size::flex(1.0))
+                    .on_key_down({
+                        let toggle_quick_look = toggle_quick_look.clone();
+                        move |event: Event<KeyboardEventData>| {
+                            let plain = !event.modifiers.intersects(
+                                Modifiers::META | Modifiers::CONTROL | Modifiers::ALT,
+                            );
+                            let typing = files.renaming.peek().is_some();
+                            if matches!(&event.key, Key::Character(typed) if typed == " ")
+                                && plain
+                                && !typing
+                            {
+                                toggle_quick_look();
+                            }
+                        }
+                    })
+                    // Finder's hidden ⇧⌘. shows and hides the dot files in every view; it is no menu item.
+                    .on_global_key_down(move |event: Event<KeyboardEventData>| {
+                        let held = event.modifiers;
+                        let command = held.intersects(Modifiers::META | Modifiers::CONTROL);
+                        if command && held.contains(Modifiers::SHIFT) && event.code == Code::Period
+                        {
+                            let mut show_hidden = show_hidden;
+                            show_hidden.toggle();
+                        }
+                    })
                     .on_sized(move |event: Event<SizedEventData>| {
                         let mut content_size = content_size;
                         content_size.set_if_modified((event.area.width(), event.area.height()));
