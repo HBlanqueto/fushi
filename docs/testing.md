@@ -24,6 +24,8 @@ still differs from Finder. macOS only: the bench drives Finder.
 |---|---|
 | `finder.png`, `fushi.png` | Each window, captured with `screencapture -l` (no shadow) |
 | `side-by-side.png` | Finder on the left, Fushi on the right |
+| `view1-…` to `view4-…` | The same four files in each view, View ▸ as Icons, as List, as Columns and as Gallery |
+| `narrow-…` | The same four files with both windows 745 pt wide, where toolbar items move into the » menu |
 | `diff.png` | Pixels that differ by more than 24 levels in red, the rest dimmed |
 | `finder-menus.txt`, `fushi-menus.txt` | Each menu bar read through Accessibility, one line per item: `Menu > Item⇥Shortcut`, `---` for a separator |
 | `reference-menus.txt` | `docs/finder-menus.md` in the same format, from its es-419 column when the system language is Spanish, else from its English column |
@@ -51,10 +53,15 @@ differ.
 3. It opens the folder in Finder (`open -a Finder`), then sets both windows to
    the same size through `AXSize`: Finder at (40, 60), Fushi to its right.
 4. It raises each window (frontmost app, key window) before capturing it, so
-   both show the active look. It captures both windows, writes
+   both show the active look, and converts each capture from the display's
+   profile to sRGB, so pixel values compare with the kit's tokens. It captures both windows, writes
    `side-by-side.png` and `diff.png`, dumps
    both menu bars and the document, and writes the two diffs.
-5. Read `side-by-side.png` first, then `diff.png` for small offsets. Finder's
+5. It switches both windows through the four views (the first four items of
+   the View menu, pressed through Accessibility), captures each, and puts
+   Finder's view for the folder back. Then it narrows both windows to 745 pt
+   and captures them again.
+6. Read `side-by-side.png` first, then `diff.png` for small offsets. Finder's
    view settings (icon size, grouping, sidebar items) are the user's, so a
    difference there may be a setting, not a bug.
 
@@ -67,6 +74,7 @@ bench`):
 |---|---|
 | `bench window PID` | Prints `id x y width height` of the pid's frontmost window |
 | `bench frame PID X Y W H` | Moves and resizes the pid's main window |
+| `bench view PID [N]` | Prints the checked view (0–3), or picks view N from the View menu |
 | `bench raise PID` | Makes the pid's app frontmost and raises its main window |
 | `bench tree PID` | Prints the main window's Accessibility tree with frames relative to the window |
 | `bench menus PID` | Prints the menu bar as in `fushi-menus.txt` |

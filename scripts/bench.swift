@@ -43,6 +43,19 @@ func activate(_ pid: pid_t) {
     AXUIElementPerformAction(mainWindow(pid), kAXRaiseAction as CFString)
 }
 
+// The View menu's first four items are the four views in Finder and in Fushi: `view PID` prints the checked one, `view PID N` picks one.
+func view(_ pid: pid_t, _ index: Int?) {
+    guard let bar = attribute(AXUIElementCreateApplication(pid), kAXMenuBarAttribute) else { fail("pid \(pid) has no menu bar") }
+    let tops = children(bar as! AXUIElement)
+    guard tops.count > 4, let menu = children(tops[4]).first else { fail("pid \(pid) has no View menu") }
+    let items = Array(children(menu).prefix(4))
+    if let index {
+        AXUIElementPerformAction(items[index], kAXPressAction as CFString)
+    } else {
+        print(items.firstIndex { !(attribute($0, "AXMenuItemMarkChar") as? String ?? "").isEmpty } ?? 0)
+    }
+}
+
 func frame(_ pid: pid_t, _ x: Double, _ y: Double, _ width: Double, _ height: Double) {
     let window = mainWindow(pid)
     var origin = CGPoint(x: x, y: y)
@@ -205,7 +218,9 @@ case ("frame", 7): frame(pid_t(args[2])!, Double(args[3])!, Double(args[4])!, Do
 case ("menus", 3): menus(pid_t(args[2])!)
 case ("tree", 3): tree(pid_t(args[2])!)
 case ("raise", 3): activate(pid_t(args[2])!)
+case ("view", 3): view(pid_t(args[2])!, nil)
+case ("view", 4): view(pid_t(args[2])!, Int(args[3])!)
 case ("docmenus", 4): docMenus(args[2], args[3])
 case ("compose", 6): compose(args[2], args[3], args[4], args[5])
-default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF")
+default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | view PID [N] | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF")
 }

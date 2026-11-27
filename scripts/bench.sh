@@ -27,15 +27,43 @@ sleep 2
 "$helper" frame "$finder" 40 60 "$width" "$height"
 "$helper" frame "$fushi" $((64 + width)) 60 "$width" "$height"
 sleep 1
+# Captures carry the display's wide-gamut profile; converted to sRGB, their values compare with the kit's tokens.
+capture() {
+    prefix=$1
+    label=${prefix%-}
+    for side in finder fushi; do
+        eval pid=\$$side
+        "$helper" raise "$pid"
+        sleep 1
+        set -- $("$helper" window "$pid")
+        screencapture -x -o -l "$1" "$out/$prefix$side.png"
+        sips -m "/System/Library/ColorSync/Profiles/sRGB Profile.icc" "$out/$prefix$side.png" >/dev/null
+    done
+    "$helper" compose "$out/${prefix}finder.png" "$out/${prefix}fushi.png" "$out/${prefix}side-by-side.png" "$out/${prefix}diff.png" | sed "s/^/${label:-window}: /"
+}
+capture ""
 for side in finder fushi; do
     eval pid=\$$side
-    "$helper" raise "$pid"
-    sleep 1
-    set -- $("$helper" window "$pid")
-    screencapture -x -o -l "$1" "$out/$side.png"
     "$helper" menus "$pid" >"$out/$side-menus.txt"
 done
-"$helper" compose "$out/finder.png" "$out/fushi.png" "$out/side-by-side.png" "$out/diff.png"
+
+# The four views (View ▸ as Icons … as Gallery); Finder's own choice for the folder is put back.
+finder_view=$("$helper" view "$finder")
+for view in 1 2 3 4; do
+    "$helper" view "$finder" $((view - 1))
+    "$helper" view "$fushi" $((view - 1))
+    sleep 1
+    capture "view$view-"
+done
+"$helper" view "$finder" "$finder_view"
+"$helper" view "$fushi" 0
+
+# A narrow window, where toolbar items move into the » menu.
+"$helper" frame "$finder" 40 60 745 "$height"
+"$helper" frame "$fushi" 809 60 745 "$height"
+sleep 1
+capture "narrow-"
+"$helper" frame "$finder" 40 60 "$width" "$height"
 
 language=$(defaults read -g AppleLanguages | sed -n '2s/[^a-z]*\([a-z][a-z]\).*/\1/p')
 [ "$language" = es ] || language=en
