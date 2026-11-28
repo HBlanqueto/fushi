@@ -304,7 +304,9 @@ Dolphin uses Qt's `QMimeDatabase`, which reads the same database
 **Fushi.**
 
 1. Look in the cache first, in the flavor at or above the pixels the grid needs
-   at the window's scale.
+   at the window's scale. Done: `platform::icon` on Linux returns a file's cached
+   thumbnail when its `Thumb::MTime` equals the file's mtime
+   (`src/platform/thumbnail.rs`), before the theme icon.
 2. Images: decode with Skia (`SkImage::from_encoded`, already used in
    `crates/bk/src/symbol.rs`), scale down, encode PNG with `Thumb::URI` and
    `Thumb::MTime` in `png_encoder::Options::comments`, which Skia writes as
@@ -312,11 +314,11 @@ Dolphin uses Qt's `QMimeDatabase`, which reads the same database
 3. Other types: run the matching `.thumbnailer` inside `bwrap` when installed.
    Without `bwrap`, show the type icon. A thumbnailer parses untrusted files,
    so it never runs unsandboxed.
-4. MD5: write it from RFC 1321 (about 60 lines) and test it with the RFC's own
-   vectors ([rfc1321]).
+4. MD5: written from RFC 1321 in `src/platform/thumbnail.rs` and tested with the
+   RFC's own vectors ([rfc1321]).
 5. The URI must match GLib's byte for byte, or GTK apps and Fushi keep two
-   thumbnails per file. GLib's file URIs escape `;` ([G-gconvert]);
-   `ctappearance::file_uri` keeps it. That one-character fix goes into BK.
+   thumbnails per file. GLib's file URIs escape `;` ([G-gconvert]), and so does
+   `ctappearance::file_uri` since BK's fix.
 
 **Quick Look.**
 

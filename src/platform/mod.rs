@@ -24,6 +24,8 @@ mod recents;
 #[cfg(any(target_os = "linux", test))]
 mod search;
 #[cfg(any(target_os = "linux", test))]
+mod thumbnail;
+#[cfg(any(target_os = "linux", test))]
 mod volumes;
 #[cfg(any(target_os = "linux", test))]
 mod xdg;

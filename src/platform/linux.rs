@@ -18,7 +18,8 @@ use crate::platform::icon_theme::Icons;
 pub use crate::platform::inotify::Watcher;
 use crate::platform::mime::{self, Database};
 use crate::platform::{
-    App, ShowRequest, Volume, file_manager1, inotify, mimeapps, search as walk, udisks, xdg,
+    App, ShowRequest, Volume, file_manager1, inotify, mimeapps, search as walk, thumbnail, udisks,
+    xdg,
 };
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
@@ -253,9 +254,32 @@ fn icon_names(path: &Path) -> Vec<String> {
     MIME.icon_names(&mime_type(path)).into()
 }
 
-/// The PNG or SVG bytes of the theme icon for `path`, `size` pixels square: special folders by name, a `.desktop`
-/// launcher by its `Icon` (as Finder draws an app bundle), any other file by its MIME type.
+/// The thumbnail another app cached for `path` per the Thumbnail Managing Standard, when it is as new as the file.
+fn thumbnail(path: &Path, size: u32) -> Option<Vec<u8>> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let seconds = modified.duration_since(UNIX_EPOCH).ok()?.as_secs().to_string();
+    let cache = env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home().join(".cache"));
+    let uri = bk::portal::file_uri(path);
+    thumbnail::candidates(&cache, &uri, size)
+        .into_iter()
+        .find_map(|file| {
+            let png = fs::read(file).ok()?;
+            (thumbnail::text(&png, "Thumb::MTime") == Some(seconds.as_str())).then_some(png)
+        })
+}
+
+/// The PNG or SVG bytes of the icon for `path`, `size` pixels square: a file's cached thumbnail, as Finder previews
+/// its icons; else the theme icon of a special folder by name, a `.desktop` launcher by its `Icon` (as Finder draws
+/// an app bundle) or any other file by its MIME type.
 pub fn icon(path: &Path, size: u32) -> Option<Vec<u8>> {
+    if path.is_file()
+        && let Some(png) = thumbnail(path, size)
+    {
+        return Some(png);
+    }
     let launcher = path
         .extension()
         .filter(|extension| *extension == "desktop")
