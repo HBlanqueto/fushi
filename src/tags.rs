@@ -1,4 +1,7 @@
+use std::collections::VecDeque;
+use std::fs;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use bk::styles::{ACCENT_SWATCHES, Rgba};
@@ -47,7 +50,8 @@ impl TagColor {
         .to_owned()
     }
 
-    fn english(self) -> &'static str {
+    /// The name Fushi keeps settings by, whatever the app's language.
+    pub fn english(self) -> &'static str {
         match self {
             TagColor::Red => "Red",
             TagColor::Orange => "Orange",
@@ -131,6 +135,36 @@ pub fn all_have(paths: &[PathBuf], tag: &str) -> bool {
             .all(|path| tags(path).iter().any(|kept| kept == tag))
 }
 
+// shortcut: a sidebar tag walks the whole home folder on each visit, as no tag index runs; upgrade to LocalSearch's nao:hasTag.
+/// The items under `root` that have `tag`, shallow ones first; the walk skips hidden items and packages and follows no links.
+pub fn tagged(root: &Path, tag: &str) -> Vec<PathBuf> {
+    // A dead network mount under home would block the walk for good: it stays on the home device, as search does.
+    let Ok(device) = fs::metadata(root).map(|metadata| metadata.dev()) else {
+        return Vec::new();
+    };
+    let mut folders = VecDeque::from([root.to_path_buf()]);
+    let mut found = Vec::new();
+    while let Some(folder) = folders.pop_front() {
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let (path, Ok(metadata)) = (entry.path(), entry.metadata()) else {
+                continue;
+            };
+            if entry.file_name().to_string_lossy().starts_with('.')
+                || platform::hidden_flag(&metadata)
+            {
+                continue;
+            }
+            if tags(&path).iter().any(|kept| kept == tag) {
+                found.push(path.clone());
+            }
+            if metadata.is_dir() && metadata.dev() == device && !platform::is_package(&path) {
+                folders.push_back(path);
+            }
+        }
+    }
+    found
+}
+
 pub fn comment(path: &Path) -> String {
     platform::attribute(path, COMMENT)
         .map(|value| String::from_utf8_lossy(&value).into_owned())
@@ -162,5 +196,34 @@ mod tests {
         );
         let all = vec![owned(&["Red", "Work"]), owned(&["Red"])];
         assert_eq!(toggled(all, "Red"), vec![owned(&["Work"]), owned(&[])]);
+    }
+
+    #[test]
+    fn tagged_finds_tagged_items_and_skips_hidden_ones() {
+        let root = std::env::temp_dir().join(format!("fushi-tagged-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for folder in ["Work/deep", ".hidden"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for (path, tag) in [
+            ("Work", "Red"),
+            ("Work/deep/a.txt", "Red"),
+            ("Work/b.txt", "Blue"),
+            (".hidden/c.txt", "Red"),
+        ] {
+            let path = root.join(path);
+            if !path.exists() {
+                fs::write(&path, "").unwrap();
+            }
+            // tmpfs before Linux 6.6 keeps no user attributes: nothing to walk for there.
+            if set_tags(&path, &[tag.to_owned()]).is_err() {
+                return fs::remove_dir_all(root).unwrap();
+            }
+        }
+        assert_eq!(
+            tagged(&root, "Red"),
+            [root.join("Work"), root.join("Work/deep/a.txt")]
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 }

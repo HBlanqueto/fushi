@@ -22,8 +22,19 @@ const LOCATIONS: [PlaceKind; 3] = [PlaceKind::Home, PlaceKind::Computer, PlaceKi
 
 // Finder's Recents is a search, not a folder: the sidebar and Go ▸ Recents select this relative path, which no folder is.
 pub const RECENTS: &str = "recents:";
+// A sidebar tag row selects this prefix and the tag's name: the window lists the items with that tag.
+pub const TAG: &str = "tag:";
 
-fn place_symbol(kind: PlaceKind) -> Symbol {
+pub fn tag_path(name: &str) -> PathBuf {
+    PathBuf::from(format!("{TAG}{name}"))
+}
+
+/// The tag a sidebar tag row's path names.
+pub fn tag_of(path: &Path) -> Option<&str> {
+    path.to_str()?.strip_prefix(TAG)
+}
+
+pub fn place_symbol(kind: PlaceKind) -> Symbol {
     match kind {
         PlaceKind::Applications => Symbol::AppStore,
         PlaceKind::Desktop => Symbol::MenubarDockRectangle,
@@ -42,6 +53,9 @@ fn place_symbol(kind: PlaceKind) -> Symbol {
 pub fn place_name(places: &[Place], path: &Path) -> String {
     if path == Path::new(RECENTS) {
         return tr!("recents").to_owned();
+    }
+    if let Some(tag) = tag_of(path) {
+        return tag.to_owned();
     }
     match places.iter().find(|place| place.path == path) {
         Some(place) if place.kind == PlaceKind::Trash => place.kind.title().to_owned(),
@@ -79,16 +93,34 @@ pub fn sidebar(
     let tags_expanded = use_state(|| false);
     let mounted: Vec<(platform::Volume, PathBuf)> = volumes
         .iter()
-        .filter(|volume| volume.ejectable)
+        .filter(|volume| preferences.shows_volume(volume))
         .filter_map(|volume| Some((volume.clone(), volume.path.clone()?)))
         .collect();
     let drives = mounted.into_iter().map(|(volume, path)| {
         let on_eject = on_eject.clone();
-        SidebarItem::new(volume.name.clone())
-            .symbol(Symbol::ExternalDrive)
+        let symbol = match (volume.ejectable, volume.id.is_empty()) {
+            (true, _) => Symbol::ExternalDrive,
+            (false, true) => Symbol::Network,
+            (false, false) => Symbol::InternalDrive,
+        };
+        let row = SidebarItem::new(volume.name.clone())
+            .symbol(symbol)
             .tag(place, path)
-            .on_eject(move |_| on_eject.call(volume.clone()))
-            .style(gray_symbol)
+            .style(gray_symbol);
+        match volume.ejectable {
+            true => row.on_eject(move |_| on_eject.call(volume.clone())),
+            false => row,
+        }
+    });
+    let tags = preferences.sidebar_tags().into_iter().map(|color| {
+        let rgba = color.rgba();
+        SidebarItem::new(color.name())
+            .symbol(Symbol::CircleFill)
+            .tag(place, tag_path(&color.name()))
+            .style(move |style| SidebarItemStyle {
+                symbol: StateValue::new(ShapeStyle::Color(rgba)),
+                ..finder_glyph(style)
+            })
     });
     let (before_trash, trash) = shown(&LOCATIONS)
         .into_iter()
@@ -102,7 +134,7 @@ pub fn sidebar(
     // Finder 27 puts Recents first, outside any section (docs/finder-window.md, "Rows in order").
     Sidebar::new()
         .traffic_lights(true)
-        .child(
+        .maybe_child(preferences.sidebar_recents.then(|| {
             SidebarItem::new(tr!("recents"))
                 .symbol(Symbol::Clock)
                 .style(finder_glyph)
@@ -112,12 +144,15 @@ pub fn sidebar(
                     0.0,
                     SidebarSectionStyle::tengen().margin_bottom,
                     0.0,
-                )),
-        )
+                ))
+        }))
         .child(SidebarSection::new(tr!("favorites")).children(favorites))
         .child(SidebarSection::new(tr!("locations")).children(locations))
-        // shortcut: Finder's tag rows need tag storage (user.xdg.tags); the section shows folded and empty until then.
-        .child(SidebarSection::new(tr!("tags")).is_expanded(tags_expanded))
+        .maybe_child(preferences.sidebar_recent_tags.then(|| {
+            SidebarSection::new(tr!("tags"))
+                .is_expanded(tags_expanded)
+                .children(tags)
+        }))
 }
 
 // Finder tints the Favorites symbols with the accent and leaves the Locations ones gray.

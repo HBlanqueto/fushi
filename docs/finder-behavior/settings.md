@@ -1,0 +1,64 @@
+# Finder Settings window
+
+## Goal and scope
+
+This file records Finder's Settings window (Finder ▸ Settings…, ⌘,) on macOS 27.2.1, es-419, Dark mode: its chrome, the geometry of each tab, its behavior and its strings. Fushi's `src/settings.rs` rebuilds it from these numbers. The options and their Linux mapping are rows of [feature-catalogue.md](feature-catalogue.md#a4-settings-window-finder--settings-).
+
+## Reader, inputs and outputs
+
+- Reader: an engineer who changes `src/settings.rs` or the behaviors its options drive.
+- Inputs: Finder's window read through Accessibility (frames, roles, values), window captures at backing scale 1 (pixels are points), `Base.lproj/PreferencesWindow.nib`, `{en,es_419}.lproj/PreferencesWindow.strings`, `Localizable.strings` and `LocalizableMerged.strings`.
+- Outputs: this file and the captures [settings-general.png](../reference/finder-behavior/settings-general.png), [settings-etiquetas.png](../reference/finder-behavior/settings-etiquetas.png), [settings-barra-lateral.png](../reference/finder-behavior/settings-barra-lateral.png), [settings-avanzado.png](../reference/finder-behavior/settings-avanzado.png).
+
+Coordinates are points from the window's top-left corner; "below the toolbar" counts from the separator at y 88.
+
+## 1. Chrome
+
+1. Title «Configuración del Finder» (nib `1.title`, en "Finder Settings"), 13 pt bold, centered; it never changes per tab.
+2. Title bar 32 tall, toolbar 56 (y 32–88), 1 px separator at y 88. Corner radius 16.
+3. Only Close works: minimize and zoom are disabled, there is no full-screen button, the window does not resize.
+4. Toolbar tabs General, Etiquetas, Barra lateral, Avanzado (nib `258/968/260/261.label`; symbols gearshape, tag, sidebar.left, gearshape.2): 55, 62, 76 and 63 wide, 1 apart, centered. The selected tab has a rounded platter 48 tall and an accent icon and label; labels are about 11 pt.
+5. Text: 13 pt at 85 % white; secondary text 55 % white; checkboxes filled with the accent when checked.
+
+## 2. Size per tab and behavior
+
+| Tab | Window | Pane built by |
+|---|---|---|
+| General | 377 × 527 | SwiftUI |
+| Etiquetas | 377 × 605 | AppKit nib |
+| Barra lateral | 391 × 828 | AppKit nib |
+| Avanzado | 394 × 392 | AppKit nib |
+
+1. A tab switch resizes the window with AppKit's animation, top-left corner fixed, in about 85 ms + 0.8 ms per point of height change, ease-in-out. The pane is blank while it animates.
+2. The window reopens on the tab shown last (`PreferencesWindow.LastSelection`: GNRL, SDBR, ADVD) at its last position.
+
+## 3. General
+
+1. Left margin 30; controls under a heading at 48. Heading 16 below the toolbar; heading to its first control 8; checkbox pitch 22; boxes 16 × 16; a block to the next heading 23; bottom margin 16.
+2. «Mostrar estos elementos en el escritorio:» Discos duros, Discos externos, Discos CD, discos DVD y iPod, Servidores conectados.
+3. «Las nuevas ventanas del Finder muestran:» pop-up at (48, 258), 284 × 24, a 16 pt icon before the name. Items: computer name, startup disk, separator, home, Escritorio, Documentos, Recientes, iCloud Drive, separator, Otro….
+4. «Sincronizar las carpetas Escritorio y Documentos» with a 10 pt explanation; «Abrir carpetas en pestañas en vez de en ventanas»; «Sugerir nombres de archivos» with a 10 pt explanation.
+
+## 4. Etiquetas
+
+1. «Mostrar estas etiquetas en la barra lateral:» at x 27, 19 below the toolbar.
+2. Table at (20, 126), 337 × 251, 1 px border, rows 20 tall with stripes that go on below the last row, no row lines. A row: 12 pt dot at x 35 (a ring for a tag without color), name at x 55, checkbox (14 × 14) at x 327.
+3. Below: + / − segmented buttons, the favorite tags text (11 pt), the favorites box (61, 469, 255 × 70) with «Etiquetas…», seven 14 pt dots and «Etiquetas favoritas», then the row «Teñir las carpetas según las etiquetas» with a switch. Bottom margin 20.
+
+## 5. Barra lateral
+
+1. Heading at x 27, 19 below the toolbar. Checkboxes 14 × 14 at x 41, pitch 28; the symbol centered on x 68; the label at x 81.
+2. Section headers «Favoritos», «Ubicaciones», «Etiquetas»: 11 pt semibold, secondary, at x 40; a row to the next header 32, a header to its first row 23. Bottom margin 20.
+3. Rows: Recientes, Compartido; Aplicaciones, Escritorio, Documentos, Descargas, Videos, Música, Imágenes; iCloud Drive, Almacenamiento en la nube, home, computer name, Discos duros, Discos externos, Discos CD, discos DVD y dispositivos iOS, AirDrop, Computadoras Bonjour, Servidores conectados, Basurero; Etiquetas recientes.
+
+## 6. Avanzado
+
+1. Checkboxes at x 27 (box 16 × 16 at x 28), pitch 26, 19 below the toolbar; sub-items at x 49.
+2. Rows: «Mostrar extensiones de los nombres de archivo», «Mostrar avisos antes de cambiar una extensión», «… antes de eliminar de iCloud Drive», «… antes de vaciar el basurero», «Eliminar elementos del basurero después de 30 días», heading «Conservar las carpetas en la parte superior:» with «En ventanas al ordenar por nombre» and «En el escritorio».
+3. The last sub-item to «Al realizar una búsqueda:» 34; the heading to its pop-up 24. Pop-up bezel 274 × 24 at (50, 348): Buscar en esta Mac, Buscar en la carpeta actual, Usar alcance de la búsqueda anterior. Bottom margin 19.
+
+## 7. Fushi
+
+1. `src/settings.rs` builds the four tabs with these margins and pitches; each tab's pane is as wide as Finder's, and the `ContentSize` Settings scene (BK) fits the window to it, top edge fixed, animated on macOS.
+2. Options with no Linux service are left out, not drawn disabled: the desktop items (Fushi draws no desktop), iCloud sync and its warning, «Sugerir nombres de archivos», «Mostrar extensiones…» (Linux has no hidden-extension flag), Compartido, iCloud Drive, AirDrop, the computer row (no Computer view), Almacenamiento en la nube, Discos CD/DVD (volumes carry no optical kind yet), Computadoras Bonjour (no Network view) and «Abrir carpetas en pestañas…» (no tabs yet).
+3. «Buscar en esta Mac» reads «Search This Computer» in Fushi, and the window has no scope bar yet, so the previous scope is the computer.

@@ -428,3 +428,25 @@ folder-not-found = The folder “{ $name }” can’t be found.
 eject-volume = Eject “{ $name }”
 disk-in-use = You can’t eject “{ $name }” because it’s in use.
 force-eject = Force Eject
+# Finder Settings (Localizable.strings, LocalizableMerged SD13–SD18; PreferencesWindow.nib for the Tags heading).
+other-folder = Other…
+show-tags-in-sidebar = Show these tags in the sidebar:
+external-disks = External disks
+connected-servers = Connected servers
+recent-tags = Recent Tags
+warn-before-changing-extension = Show warning before changing extension
+remove-old-trash-items = Remove items from the Trash after 30 days
+when-performing-search = When performing a search:
+search-this-computer = Search This Computer
+search-current-folder = Search the Current Folder
+search-previous-scope = Use the Previous Search Scope
+# Rename that changes an extension (Finder RN12, RN14, RN8; RN13 hint; buttons RN19, RN20, RN30, RN21, RN22).
+extension-change-question = Are you sure you want to change the extension from “{ $old }” to “{ $new }”?
+extension-remove-question = Are you sure you want to remove the extension “{ $extension }”?
+extension-add-question = Are you sure you want to add the extension “{ $extension }” to the end of the name?
+extension-change-hint = If you make this change, your document may open in a different application.
+use-extension = Use { $extension }
+keep-extension = Keep { $extension }
+remove-extension = Remove
+add-extension = Add
+dont-add-extension = Don’t Add

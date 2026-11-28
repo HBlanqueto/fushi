@@ -53,7 +53,8 @@ pub fn volume_of(volumes: &[Volume], folder: &Path) -> Option<Volume> {
         .cloned()
 }
 
-/// What `platform::search` finds for `query` under `scope`, growing as it is found; empty for an empty query.
+/// What `platform::search` finds for `query` under `scope`, growing as it is found; empty for an empty query. A new
+/// query or scope starts it again.
 pub fn use_search(query: String, scope: PathBuf) -> State<Vec<PathBuf>> {
     let publisher = use_hook(|| Rc::new(RefCell::new(None::<Arc<Publisher<Vec<PathBuf>>>>)));
     let slot = publisher.clone();
@@ -61,8 +62,13 @@ pub fn use_search(query: String, scope: PathBuf) -> State<Vec<PathBuf>> {
         *slot.borrow_mut() = Some(Arc::new(sender))
     });
     let generation = use_hook(|| Arc::new(AtomicU64::new(0)));
-    let searching = use_hook(|| Rc::new(RefCell::new((String::new(), None::<platform::Search>))));
-    if searching.borrow().0 != query {
+    let searching = use_hook(|| {
+        Rc::new(RefCell::new((
+            (String::new(), PathBuf::new()),
+            None::<platform::Search>,
+        )))
+    });
+    if searching.borrow().0 != (query.clone(), scope.clone()) {
         // A batch from a search the user typed past must not land over the new one's.
         let current = generation.fetch_add(1, Ordering::Relaxed) + 1;
         let sender = publisher.borrow().clone();
@@ -71,7 +77,7 @@ pub fn use_search(query: String, scope: PathBuf) -> State<Vec<PathBuf>> {
         }
         let (generation, results) = (generation.clone(), Mutex::new(Vec::new()));
         let search = (!query.is_empty()).then(|| {
-            platform::search(query.clone(), scope, move |batch, _ended| {
+            platform::search(query.clone(), scope.clone(), move |batch, _ended| {
                 if let (Some(sender), Ok(mut all)) = (&sender, results.lock())
                     && generation.load(Ordering::Relaxed) == current
                 {
@@ -80,7 +86,7 @@ pub fn use_search(query: String, scope: PathBuf) -> State<Vec<PathBuf>> {
                 }
             })
         });
-        *searching.borrow_mut() = (query, search);
+        *searching.borrow_mut() = ((query, scope), search);
     }
     found
 }

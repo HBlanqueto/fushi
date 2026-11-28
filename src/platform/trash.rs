@@ -37,18 +37,35 @@ pub fn info(path: &Path, deleted: &str) -> String {
     )
 }
 
-/// The first `Path=` of the `[Trash Info]` group of a `.trashinfo`.
-pub fn info_path(contents: &str) -> Option<PathBuf> {
+/// The first `key=` value of the `[Trash Info]` group of a `.trashinfo`.
+fn info_value<'a>(contents: &'a str, key: &str) -> Option<&'a str> {
     let mut in_group = false;
-    let value = contents.lines().map(str::trim).find_map(|line| {
+    contents.lines().map(str::trim).find_map(|line| {
         if line.starts_with('[') {
             in_group = line == "[Trash Info]";
             None
         } else {
-            in_group.then(|| line.strip_prefix("Path=")).flatten()
+            in_group
+                .then(|| line.strip_prefix(key)?.strip_prefix('='))
+                .flatten()
         }
-    })?;
-    unescape(value)
+    })
+}
+
+/// The first `Path=` of the `[Trash Info]` group of a `.trashinfo`.
+pub fn info_path(contents: &str) -> Option<PathBuf> {
+    unescape(info_value(contents, "Path")?)
+}
+
+// Dates of `deletion_date`'s fixed shape compare as text.
+fn is_deletion_date(value: &str) -> bool {
+    value.len() == 19
+        && value.bytes().enumerate().all(|(at, byte)| match at {
+            4 | 7 => byte == b'-',
+            10 => byte == b'T',
+            13 | 16 => byte == b':',
+            _ => byte.is_ascii_digit(),
+        })
 }
 
 /// `DeletionDate=` in local time, `YYYY-MM-DDThh:mm:ss`.
@@ -236,6 +253,28 @@ pub fn empty(files: &Path) -> io::Result<()> {
     }
 }
 
+/// Deletes the items of a trash folder whose `DeletionDate=` is before `cutoff` (a `deletion_date`), as Finder's
+/// 30-day setting does; an item without a readable date, or one that cannot be deleted, stays.
+pub fn purge(files: &Path, cutoff: &str) {
+    for trashed in fs::read_dir(files)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+    {
+        let contents = info_file(&trashed)
+            .filter(|info| fs::symlink_metadata(info).is_ok_and(|metadata| metadata.is_file()))
+            .and_then(|info| fs::read_to_string(info).ok());
+        let expired = contents
+            .as_deref()
+            .and_then(|contents| info_value(contents, "DeletionDate"))
+            .is_some_and(|deleted| is_deletion_date(deleted) && deleted < cutoff);
+        if expired && ops::remove_item(&trashed).is_ok() {
+            let _ = forget(&trashed);
+        }
+    }
+}
+
 /// Whether a trash folder holds anything; Finder's own `.DS_Store` in `~/.Trash` does not count.
 pub fn has_items(files: &Path) -> bool {
     fs::read_dir(files).is_ok_and(|mut entries| {
@@ -360,6 +399,34 @@ mod tests {
         assert!(!has_items(&trash.join("files")));
         assert_eq!(fs::read_dir(trash.join("info")).unwrap().count(), 0);
         assert!(!trash.join("directorysizes").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn purge_deletes_only_items_trashed_before_the_cutoff() {
+        let dir = scratch("purge");
+        let trash = dir.join("Trash");
+        prepare(&trash).unwrap();
+        for (name, deleted) in [
+            ("old.txt", Some("2026-09-01T10:00:00")),
+            ("new.txt", Some("2026-11-20T10:00:00")),
+            ("odd.txt", Some("yesterday")),
+            ("bare.txt", None),
+        ] {
+            fs::write(trash.join("files").join(name), "").unwrap();
+            if let Some(deleted) = deleted {
+                let info = info(&dir.join(name), deleted);
+                fs::write(trash.join("info").join(format!("{name}{INFO}")), info).unwrap();
+            }
+        }
+        purge(&trash.join("files"), "2026-10-28T10:00:00");
+        let mut left: Vec<_> = fs::read_dir(trash.join("files"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["bare.txt", "new.txt", "odd.txt"]);
+        assert!(!trash.join("info/old.txt.trashinfo").exists());
         fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -31,7 +31,7 @@ use crate::places::{Place, PlaceKind};
 use crate::platform::{App, Show, ShowRequest, trash};
 use crate::progress::{self, Job, PROGRESS_ID, Progress};
 use crate::quick_look;
-use crate::settings::{NEW_WINDOW_TARGETS, Preferences};
+use crate::settings::Preferences;
 use crate::tags;
 use crate::views::ViewMode;
 use crate::{ID, bars, icons, panels, platform, sidebar, toolbar, views};
@@ -43,7 +43,7 @@ const RECENT_FOLDER: &str = "recent-folder:";
 const CLEAR_RECENT_FOLDERS: &str = "clear-recent-folders";
 const OPEN_WITH_APP: &str = "open-with:";
 
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
@@ -93,11 +93,7 @@ impl Component for FinderWindow {
                 .as_ref()
                 .map(|open| open.folder.clone())
                 .or_else(|| launch_argument().filter(|path| first && path.is_dir()))
-                .or_else(|| {
-                    NEW_WINDOW_TARGETS
-                        .get(preferences.peek().new_window_target)
-                        .and_then(|&kind| sidebar::place_of(&places, kind))
-                })
+                .or_else(|| preferences.peek().new_window_folder(&places))
                 .unwrap_or_else(|| home.clone())
         });
         let mut history = use_state(|| History::new(start.clone()));
@@ -125,8 +121,18 @@ impl Component for FinderWindow {
         let icon_size = use_state(|| CollectionViewStyle::tengen().icon_size);
         let revision = use_state(|| 0u64);
         let (recents, recents_request) = use_worker(Vec::new(), |()| platform::recents());
+        let (tagged, tagged_request) = use_worker(
+            (String::new(), Vec::new()),
+            |(root, tag): (PathBuf, String)| {
+                let found = tags::tagged(&root, &tag);
+                (tag, found)
+            },
+        );
         // Typed text searches This Mac by name (`platform::search`); the results stand in for the folder.
-        let found = crate::live::use_search(search.read().clone(), home.clone());
+        let scope = preferences
+            .peek()
+            .search_scope(&home, history.peek().current());
+        let found = crate::live::use_search(search.read().clone(), scope);
         let items = use_memo(move || {
             revision.read();
             let folder = history.read().current().clone();
@@ -136,6 +142,16 @@ impl Component for FinderWindow {
                     .iter()
                     .filter_map(|path| recent_item(path))
                     .collect()
+            } else if let Some(tag) = sidebar::tag_of(&folder) {
+                let tagged = tagged.read();
+                match tagged.0 == tag {
+                    true => tagged
+                        .1
+                        .iter()
+                        .filter_map(|path| recent_item(path))
+                        .collect(),
+                    false => Vec::new(),
+                }
             } else if folder == Path::new(sidebar::RECENTS) {
                 recents
                     .read()
@@ -345,6 +361,7 @@ impl Component for FinderWindow {
                     .clone()
                     .expect("use_published starts at once"),
             }),
+            preferences,
         };
         // Finder shows at once what other apps change: the folders on screen are watched and listed again.
         let on_screen = use_memo(move || {
@@ -410,10 +427,28 @@ impl Component for FinderWindow {
                 reveal.set(None);
             }
         });
+        let tag_root = home.clone();
         use_side_effect(move || {
             revision.read();
-            if history.read().current() == Path::new(sidebar::RECENTS) {
+            let history = history.read();
+            if history.current() == Path::new(sidebar::RECENTS) {
                 let _ = recents_request.send(());
+            } else if let Some(tag) = sidebar::tag_of(history.current()) {
+                let _ = tagged_request.send((tag_root.clone(), tag.to_owned()));
+            }
+        });
+        // shortcut: the Trash is purged when a window opens or a setting changes; a Fushi left open for days waits for that.
+        // Finder's «Remove items from the Trash after 30 days», by the Trash spec's DeletionDate as GNOME's old-files-age.
+        let purged_trash = sidebar::place_of(&places, PlaceKind::Trash);
+        use_side_effect(move || {
+            let month_ago = std::time::SystemTime::now()
+                .checked_sub(std::time::Duration::from_secs(30 * 24 * 60 * 60));
+            if let (true, Some(files), Some(month_ago)) = (
+                preferences.read().remove_old_trash_items && !EMPTYING.load(Ordering::Relaxed),
+                purged_trash.clone(),
+                month_ago,
+            ) {
+                std::thread::spawn(move || trash::purge(&files, &trash::deletion_date(month_ago)));
             }
         });
         let (open_with, open_with_request) = use_worker(None, |path: PathBuf| {
@@ -1276,6 +1311,14 @@ enum Prompt {
     DeleteImmediately(Vec<PathBuf>),
     /// A volume in use, which Force Eject unmounts anyway (Finder's NE31).
     EjectBusy(platform::Volume),
+    /// A rename to `name` that changes, removes or adds the extension (`old`, `new`, with their dots; Finder's RN12,
+    /// RN14, RN8): Return takes the new name, Escape keeps the old extension.
+    ExtensionChange {
+        from: PathBuf,
+        name: String,
+        old: String,
+        new: String,
+    },
 }
 
 /// What to do with an item whose name the folder already has, as Finder's conflict alert offers.
@@ -1327,8 +1370,10 @@ fn use_worker<Q: Send + 'static, A: Clone + PartialEq + Send + 'static>(
     let answer = use_published(initial, move |publisher| {
         if let Some(requests) = receiver.borrow_mut().take() {
             std::thread::spawn(move || {
+                // Only the newest request still matters: the ones queued behind a slow answer are dropped.
                 while let Ok(request) = requests.recv() {
-                    publisher.send(work(request));
+                    let newest = requests.try_iter().last().unwrap_or(request);
+                    publisher.send(work(newest));
                 }
             });
         }
@@ -1586,6 +1631,7 @@ struct Files {
     transfer: State<Option<Transfer>>,
     apply_all: State<bool>,
     runner: State<Runner>,
+    preferences: Memo<Preferences>,
 }
 
 /// Where an operation on a thread sends what it finished, and how it wakes its window to take it.
@@ -1659,6 +1705,43 @@ impl Files {
             Prompt::Notice(title, message) => Alert::new(title, message)
                 .confirm(tr!("ok"), |_| {})
                 .single_button(),
+            Prompt::ExtensionChange {
+                from,
+                name,
+                old,
+                new,
+            } => {
+                let (title, apply, keep) = match (old.is_empty(), new.is_empty()) {
+                    (true, _) => (
+                        tr!("extension-add-question", extension = new.clone()),
+                        tr!("add-extension").to_owned(),
+                        tr!("dont-add-extension").to_owned(),
+                    ),
+                    (_, true) => (
+                        tr!("extension-remove-question", extension = old.clone()),
+                        tr!("remove-extension").to_owned(),
+                        tr!("keep-extension", extension = old.clone()),
+                    ),
+                    _ => (
+                        tr!(
+                            "extension-change-question",
+                            old = old.clone(),
+                            new = new.clone()
+                        ),
+                        tr!("use-extension", extension = new.clone()),
+                        tr!("keep-extension", extension = old.clone()),
+                    ),
+                };
+                // Finder's Keep appends the old extension to the typed name; Don't Add renames nothing.
+                let kept = (!old.is_empty()).then(|| (from.clone(), format!("{name}{old}")));
+                Alert::new(title, tr!("extension-change-hint"))
+                    .confirm(apply, move |_| self.rename_to(from.clone(), name.clone()))
+                    .cancel(keep, move |_| {
+                        if let Some((from, kept)) = kept.clone() {
+                            self.rename_to(from, kept);
+                        }
+                    })
+            }
             Prompt::EjectBusy(volume) => {
                 Alert::new(tr!("disk-in-use", name = volume.name.clone()), "")
                     .destructive()
@@ -2411,6 +2494,32 @@ impl Files {
             Some(Refusal::Unusable) => return unusable(),
             None => {}
         }
+        let is_dir = fs::symlink_metadata(&from).is_ok_and(|metadata| metadata.is_dir());
+        let (old_extension, new_extension) = (
+            ops::split_extension(&old, is_dir).1,
+            ops::split_extension(&name, is_dir).1,
+        );
+        if !old_extension.eq_ignore_ascii_case(new_extension)
+            && self.preferences.peek().warn_before_changing_extension
+        {
+            return self.alert(Prompt::ExtensionChange {
+                from,
+                old: old_extension.to_owned(),
+                new: new_extension.to_owned(),
+                name,
+            });
+        }
+        self.rename_to(from, name);
+    }
+
+    /// Renames `from` to `name` as one undo step, or tells why it cannot.
+    fn rename_to(self, from: PathBuf, name: String) {
+        let old = from
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        if name == old {
+            return;
+        }
         let to = from.with_file_name(&name);
         match ops::rename_item(&from, &to) {
             Ok(()) => {
@@ -2438,7 +2547,10 @@ impl Files {
                 };
                 self.notice(taken, "")
             }
-            Err(error) if error.kind() == io::ErrorKind::InvalidFilename => unusable(),
+            Err(error) if error.kind() == io::ErrorKind::InvalidFilename => self.notice(
+                tr!("name-unusable", name = name.clone()),
+                tr!("name-unusable-hint"),
+            ),
             Err(error) => self.notice(tr!("rename-failed"), error.to_string()),
         }
     }

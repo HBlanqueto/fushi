@@ -70,7 +70,11 @@ fn main() -> Result<(), RunError> {
                     .window_style(WindowStyle::HiddenTitleBar)
             }),
         )
-        .scene(Settings::new(|| SettingsView).options(|window| window.size((377, 527))))
+        .scene(Settings::new(|| SettingsView).options(|window| {
+            window
+                .size((377, 527))
+                .window_resizability(WindowResizability::ContentSize)
+        }))
         .scene(
             WindowGroup::for_value("info", localize::tr!("get-info"), |info: Info| {
                 InfoWindow(info.0)
