@@ -280,7 +280,11 @@ date-at = { $month ->
     } { $day }, { $year } at { $time }
 # Column view preview.
 kind-and-size = { $kind } - { $size }
-modified-at = Modified { $date }
+hide-preview = Hide Preview
+preview-information = Information
+preview-created = Created
+preview-modified = Modified
+preview-last-opened = Last opened
 default-app = { $name } (default)
 name-extension-taken = The name “{ $name }” with extension “{ $extension }” is already taken. Please choose a different name.
 info-title = { $name } Info

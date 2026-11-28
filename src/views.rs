@@ -1,7 +1,9 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use bk::app::{Action, COPY};
 use bk::drag::DragPayload;
@@ -10,6 +12,7 @@ use bk::prelude::*;
 use bk::views::collection::{CollectionView, FieldEditor};
 use bk::views::table::{DisclosureTableRow, SortOrder, Table, TruncationMode};
 use bk::views::tree::{Browser, TreeNode};
+use torin::prelude::Position;
 
 use crate::folder::{self, Item};
 use crate::localize::tr;
@@ -43,6 +46,9 @@ const KIND_TEXT_WIDTH: f32 = 103.0;
 // Finder's column view, measured: 245 pt columns; the preview shows a 203 pt picture of the item.
 const BROWSER_COLUMN_WIDTH: f32 = 245.0;
 const PREVIEW_SIZE: f32 = 203.0;
+// docs/finder-behavior/gallery-view.md, "Preview pane", and column-view.md, "Preview column".
+pub const PREVIEW_PANE_WIDTH: f32 = 294.0;
+const INFO_ROW_HEIGHT: f32 = 22.0;
 // Finder's gallery view, measured with medium thumbnails: the preview fills the content 32 pt in;
 // 48 pt thumbnails sit 11 pt apart, the selected one on a backing 3 pt larger on each side, over a
 // 19 pt scroller.
@@ -69,7 +75,13 @@ pub fn content(
     grouped: bool,
     open_with_menu: Callback<Vec<usize>, Vec<MenuItem>>,
     drop_into: Callback<(Vec<PathBuf>, PathBuf), ()>,
+    show_preview: bool,
 ) -> Element {
+    // The preview pane takes its width out of the content column, which gallery view fills.
+    let content_size = match show_preview {
+        true => (content_size.0 - PREVIEW_PANE_WIDTH - 1.0, content_size.1),
+        false => content_size,
+    };
     let menu =
         Rc::new(move |targets: Vec<usize>| context_menu(selection, targets, &open_with_menu));
     let editor = rename.map(|rename| {
@@ -171,6 +183,41 @@ pub fn content(
             .into_element()
         }
     }
+}
+
+/// View ▸ Show Preview's pane on the right of icon, list and gallery views, for the item selected
+/// last; column view has its preview column instead.
+pub fn preview_pane(
+    items: &[Item],
+    selection: State<Vec<usize>>,
+    mode: ViewMode,
+    shown: bool,
+    (width, height): (f32, f32),
+) -> Option<Element> {
+    let item = selection
+        .read()
+        .last()
+        .and_then(|&index| items.get(index).cloned());
+    (shown && mode != ViewMode::Columns).then(|| {
+        HStack::new()
+            .position(
+                Position::new_absolute()
+                    .left(width - PREVIEW_PANE_WIDTH - 1.0)
+                    .top(0.0),
+            )
+            .height(Size::px(height))
+            .child(Divider::new().width(Size::px(1.0)).height(Size::fill()))
+            // shortcut: the pane clips instead of scrolling, since a ScrollView placed this way loses its
+            // offset; make it scroll when the pane moves into the layout flow.
+            .child(
+                rect()
+                    .width(Size::px(PREVIEW_PANE_WIDTH))
+                    .height(Size::fill())
+                    .overflow(Overflow::Clip)
+                    .maybe_child(item.map(|item| preview(&item).into_element())),
+            )
+            .into_element()
+    })
 }
 
 /// The longest of `kinds` that fits `width`, else the shortest, as Finder shortens a Kind cell.
@@ -696,10 +743,43 @@ fn preview(item: &Item) -> impl IntoElement {
             ))
             .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
         )
-        .maybe_child(item.modified.map(|modified| {
-            Text::new(tr!("modified-at", date = format::date_modified(modified)))
-                .foreground_style(ShapeStyle::Role(Role::SecondaryLabel))
-        }))
+        .child(information(item))
+}
+
+// docs/finder-behavior/column-view.md, "Preview column": «Información», then Created, Modified and
+// Last opened, each title on the left and its date on the right, a hairline between rows.
+fn information(item: &Item) -> Element {
+    let metadata = fs::metadata(&item.path).ok();
+    let created = metadata.as_ref().and_then(|data| data.created().ok());
+    let opened = metadata.as_ref().and_then(|data| data.accessed().ok());
+    let row = |title: &'static str, when: Option<SystemTime>| {
+        when.map(|when| {
+            HStack::new()
+                .width(Size::fill())
+                .height(Size::px(INFO_ROW_HEIGHT))
+                .cross_align(Alignment::Center)
+                .child(rect().width(Size::flex(1.0)).child(
+                    Text::new(title).foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
+                ))
+                .child(Text::new(format::date_absolute(when)))
+        })
+    };
+    VStack::new()
+        .width(Size::fill())
+        .spacing(0.0)
+        .cross_align(Alignment::Start)
+        .child(
+            rect()
+                .height(Size::px(INFO_ROW_HEIGHT))
+                .main_align(Alignment::End)
+                .child(Text::new(tr!("preview-information")).font(HEADLINE)),
+        )
+        .maybe_child(row(tr!("preview-created"), created))
+        .child(Divider::new())
+        .maybe_child(row(tr!("preview-modified"), item.modified))
+        .child(Divider::new())
+        .maybe_child(row(tr!("preview-last-opened"), opened))
+        .into_element()
 }
 
 fn column_view(items: &[Item], column_path: State<Vec<usize>>, listing: Listing) -> Browser {

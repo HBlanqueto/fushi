@@ -19,6 +19,7 @@ use bk::prelude::*;
 use bk::views::feedback::Alert;
 use bk::views::navigation::History;
 use bk::views::table::SortOrder;
+use torin::prelude::Gaps;
 
 use crate::folder::{self, Item};
 use crate::go_to;
@@ -115,6 +116,7 @@ impl Component for FinderWindow {
             })
         });
         let sidebar_shown = use_state(|| true);
+        let preview_shown = use_state(|| false);
         let path_bar_shown = use_state(|| true);
         let status_bar_shown = use_state(|| false);
         let toolbar_shown = use_state(|| true);
@@ -482,6 +484,10 @@ impl Component for FinderWindow {
                     sort_order.set(views::sort_for(id));
                 }
                 _ if id == TOGGLE_SIDEBAR.id => sidebar_shown.toggle(),
+                _ if id == TOGGLE_PREVIEW.id => {
+                    let mut preview_shown = preview_shown;
+                    preview_shown.toggle();
+                }
                 _ if id == TOGGLE_PATH_BAR.id => path_bar_shown.toggle(),
                 _ if id == TOGGLE_STATUS_BAR.id => status_bar_shown.toggle(),
                 _ if id == TOGGLE_TOOLBAR.id => toolbar_shown.toggle(),
@@ -918,6 +924,15 @@ impl Component for FinderWindow {
                     .is_some_and(|sorted| sorted.column == order.column),
             );
         }
+        use_menu_enabled(TOGGLE_PREVIEW.id, *mode.read() != ViewMode::Columns);
+        use_menu_label(
+            TOGGLE_PREVIEW.id,
+            if *preview_shown.read() {
+                tr!("hide-preview")
+            } else {
+                tr!("show-preview")
+            },
+        );
         use_menu_label(
             TOGGLE_SIDEBAR.id,
             if *sidebar_shown.read() {
@@ -987,9 +1002,20 @@ impl Component for FinderWindow {
             *grouped.read(),
             open_with_menu,
             Callback::new(move |(sources, folder)| files.drop_into(sources, folder)),
+            *preview_shown.read(),
         );
 
         // Finder's toolbar and bottom bars float over the views, which scroll behind them blurred.
+        let preview_pane = views::preview_pane(
+            &items.read(),
+            selection,
+            *mode.read(),
+            *preview_shown.read(),
+            *content_size.read(),
+        );
+        let preview_width = preview_pane
+            .as_ref()
+            .map_or(0.0, |_| views::PREVIEW_PANE_WIDTH + 1.0);
         let detail = rect()
             .width(Size::fill())
             .height(Size::fill())
@@ -1026,7 +1052,9 @@ impl Component for FinderWindow {
                         let mut content_size = content_size;
                         content_size.set_if_modified((event.area.width(), event.area.height()));
                     })
-                    // Finder's path and status bars float over the views, which scroll behind them.
+                    // Finder's path and status bars float over the views, which scroll behind them;
+                    // the preview pane stands beside both, in the room this padding leaves.
+                    .padding(Gaps::new(0.0, preview_width, 0.0, 0.0))
                     .child(
                         rect()
                             .width(Size::fill())
@@ -1048,7 +1076,8 @@ impl Component for FinderWindow {
                                         )
                                     })),
                             ),
-                    ),
+                    )
+                    .maybe_child(preview_pane),
             )
             .safe_area_inset(
                 VerticalEdge::Top,
