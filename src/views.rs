@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -10,7 +10,10 @@ use bk::buttons::MenuButton;
 use bk::drag::DragPayload;
 use bk::menu::MenuItem;
 use bk::prelude::*;
-use bk::views::collection::{CollectionView, FieldEditor, select, type_select, type_select_prefix};
+use bk::views::collection::{
+    self as collection, COLLECTION, CollectionView, FieldEditor, select, type_select,
+    type_select_prefix,
+};
 use bk::views::table::{DisclosureTableRow, SortOrder, Table, TruncationMode};
 use bk::views::tree::{Browser, TreeNode};
 use serde::{Deserialize, Serialize};
@@ -19,9 +22,10 @@ use torin::prelude::{Content, Gaps};
 use crate::folder::{self, Item};
 use crate::localize::tr;
 use crate::menus::{
-    DUPLICATE, GET_INFO, MAKE_ALIAS, MOVE_TO_TRASH, NEW_FOLDER, OPEN, OPEN_IN_NEW_WINDOW,
-    QUICK_LOOK, RENAME, SHOW_VIEW_OPTIONS, SORT_BY_KIND, SORT_BY_MODIFIED, SORT_BY_NAME,
-    SORT_BY_SIZE,
+    CLEAN_UP_BY_CREATED, CLEAN_UP_BY_KIND, CLEAN_UP_BY_MODIFIED, CLEAN_UP_BY_NAME,
+    CLEAN_UP_BY_SIZE, CLEAN_UP_BY_TAGS, DUPLICATE, GET_INFO, MAKE_ALIAS, MOVE_TO_TRASH, NEW_FOLDER,
+    OPEN, OPEN_IN_NEW_WINDOW, QUICK_LOOK, RENAME, SHOW_VIEW_OPTIONS, SORT_BY_CREATED, SORT_BY_KIND,
+    SORT_BY_MODIFIED, SORT_BY_NAME, SORT_BY_SIZE, SORT_BY_TAGS,
 };
 use crate::ops::Rename;
 use crate::{format, icons, platform};
@@ -79,6 +83,7 @@ pub fn content(
     grouped: bool,
     open_with_menu: Callback<Vec<usize>, Vec<MenuItem>>,
     drop_into: Callback<(Vec<PathBuf>, PathBuf), ()>,
+    free: Option<Arrangement>,
 ) -> Element {
     let menu =
         Rc::new(move |targets: Vec<usize>| context_menu(selection, targets, &open_with_menu));
@@ -95,6 +100,21 @@ pub fn content(
                 .rename_action(on_start_rename)
                 .draggable(drag_payload(items))
                 .drop_destination(accepts_drops(items), drop_action(items, current, drop_into));
+            let view = match free {
+                Some(free) => {
+                    let names: Vec<String> = items.iter().map(position_key).collect();
+                    let positions = names
+                        .iter()
+                        .map(|name| free.positions.get(name).copied())
+                        .collect();
+                    view.free_positions(positions, move |cells: Vec<(f32, f32)>| {
+                        free.on_move
+                            .call(names.iter().cloned().zip(cells).collect())
+                    })
+                    .snaps_to_grid(free.snaps)
+                }
+                None => view,
+            };
             match editor {
                 Some((index, editor)) => view.editing(index, editor),
                 None => view,
@@ -441,15 +461,25 @@ pub struct FolderView {
     sort: Option<(usize, bool)>,
     pub icon_size: f32,
     pub grouped: bool,
+    /// Sort By ▸ Snap to Grid, which only a free arrangement (Sort By None) uses.
+    #[serde(default)]
+    pub snaps_to_grid: bool,
 }
 
 impl FolderView {
-    pub fn new(mode: ViewMode, sort: Option<SortOrder>, icon_size: f32, grouped: bool) -> Self {
+    pub fn new(
+        mode: ViewMode,
+        sort: Option<SortOrder>,
+        icon_size: f32,
+        grouped: bool,
+        snaps_to_grid: bool,
+    ) -> Self {
         Self {
             mode,
             sort: sort.map(|order| (order.column, order.ascending)),
             icon_size,
             grouped,
+            snaps_to_grid,
         }
     }
 
@@ -457,6 +487,80 @@ impl FolderView {
         self.sort
             .map(|(column, ascending)| SortOrder { column, ascending })
     }
+}
+
+/// A folder's free icon positions (Sort By None) by file name, in grid cells: Finder keeps them in
+/// the folder's `.DS_Store`, Nautilus in `metadata::nautilus-icon-position`; Fushi in its storage.
+pub type Positions = BTreeMap<String, (f32, f32)>;
+
+/// The icon view's free arrangement: the folder's positions, Snap to Grid, and where moves go.
+pub struct Arrangement {
+    pub positions: Positions,
+    pub snaps: bool,
+    pub on_move: Callback<Positions, ()>,
+}
+
+// shortcut: a rename or a non-UTF-8 name loses the item's position (it takes the next free cell); Finder keeps it.
+fn position_key(item: &Item) -> String {
+    item.path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// View ▸ Clean Up: each item to its nearest free cell; `None` when the folder was never arranged
+/// by hand, which already lies on the grid.
+pub fn clean_up(items: &[Item], positions: &Positions, pitch: (f32, f32)) -> Option<Positions> {
+    let names: Vec<String> = items.iter().map(position_key).collect();
+    let cells: Vec<(f32, f32)> = names
+        .iter()
+        .map(|name| positions.get(name).copied())
+        .collect::<Option<_>>()?;
+    let cleaned = collection::clean_up(&cells, pitch);
+    Some(names.into_iter().zip(cleaned).collect())
+}
+
+/// View ▸ Clean Up By's items and the Sort By order each lays the icons out in.
+pub const CLEAN_UP_ORDERS: [(Action, Action); 6] = [
+    (CLEAN_UP_BY_NAME, SORT_BY_NAME),
+    (CLEAN_UP_BY_KIND, SORT_BY_KIND),
+    (CLEAN_UP_BY_MODIFIED, SORT_BY_MODIFIED),
+    (CLEAN_UP_BY_CREATED, SORT_BY_CREATED),
+    (CLEAN_UP_BY_SIZE, SORT_BY_SIZE),
+    (CLEAN_UP_BY_TAGS, SORT_BY_TAGS),
+];
+
+pub fn is_clean_up_by(id: &str) -> bool {
+    CLEAN_UP_ORDERS.iter().any(|(action, _)| action.id == id)
+}
+
+/// View ▸ Clean Up By: the items laid out once in that order, `columns` to a row, and left free,
+/// as Finder's.
+pub fn clean_up_by(id: &str, items: &[Item], columns: usize) -> Positions {
+    let order = CLEAN_UP_ORDERS
+        .iter()
+        .find(|(action, _)| action.id == id)
+        .and_then(|(_, by)| sort_for(by.id));
+    let mut sorted = items.to_vec();
+    sort(&mut sorted, order);
+    let columns = columns.max(1);
+    sorted
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let cell = ((index % columns) as f32, (index / columns) as f32);
+            (position_key(item), cell)
+        })
+        .collect()
+}
+
+/// The icon view's grid pitch at `icon_size` and the columns that fit `width`, as it lays them out.
+pub fn icon_grid(icon_size: f32, width: f32) -> ((f32, f32), usize) {
+    let pitch = grid_pitch(icon_size);
+    (
+        pitch,
+        ((width - 2.0 * COLLECTION.inset) / pitch.0).floor() as usize,
+    )
 }
 
 /// What a drop of items does (docs/finder-behavior/item-flows.md, "Drag and drop").
@@ -569,11 +673,10 @@ fn item_menu(one: bool, open_with: Vec<MenuItem>) -> Vec<MenuItem> {
 // Finder's grid, measured with its icon size slider: columns stay 112 pt apart up to 80 pt icons,
 // then grow with the icon; rows are 112 pt apart at the default 64 pt icon and grow with it too.
 fn grid_pitch(icon_size: f32) -> (f32, f32) {
-    let style = CollectionViewStyle::tengen();
     let grown = icon_size * 1.125;
     (
-        style.tile_width.max(grown + 9.0),
-        grown + style.tile_height - style.icon_size * 1.125,
+        COLLECTION.tile.max(grown + 9.0),
+        grown + COLLECTION.tile - COLLECTION.icon * 1.125,
     )
 }
 
@@ -1014,6 +1117,32 @@ mod tests {
 
     fn names(items: &[Item]) -> Vec<&str> {
         items.iter().map(|item| item.name.as_str()).collect()
+    }
+
+    #[test]
+    fn clean_up_by_lays_the_items_out_once_in_that_order() {
+        let items = [
+            item("a", false, 1, 1),
+            item("b", false, 3, 1),
+            item("c", false, 2, 1),
+        ];
+        let arranged = clean_up_by(CLEAN_UP_BY_SIZE.id, &items, 2);
+        let cell = |name: &str| arranged[name];
+        assert_eq!(
+            (cell("b"), cell("c"), cell("a")),
+            ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0))
+        );
+        assert!(is_clean_up_by(CLEAN_UP_BY_NAME.id) && !is_clean_up_by(SORT_BY_NAME.id));
+    }
+
+    #[test]
+    fn clean_up_needs_every_items_position() {
+        let items = [item("a", false, 1, 1), item("b", false, 1, 1)];
+        let overlapping = Positions::from([("a".into(), (1.0, 0.0)), ("b".into(), (1.2, 0.1))]);
+        let cleaned = clean_up(&items, &overlapping, (112.0, 112.0)).unwrap();
+        assert_eq!((cleaned["a"], cleaned["b"]), ((1.0, 0.0), (2.0, 0.0)));
+        let missing = Positions::from([("a".into(), (1.0, 0.0))]);
+        assert_eq!(clean_up(&items, &missing, (112.0, 112.0)), None);
     }
 
     #[test]

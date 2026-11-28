@@ -70,6 +70,9 @@ pub const AS_GALLERY: Action =
 pub const USE_GROUPS: Action =
     Action::new("use-groups", || tr!("use-groups")).shortcut(keys(CONTROL_COMMAND, '0'));
 pub const SORT_BY: &str = "sort-by";
+pub const SORT_BY_NONE: Action =
+    Action::new("sort-none", || tr!("none")).shortcut(keys(CONTROL_OPTION_COMMAND, '0'));
+pub const SNAP_TO_GRID: Action = Action::new("snap-to-grid", || tr!("snap-to-grid"));
 pub const SORT_BY_NAME: Action =
     Action::new("sort-name", || tr!("name")).shortcut(keys(CONTROL_OPTION_COMMAND, '1'));
 pub const SORT_BY_KIND: Action =
@@ -87,7 +90,7 @@ pub const SORT_BY_TAGS: Action =
     Action::new("sort-tags", || tr!("tags")).shortcut(keys(CONTROL_OPTION_COMMAND, '7'));
 pub const CLEAN_UP: Action = Action::new("clean-up", || tr!("clean-up"));
 pub const CLEAN_UP_BY: &str = "clean-up-by";
-// Clean Up By rearranges a free icon grid once; Fushi's grid is always arranged, so they stay off, as Finder's are while a view is arranged.
+// Clean Up and Clean Up By rearrange a free icon grid (Sort By None) once; they are off while the view is arranged.
 pub const CLEAN_UP_BY_NAME: Action =
     Action::new("clean-up-name", || tr!("name")).shortcut(keys(OPTION_COMMAND, '1'));
 pub const CLEAN_UP_BY_KIND: Action =
@@ -152,7 +155,22 @@ fn labeled(mut item: MenuItem, title: &'static str) -> MenuItem {
     item
 }
 
-fn sort_items() -> Vec<MenuItem> {
+/// View ▸ Sort By: None and Snap to Grid only in icon view, as Finder's (docs/finder-behavior/context-menus.md).
+pub fn sort_items(icons: bool) -> Vec<MenuItem> {
+    let mut items = match icons {
+        true => vec![
+            SORT_BY_NONE.item(true),
+            MenuItem::Separator,
+            SNAP_TO_GRID.item(true),
+            MenuItem::Separator,
+        ],
+        false => Vec::new(),
+    };
+    items.extend(sort_attributes());
+    items
+}
+
+fn sort_attributes() -> Vec<MenuItem> {
     [
         SORT_BY_NAME,
         SORT_BY_KIND,
@@ -328,7 +346,7 @@ pub fn commands() -> Commands {
                     .with_icon(System(Symbol::SquaresBelowRectangle)),
                 separator(),
                 USE_GROUPS.item(false),
-                MenuItem::submenu(tr!("sort-by"), sort_items()).with_id(SORT_BY),
+                MenuItem::submenu(tr!("sort-by"), sort_items(true)).with_id(SORT_BY),
                 CLEAN_UP.item(false),
                 alternate(CLEAN_UP_SELECTION, false),
                 MenuItem::submenu(

@@ -73,6 +73,16 @@ Turning Group By on and back to «Ninguno» left Sort By at «Ninguno» and put 
 | First icon | (243,68): cell center x = 10 + 126/2 = 73 from the scroll area; icon top = 10 + 6 | AX |
 | Cell width | max(112, …): 112 for icons ≤ 64, 126 at 104, 154 at 128 | AX, icon-size table |
 
+### Moving in free placement
+
+Measured on 2026-11-27 in a lab folder at 104 pt icons, from AX item frames.
+
+1. A drag inside the window moves the items by the pointer's offset; nothing snaps and nothing is copied or moved on disk. Icons may overlap: e.txt dropped on f.txt (a plain file) lands on it. A folder still takes the drop.
+2. «Alinear con cuadrícula» (Snap to Grid) moves nothing when chosen. A later drop lands in the nearest cell no icon overlaps: c.txt dropped at (555, 113) went to (621, 226), as the nearer cells were taken.
+3. Sort By «Nombre» arranges the grid; back to «Ninguno», every item returns to its free position. Closing and reopening the window keeps them.
+4. «Alinear» (Clean Up) moves each item to its nearest free cell. Of two overlapping items one stays and the other takes the free cell left of it in the same row.
+5. The positions are kept in grid cells: at 56 pt icons (slider 20) the items kept their cells, gaps included, at the 112 × 104 pitch.
+
 ### Arranged grid (justified)
 
 Measured at 104 pt icons with Sort By «Nombre» (Name), window height 820, widths 600–1400.

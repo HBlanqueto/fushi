@@ -59,6 +59,7 @@ date-added = Date Added
 date-created = Date Created
 clean-up = Clean Up
 clean-up-by = Clean Up By
+snap-to-grid = Snap to Grid
 hide-sidebar = Hide Sidebar
 show-sidebar = Show Sidebar
 show-preview = Show Preview

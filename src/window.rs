@@ -106,6 +106,7 @@ impl Component for FinderWindow {
         let expanded = use_state(HashSet::<PathBuf>::new);
         let content_size = use_state(|| (0.0f32, 0.0f32));
         let grouped = use_state(|| false);
+        let snaps_to_grid = use_state(|| false);
         let sort_order = use_state(|| {
             Some(SortOrder {
                 column: views::NAME,
@@ -252,38 +253,10 @@ impl Component for FinderWindow {
             "folder_views",
             BTreeMap::<PathBuf, views::FolderView>::new(),
         );
-        use_side_effect(move || {
-            let folder = history.read().current().clone();
-            if let Some(view) = folder_views.peek().get(&folder).copied() {
-                let (mut mode, mut sort_order) = (mode, sort_order);
-                let (mut icon_size, mut grouped) = (icon_size, grouped);
-                mode.set_if_modified(view.mode);
-                sort_order.set_if_modified(view.sort_order());
-                icon_size.set_if_modified(view.icon_size);
-                grouped.set_if_modified(view.grouped);
-            }
-        });
-        let view_changed = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
-        use_side_effect(move || {
-            let view = views::FolderView::new(
-                *mode.read(),
-                *sort_order.read(),
-                *icon_size.read(),
-                *grouped.read(),
-            );
-            if !view_changed.replace(true) {
-                return;
-            }
-            let folder = history.peek().current().clone();
-            if folder_views.peek().get(&folder) != Some(&view) {
-                let mut folder_views = folder_views;
-                folder_views.write().insert(folder, view);
-            }
-        });
-        // A folder opens with the view it was left in (views::FolderView); only a change made in it is kept.
-        let folder_views = use_app_storage(
-            "folder_views",
-            BTreeMap::<PathBuf, views::FolderView>::new(),
+        // Free icon positions per folder (Sort By None), by file name; never `.DS_Store` files.
+        let folder_positions = use_app_storage(
+            "folder_positions",
+            BTreeMap::<PathBuf, views::Positions>::new(),
         );
         use_side_effect(move || {
             let folder = history.read().current().clone();
@@ -294,6 +267,8 @@ impl Component for FinderWindow {
                 sort_order.set_if_modified(view.sort_order());
                 icon_size.set_if_modified(view.icon_size);
                 grouped.set_if_modified(view.grouped);
+                let mut snaps_to_grid = snaps_to_grid;
+                snaps_to_grid.set_if_modified(view.snaps_to_grid);
             }
         });
         let view_changed = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
@@ -303,6 +278,7 @@ impl Component for FinderWindow {
                 *sort_order.read(),
                 *icon_size.read(),
                 *grouped.read(),
+                *snaps_to_grid.read(),
             );
             if !view_changed.replace(true) {
                 return;
@@ -611,6 +587,30 @@ impl Component for FinderWindow {
                         _ => !*grouped.peek(),
                     };
                     grouped.set(on);
+                }
+                _ if id == SORT_BY_NONE.id || id == SNAP_TO_GRID.id => {
+                    let (mut sort_order, mut snaps_to_grid) = (sort_order, snaps_to_grid);
+                    sort_order.set(None);
+                    snaps_to_grid.set(id == SNAP_TO_GRID.id);
+                }
+                _ if id == CLEAN_UP.id || views::is_clean_up_by(id) => {
+                    let folder = history.peek().current().clone();
+                    let mut folder_positions = folder_positions;
+                    let stored = folder_positions.peek().get(&folder).cloned();
+                    let listed = items.peek();
+                    let (pitch, columns) =
+                        views::icon_grid(*icon_size.peek(), content_size.peek().0);
+                    let arranged = match id == CLEAN_UP.id {
+                        true => views::clean_up(&listed, &stored.unwrap_or_default(), pitch),
+                        false => Some(views::clean_up_by(id, &listed, columns)),
+                    };
+                    if let Some(arranged) = arranged {
+                        folder_positions
+                            .write()
+                            .entry(folder)
+                            .or_default()
+                            .extend(arranged);
+                    }
                 }
                 _ if views::sort_for(id).is_some() => {
                     let mut sort_order = sort_order;
@@ -1081,6 +1081,17 @@ impl Component for FinderWindow {
         use_menu_enabled(USE_GROUPS.id, true);
         use_menu_checked(USE_GROUPS.id, *grouped.read());
         use_menu_checked(AS_GALLERY.id, *mode.read() == ViewMode::Gallery);
+        let icons = *mode.read() == ViewMode::Icons;
+        let free = icons && sort_order.read().is_none() && !*grouped.read();
+        use_submenu_items(SORT_BY, sort_items(icons));
+        use_menu_checked(SORT_BY_NONE.id, free && !*snaps_to_grid.read());
+        use_menu_checked(SNAP_TO_GRID.id, free && *snaps_to_grid.read());
+        let arrangeable = free && !items.read().is_empty();
+        use_menu_enabled(CLEAN_UP.id, arrangeable);
+        use_menu_enabled(CLEAN_UP_BY, arrangeable);
+        for (action, _) in views::CLEAN_UP_ORDERS {
+            use_menu_enabled(action.id, arrangeable);
+        }
         for (action, order) in views::SORT_MENU {
             use_menu_enabled(action.id, true);
             use_menu_checked(
@@ -1153,6 +1164,27 @@ impl Component for FinderWindow {
             menu
         });
         let searching = !search.read().is_empty();
+        // Sort By None in icon view is Finder's free arrangement; groups and search results stay arranged.
+        let free_arrangement = (*mode.read() == ViewMode::Icons
+            && sort_order.read().is_none()
+            && !*grouped.read()
+            && !searching)
+            .then(|| {
+                let folder = current.clone();
+                views::Arrangement {
+                    positions: folder_positions
+                        .read()
+                        .get(&current)
+                        .cloned()
+                        .unwrap_or_default(),
+                    snaps: *snaps_to_grid.read(),
+                    on_move: Callback::new(move |moved: views::Positions| {
+                        let mut folder_positions = folder_positions;
+                        let mut stored = folder_positions.write();
+                        stored.entry(folder.clone()).or_default().extend(moved);
+                    }),
+                }
+            });
         let content = views::content(
             *mode.read(),
             &items.read(),
@@ -1169,6 +1201,7 @@ impl Component for FinderWindow {
             *grouped.read(),
             open_with_menu,
             Callback::new(move |(sources, folder)| files.drop_into(sources, folder)),
+            free_arrangement,
         );
         // Finder's scope bar stands under the toolbar while a search shows its results.
         let content = match searching {

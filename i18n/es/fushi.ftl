@@ -59,6 +59,7 @@ date-added = Fecha en que se agregó
 date-created = Fecha de creación
 clean-up = Alinear
 clean-up-by = Alinear por
+snap-to-grid = Alinear con cuadrícula
 hide-sidebar = Ocultar barra lateral
 show-sidebar = Mostrar barra lateral
 show-preview = Mostrar vista previa
