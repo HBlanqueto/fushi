@@ -733,6 +733,25 @@ pub fn serve_file_manager(
     file_manager1::serve(on_request).map_err(io::Error::other)
 }
 
+/// The computer's name: machine-info(5)'s pretty name, which hostnamed keeps, else the host name.
+pub fn computer_name() -> String {
+    read_text(Path::new("/etc/machine-info"))
+        .and_then(|text| xdg::pretty_hostname(&text))
+        .unwrap_or_else(|| {
+            let mut name = [0u8; 256];
+            // SAFETY: `name` is writable for the length the call is given.
+            let named = unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) } == 0;
+            let end = name
+                .iter()
+                .position(|&byte| byte == 0)
+                .unwrap_or(name.len());
+            match named {
+                true => String::from_utf8_lossy(&name[..end]).into_owned(),
+                false => String::new(),
+            }
+        })
+}
+
 pub fn display_name(path: &Path) -> String {
     path.file_name().map_or_else(
         || crate::localize::tr!("file-system").to_owned(),

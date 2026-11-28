@@ -180,6 +180,39 @@ fn row(height: f32, x: f32, control: impl IntoElement) -> Rect {
         .child(control)
 }
 
+/// A Finder setting Fushi has no service behind yet (iCloud, a desktop, tabs, Bonjour): drawn disabled in Finder's
+/// place and state, storing nothing, until the feature exists.
+fn unavailable(label: impl Into<Cow<'static, str>>, checked: bool) -> Checkbox {
+    Checkbox::new(label, use_state(|| checked)).disabled(true)
+}
+
+/// `unavailable` with its label wrapped at `width`, as Finder's two-line settings.
+fn unavailable_wrapped(label: &'static str, width: f32, checked: bool) -> HStack {
+    let style = CheckboxStyle::tengen();
+    HStack::new()
+        .spacing(style.label_gap)
+        .cross_align(Alignment::Start)
+        .child(unavailable(label, checked).style(|style| CheckboxStyle {
+            label_position: None,
+            ..style
+        }))
+        .child(
+            rect()
+                .opacity(style.disabled_opacity)
+                .child(Text::new(label).width(Size::px(width))),
+        )
+}
+
+/// The 10-point explanation under a Finder setting.
+fn hint(text: &'static str, width: f32) -> Text {
+    Text::new(text)
+        .style(|_| TextStyle {
+            foreground: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
+            font: FOOTNOTE,
+        })
+        .width(Size::px(width))
+}
+
 #[derive(PartialEq)]
 pub struct SettingsView;
 
@@ -281,8 +314,41 @@ impl Component for General {
         .item(tr!("other-folder"))
         .width(Size::px(284.0));
         pane(377.0, 16.0, 16.0)
+            .child(row(24.0, 30.0, heading(tr!("show-on-desktop"))))
+            .child(row(22.0, 48.0, unavailable(tr!("hard-disks"), false)))
+            .child(row(22.0, 48.0, unavailable(tr!("external-disks"), true)))
+            .child(row(22.0, 48.0, unavailable(tr!("cds-dvds-ipods"), true)))
+            .child(row(
+                39.5,
+                48.0,
+                unavailable(tr!("connected-servers"), false),
+            ))
             .child(row(24.5, 30.0, heading(tr!("new-windows-show"))))
-            .child(row(24.0, 48.0, popup))
+            .child(row(52.8, 48.0, popup))
+            .child(row(
+                45.0,
+                30.0,
+                unavailable_wrapped(tr!("sync-desktop-documents"), 210.0, false),
+            ))
+            .child(row(
+                47.1,
+                48.5,
+                hint(tr!("sync-desktop-documents-hint"), 283.0),
+            ))
+            .child(row(
+                51.0,
+                30.0,
+                unavailable_wrapped(tr!("open-folders-in-tabs"), 229.0, true),
+            ))
+            .child(row(
+                57.0,
+                30.0,
+                VStack::new()
+                    .spacing(1.0)
+                    .cross_align(Alignment::Start)
+                    .child(unavailable(tr!("suggest-file-names"), true))
+                    .child(row(39.0, 21.0, hint(tr!("suggest-file-names-hint"), 281.0))),
+            ))
     }
 }
 
@@ -290,7 +356,14 @@ const POPUP_ICON: f32 = 16.0;
 
 fn tags_pane() -> VStack {
     let hidden = use_app_storage("hidden_tags", Vec::<String>::new());
-    let names = COLORS.iter().map(|color| color.name()).collect();
+    // Finder's tags beyond the colors (TG_DEFAULT_1–3): listed disabled, as Fushi keeps no tags of its own yet.
+    let user_tags =
+        [tr!("tag-work"), tr!("tag-home-place"), tr!("tag-important")].map(str::to_owned);
+    let names = COLORS
+        .iter()
+        .map(|color| color.name())
+        .chain(user_tags.iter().cloned())
+        .collect();
     let table = List::new(tr!("show-tags-in-sidebar"), names)
         .style(|_| TableStyle {
             row_height: 20.0,
@@ -298,16 +371,148 @@ fn tags_pane() -> VStack {
             alternate_row_background: TableStyle::tengen().alternate_row_background,
             ..TableStyle::bordered_list()
         })
-        .row(move |index| TagRow {
-            color: COLORS[index],
-            hidden,
+        .row(move |index| -> Element {
+            match COLORS.get(index) {
+                Some(&color) => TagRow { color, hidden }.into_element(),
+                None => UserTagRow(user_tags[index - COLORS.len()].clone()).into_element(),
+            }
         })
         .scroll_bar(false)
         .width(Size::px(337.0))
         .height(Size::px(251.0));
+    let off = |symbol| {
+        rect()
+            .width(Size::px(24.0))
+            .height(Size::px(24.0))
+            .center()
+            .child(Image::system(symbol).size(12.0))
+    };
+    let add_remove = HStack::new()
+        .width(Size::px(48.0))
+        .height(Size::px(24.0))
+        .cross_align(Alignment::Center)
+        .corner_radius(6.0)
+        .background_style(ShapeStyle::Role(Role::SystemFill))
+        .opacity(CheckboxStyle::tengen().disabled_opacity)
+        .child(off(Symbol::Plus))
+        .child(
+            rect()
+                .width(Size::px(1.0))
+                .height(Size::px(14.0))
+                .background_style(ShapeStyle::Role(Role::SegmentDivider)),
+        )
+        .child(off(Symbol::Minus));
+    let dots = COLORS.iter().fold(
+        HStack::new()
+            .spacing(17.8)
+            .padding(Gaps::new(0.0, 0.0, 0.0, 25.0)),
+        |dots, tag| {
+            dots.child(
+                rect()
+                    .width(Size::px(14.0))
+                    .height(Size::px(14.0))
+                    .corner_radius(7.0)
+                    .background(color(tag.rgba())),
+            )
+        },
+    );
+    let secondary = |text: &'static str, font: Font| {
+        Text::new(text).style(move |_| TextStyle {
+            foreground: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
+            font,
+        })
+    };
+    // Finder's favorites box: a 1-point separator-colored frame around the window's background.
+    let favorites = rect()
+        .width(Size::px(255.0))
+        .height(Size::px(70.0))
+        .padding(Gaps::new_all(1.0))
+        .corner_radius(6.0)
+        .background_style(ShapeStyle::Role(Role::Separator))
+        .opacity(CheckboxStyle::tengen().disabled_opacity)
+        .child(
+            VStack::new()
+                .width(Size::fill())
+                .height(Size::fill())
+                .padding(Gaps::new(4.0, 0.0, 0.0, 0.0))
+                .spacing(0.0)
+                .cross_align(Alignment::Start)
+                .corner_radius(5.0)
+                .background_style(ShapeStyle::Role(Role::WindowBackground))
+                .child(row(23.0, 20.0, secondary(tr!("edit-tags"), BODY)))
+                .child(rect().height(Size::px(19.0)).child(dots))
+                .child(
+                    rect()
+                        .width(Size::fill())
+                        .cross_align(Alignment::Center)
+                        .child(secondary(tr!("favorite-tags"), SUBHEADLINE)),
+                ),
+        );
+    let tint = HStack::new()
+        .width(Size::px(336.0))
+        .height(Size::px(36.0))
+        .padding(Gaps::new(0.0, 16.0, 0.0, 7.0))
+        .cross_align(Alignment::Center)
+        .corner_radius(12.0)
+        .background_style(ShapeStyle::Role(Role::SystemFill))
+        .child(
+            rect()
+                .width(Size::flex(1.0))
+                .opacity(CheckboxStyle::tengen().disabled_opacity)
+                .child(Text::new(tr!("tint-folders"))),
+        )
+        .child(
+            Switch::new(tr!("tint-folders"), use_state(|| true))
+                .style(|style| SwitchStyle {
+                    label_position: None,
+                    ..style
+                })
+                .disabled(true),
+        );
     pane(377.0, 19.0, 20.0)
         .child(row(19.0, 27.0, heading(tr!("show-tags-in-sidebar"))))
-        .child(row(251.0, 20.0, table))
+        .child(row(259.0, 20.0, table))
+        .child(row(34.0, 20.0, add_remove))
+        .child(row(
+            50.0,
+            27.0,
+            Text::new(tr!("favorite-tags-hint"))
+                .font(SUBHEADLINE)
+                .width(Size::px(289.0)),
+        ))
+        .child(row(80.0, 61.0, favorites))
+        .child(row(36.0, 20.0, tint))
+}
+
+/// A tag Fushi cannot keep yet: Finder's colorless ring, its name and a disabled mixed checkbox, as Finder shows it.
+#[derive(PartialEq)]
+struct UserTagRow(String);
+
+impl Component for UserTagRow {
+    fn render(&self) -> impl IntoElement {
+        HStack::new()
+            .width(Size::fill())
+            .padding(Gaps::new(0.0, 16.0, 0.0, 14.0))
+            .spacing(8.0)
+            .cross_align(Alignment::Center)
+            .child(
+                Image::system(Symbol::Circle)
+                    .style(|style| ImageStyle {
+                        foreground: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
+                        ..style
+                    })
+                    .size(TAG_DOT),
+            )
+            .child(Text::new(self.0.clone()).width(Size::flex(1.0)))
+            .child(
+                unavailable(self.0.clone(), true)
+                    .mixed(true)
+                    .style(|style| CheckboxStyle {
+                        label_position: None,
+                        ..style
+                    }),
+            )
+    }
 }
 
 /// A tag of the Tags pane: its color dot, its name and, at the end, whether the sidebar lists it.
@@ -357,9 +562,9 @@ const TAG_DOT: f32 = 12.0;
 
 fn sidebar_pane() -> VStack {
     let d = Preferences::default();
-    let home = window::home();
+    let computer = use_hook(platform::computer_name);
     let item = |label: Cow<'static, str>, symbol: Symbol, key, default| {
-        checkbox(label, key, default).symbol(symbol)
+        checkbox(label, key, default).symbol(symbol).into_element()
     };
     let place = |kind: PlaceKind, key, default| {
         item(
@@ -369,98 +574,121 @@ fn sidebar_pane() -> VStack {
             default,
         )
     };
-    let rows = [(
-        32.0,
-        item(
-            tr!("recents").into(),
-            Symbol::Clock,
-            "sidebar_recents",
-            d.sidebar_recents,
+    let off = |label: Cow<'static, str>, symbol: Symbol, checked: bool| {
+        unavailable(label, checked).symbol(symbol)
+    };
+    // Rows 28 apart, the last of a group 32 above the next header, which sits 23 above its first row.
+    let group = |header: Option<&'static str>, rows: Vec<Element>, last: f32| {
+        let count = rows.len();
+        header
+            .map(|title| row(23.0, SIDEBAR_X - 1.0, section_header(title)))
+            .into_iter()
+            .chain(rows.into_iter().enumerate().map(move |(index, control)| {
+                row(
+                    if index + 1 == count { last } else { 28.0 },
+                    SIDEBAR_X,
+                    control,
+                )
+            }))
+            .collect::<Vec<_>>()
+    };
+    let rows = [
+        group(
+            None,
+            vec![
+                item(
+                    tr!("recents").into(),
+                    Symbol::Clock,
+                    "sidebar_recents",
+                    d.sidebar_recents,
+                ),
+                off(tr!("shared").into(), Symbol::Person, false).into_element(),
+            ],
+            32.0,
         ),
-    )]
-    .into_iter()
-    .map(|(height, control)| row(height, SIDEBAR_X, control))
-    .chain([row(23.0, SIDEBAR_X - 1.0, section_header(tr!("favorites")))])
-    .chain(
-        [
-            place(
-                PlaceKind::Applications,
-                "sidebar_applications",
-                d.sidebar_applications,
-            ),
-            place(PlaceKind::Desktop, "sidebar_desktop", d.sidebar_desktop),
-            place(
-                PlaceKind::Documents,
-                "sidebar_documents",
-                d.sidebar_documents,
-            ),
-            place(
-                PlaceKind::Downloads,
-                "sidebar_downloads",
-                d.sidebar_downloads,
-            ),
-            place(PlaceKind::Movies, "sidebar_movies", d.sidebar_movies),
-            place(PlaceKind::Music, "sidebar_music", d.sidebar_music),
-            place(PlaceKind::Pictures, "sidebar_pictures", d.sidebar_pictures),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, control)| row(if index == 6 { 32.0 } else { 28.0 }, SIDEBAR_X, control)),
-    )
-    .chain([row(23.0, SIDEBAR_X - 1.0, section_header(tr!("locations")))])
-    .chain(
-        [
-            item(
-                platform::display_name(&home).into(),
-                Symbol::House,
-                "sidebar_home",
-                d.sidebar_home,
-            ),
-            item(
-                tr!("hard-disks").into(),
-                Symbol::InternalDrive,
-                "sidebar_computer",
-                d.sidebar_computer,
-            ),
-            item(
-                tr!("external-disks").into(),
-                Symbol::ExternalDrive,
-                "sidebar_external_disks",
-                d.sidebar_external_disks,
-            ),
-            item(
-                tr!("connected-servers").into(),
-                Symbol::Display,
-                "sidebar_connected_servers",
-                d.sidebar_connected_servers,
-            ),
-            item(
-                tr!("trash").into(),
-                Symbol::Trash,
-                "sidebar_trash",
-                d.sidebar_trash,
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, control)| row(if index == 4 { 32.0 } else { 28.0 }, SIDEBAR_X, control)),
-    )
-    .chain([
-        row(23.0, SIDEBAR_X - 1.0, section_header(tr!("tags"))),
-        row(
-            16.0,
-            SIDEBAR_X,
-            item(
+        group(
+            Some(tr!("favorites")),
+            vec![
+                place(
+                    PlaceKind::Applications,
+                    "sidebar_applications",
+                    d.sidebar_applications,
+                ),
+                place(PlaceKind::Desktop, "sidebar_desktop", d.sidebar_desktop),
+                place(
+                    PlaceKind::Documents,
+                    "sidebar_documents",
+                    d.sidebar_documents,
+                ),
+                place(
+                    PlaceKind::Downloads,
+                    "sidebar_downloads",
+                    d.sidebar_downloads,
+                ),
+                place(PlaceKind::Movies, "sidebar_movies", d.sidebar_movies),
+                place(PlaceKind::Music, "sidebar_music", d.sidebar_music),
+                place(PlaceKind::Pictures, "sidebar_pictures", d.sidebar_pictures),
+            ],
+            32.0,
+        ),
+        group(
+            Some(tr!("locations")),
+            vec![
+                off(tr!("icloud-drive").into(), Symbol::ICloud, true).into_element(),
+                off(tr!("cloud-storage").into(), Symbol::ICloud, true)
+                    .mixed(true)
+                    .into_element(),
+                item(
+                    platform::display_name(&window::home()).into(),
+                    Symbol::House,
+                    "sidebar_home",
+                    d.sidebar_home,
+                ),
+                off(computer.into(), Symbol::DesktopComputer, false).into_element(),
+                item(
+                    tr!("hard-disks").into(),
+                    Symbol::InternalDrive,
+                    "sidebar_computer",
+                    d.sidebar_computer,
+                ),
+                item(
+                    tr!("external-disks").into(),
+                    Symbol::ExternalDrive,
+                    "sidebar_external_disks",
+                    d.sidebar_external_disks,
+                ),
+                off(tr!("cds-dvds-ios").into(), Symbol::Circle, true).into_element(),
+                off(tr!("airdrop").into(), Symbol::Wifi, false).into_element(),
+                off(tr!("bonjour-computers").into(), Symbol::Network, true).into_element(),
+                item(
+                    tr!("connected-servers").into(),
+                    Symbol::Display,
+                    "sidebar_connected_servers",
+                    d.sidebar_connected_servers,
+                ),
+                item(
+                    tr!("trash").into(),
+                    Symbol::Trash,
+                    "sidebar_trash",
+                    d.sidebar_trash,
+                ),
+            ],
+            32.0,
+        ),
+        group(
+            Some(tr!("tags")),
+            vec![item(
                 tr!("recent-tags").into(),
                 Symbol::Tag,
                 "sidebar_recent_tags",
                 d.sidebar_recent_tags,
-            ),
+            )],
+            16.0,
         ),
-    ]);
+    ];
     pane(391.0, 19.0, 32.0)
         .child(row(32.0, 27.0, heading(tr!("show-in-sidebar"))))
-        .children(rows.map(IntoElement::into_element))
+        .children(rows.into_iter().flatten().map(IntoElement::into_element))
 }
 
 const SIDEBAR_X: f32 = 41.0;
@@ -477,11 +705,21 @@ fn advanced_pane() -> VStack {
         .child(row(
             26.0,
             28.0,
+            unavailable(tr!("show-all-extensions"), false),
+        ))
+        .child(row(
+            26.0,
+            28.0,
             checkbox(
                 tr!("warn-before-changing-extension"),
                 "warn_before_changing_extension",
                 d.warn_before_changing_extension,
             ),
+        ))
+        .child(row(
+            26.0,
+            28.0,
+            unavailable(tr!("warn-before-removing-from-icloud"), true),
         ))
         .child(row(
             26.0,
@@ -503,7 +741,7 @@ fn advanced_pane() -> VStack {
         ))
         .child(row(26.0, 27.0, heading(tr!("keep-folders-on-top"))))
         .child(row(
-            34.0,
+            26.0,
             50.0,
             checkbox(
                 tr!("in-windows-sorting-by-name"),
@@ -511,6 +749,7 @@ fn advanced_pane() -> VStack {
                 d.folders_on_top,
             ),
         ))
+        .child(row(34.0, 50.0, unavailable(tr!("on-desktop"), false)))
         .child(row(24.0, 27.0, heading(tr!("when-performing-search"))))
         .child(row(26.0, 50.0, search))
 }

@@ -56,6 +56,15 @@ pub fn open(path: &Path) {
     }
 }
 
+/// The Mac's name as Sharing settings set it, which Finder's computer row shows.
+pub fn computer_name() -> String {
+    Command::new("scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .unwrap_or_default()
+}
+
 /// The name Finder shows: localized for the system folders, "Macintosh HD" for `/`.
 pub fn display_name(path: &Path) -> String {
     let Some(path) = path.to_str() else {

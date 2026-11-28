@@ -167,9 +167,32 @@ pub fn entity(reference: &quick_xml::events::BytesRef) -> Option<String> {
     }
 }
 
+/// `PRETTY_HOSTNAME` of a machine-info(5) file, its shell quotes removed: the name hostnamed shows; none when unset.
+pub fn pretty_hostname(contents: &str) -> Option<String> {
+    let value = contents
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("PRETTY_HOSTNAME="))?;
+    let unquoted = ['"', '\'']
+        .iter()
+        .find_map(|&quote| value.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(value);
+    (!unquoted.is_empty()).then(|| unquoted.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pretty_hostname_reads_the_quoted_or_bare_name() {
+        let file = "# hostnamed\nICON_NAME=computer-laptop\nPRETTY_HOSTNAME=\"Ana's Laptop\"\n";
+        assert_eq!(pretty_hostname(file), Some("Ana's Laptop".to_owned()));
+        assert_eq!(
+            pretty_hostname("PRETTY_HOSTNAME=box"),
+            Some("box".to_owned())
+        );
+        assert_eq!(pretty_hostname("PRETTY_HOSTNAME=\"\"\nCHASSIS=vm"), None);
+    }
 
     #[test]
     fn reads_home_relative_and_absolute_dirs_and_skips_disabled_ones() {
