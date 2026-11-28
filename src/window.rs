@@ -21,6 +21,7 @@ use bk::views::navigation::History;
 use bk::views::table::SortOrder;
 use torin::prelude::{Content, Direction};
 
+use crate::batch_rename;
 use crate::folder::{self, Item};
 use crate::go_to;
 use crate::info::{self, Info, Inspector, Summary};
@@ -461,6 +462,8 @@ impl Component for FinderWindow {
         });
         let open_window = use_open_window();
         let go_to_shown = use_state(|| false);
+        let rename_shown = use_state(|| false);
+        let rename_items = use_state(Vec::<PathBuf>::new);
         let go_to_text = use_state(String::new);
         let go_to_row = use_state(|| None::<usize>);
         let go_to_recents = use_app_storage("go_to_folder", Vec::<PathBuf>::new());
@@ -632,6 +635,11 @@ impl Component for FinderWindow {
                 }
                 _ if id == NEW_FOLDER.id => files.new_folder(),
                 _ if id == NEW_FOLDER_WITH_SELECTION.id => files.new_folder_with_selection(),
+                _ if id == RENAME.id && files.selected().len() > 1 => {
+                    let (mut items, mut shown) = (rename_items, rename_shown);
+                    items.set(files.selected());
+                    shown.set(true);
+                }
                 _ if id == RENAME.id => files.start_renaming(),
                 _ if id == DUPLICATE.id => files.duplicate(),
                 _ if id == MAKE_ALIAS.id => files.make_alias(),
@@ -860,12 +868,18 @@ impl Component for FinderWindow {
                 tr!("new-folder-with-selection").to_owned()
             },
         );
+        // One item renames in place; several open Finder's Rename window, which the gallery also allows.
+        let chosen = selection.read().len();
         use_menu_enabled(
             RENAME.id,
-            !editing
-                && !in_trash
-                && selection.read().len() == 1
-                && *mode.read() != ViewMode::Gallery,
+            !editing && !in_trash && (chosen > 1 || chosen == 1 && *mode.read() != ViewMode::Gallery),
+        );
+        use_menu_label(
+            RENAME.id,
+            match chosen {
+                0 | 1 => RENAME.title().to_owned(),
+                count => tr!("batch-rename-items", count = count),
+            },
         );
         use_menu_enabled(DUPLICATE.id, writable);
         use_menu_enabled(GO_TO_FOLDER.id, true);
@@ -1204,6 +1218,19 @@ impl Component for FinderWindow {
                     .sidebar_visible(*sidebar_shown.read() && *toolbar_shown.read()),
             )
             .on_open_url(opened)
+            .sheet(rename_shown, move || batch_rename::RenamePanel {
+                items: rename_items.read().clone(),
+                rename: Callback::new(move |planned| {
+                    let mut shown = rename_shown;
+                    shown.set(false);
+                    files.rename_all(planned);
+                }),
+                close: Callback::new(move |()| {
+                    let mut shown = rename_shown;
+                    shown.set(false);
+                }),
+            }
+            .into_element())
             .sheet(go_to_shown, {
                 let (home, current) = (home.clone(), current.clone());
                 move || {
@@ -1968,6 +1995,39 @@ impl Files {
             error,
         );
         self.edit_name(&folder);
+    }
+
+    /// The Rename window's names, in turn, as one Undo step; a refused or taken name stops it there.
+    fn rename_all(self, planned: Vec<(PathBuf, String)>) {
+        let name = planned
+            .first()
+            .map(|(path, _)| platform::display_name(path))
+            .unwrap_or_default();
+        let mut error = None;
+        let changes: Vec<Change> = planned
+            .iter()
+            .filter(|(from, name)| from.file_name().is_some_and(|old| old.to_string_lossy() != name.as_str()))
+            .map_while(|(from, name)| {
+                let to = from.with_file_name(name);
+                let renamed = match name.is_empty() || ops::refusal(name).is_some() {
+                    true => Err(io::ErrorKind::InvalidInput.into()),
+                    false => ops::rename_item(from, &to),
+                };
+                renamed
+                    .map(|()| Change::Moved(from.clone(), to))
+                    .map_err(|failed| error = Some((tr!("rename-failed").to_owned(), failed)))
+                    .ok()
+            })
+            .collect();
+        self.finish(
+            Step {
+                action: "rename",
+                name,
+                count: changes.len(),
+                changes,
+            },
+            error,
+        );
     }
 
     fn duplicate(self) {

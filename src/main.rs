@@ -1,4 +1,5 @@
 mod bars;
+mod batch_rename;
 mod folder;
 mod format;
 mod go_to;
