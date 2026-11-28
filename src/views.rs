@@ -7,13 +7,14 @@ use std::time::SystemTime;
 
 use bk::app::{Action, COPY};
 use bk::drag::DragPayload;
+use bk::media::Material;
 use bk::menu::MenuItem;
 use bk::prelude::*;
 use bk::views::collection::{CollectionView, FieldEditor, select, type_select, type_select_prefix};
 use bk::views::table::{DisclosureTableRow, SortOrder, Table, TruncationMode};
 use bk::views::tree::{Browser, TreeNode};
 use serde::{Deserialize, Serialize};
-use torin::prelude::Gaps;
+use torin::prelude::{Gaps, Position};
 
 use crate::folder::{self, Item};
 use crate::localize::tr;
@@ -233,21 +234,49 @@ pub fn preview_pane(
     selection: State<Vec<usize>>,
     mode: ViewMode,
     shown: bool,
+    bottom_bar: f32,
 ) -> Option<Element> {
     let item = selection
         .read()
         .last()
         .and_then(|&index| items.get(index).cloned());
+    // AppKit draws the pocket's line in the point above the bars, so the strip takes it too.
+    let strip = if bottom_bar > 0.0 {
+        bottom_bar + 1.0
+    } else {
+        0.0
+    };
     (shown && mode != ViewMode::Columns).then(|| {
         // The pane scrolls under the toolbar as the views do; the bottom bar stops at its edge.
         HStack::new()
             .height(Size::fill())
             .child(Divider::new().width(Size::px(1.0)).height(Size::fill()))
             .child(
-                ScrollView::new()
+                rect()
                     .width(Size::px(PREVIEW_PANE_WIDTH))
                     .height(Size::fill())
-                    .maybe_child(item.map(|item| preview(&item).into_element())),
+                    .child(
+                        ScrollView::new().expanded().child(
+                            rect()
+                                .width(Size::fill())
+                                .padding(Gaps::new(0.0, 0.0, strip, 0.0))
+                                .maybe_child(item.map(|item| preview(&item).into_element())),
+                        ),
+                    )
+                    // AppKit's scroll pocket under the path bar spans the window, but Finder's stops at
+                    // the pane: a chrome of the kit's own, above the pocket, covers the pane's strip.
+                    .child(
+                        rect()
+                            .position(Position::new_absolute().left(0.0).bottom(0.0))
+                            .width(Size::fill())
+                            .height(Size::px(strip))
+                            .child(Material::new(0.0))
+                            .child(
+                                rect()
+                                    .expanded()
+                                    .background_style(ShapeStyle::Role(Role::WindowBackground)),
+                            ),
+                    ),
             )
             .into_element()
     })

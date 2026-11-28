@@ -114,6 +114,7 @@ impl Component for FinderWindow {
         });
         let sidebar_shown = use_state(|| true);
         let preview_shown = use_state(|| false);
+        let bottom_bar = use_state(|| 0.0f32);
         let path_bar_shown = use_state(|| true);
         let status_bar_shown = use_state(|| false);
         let toolbar_shown = use_state(|| true);
@@ -1128,6 +1129,7 @@ impl Component for FinderWindow {
             selection,
             *mode.read(),
             *preview_shown.read(),
+            *bottom_bar.read(),
         );
         let detail = rect()
             .width(Size::fill())
@@ -1178,6 +1180,11 @@ impl Component for FinderWindow {
                                 .safe_area_bar(
                                     VerticalEdge::Bottom,
                                     VStack::new()
+                                        // The preview pane covers the system's pocket under these bars.
+                                        .on_sized(move |event: Event<SizedEventData>| {
+                                            let mut bottom_bar = bottom_bar;
+                                            bottom_bar.set_if_modified(event.area.height());
+                                        })
                                         .maybe_child(
                                             path_bar_shown
                                                 .read()
