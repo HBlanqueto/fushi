@@ -98,9 +98,9 @@ pub fn sidebar(
         .collect();
     let drives = mounted.into_iter().map(|(volume, path)| {
         let on_eject = on_eject.clone();
-        let symbol = match (volume.ejectable, volume.id.is_empty()) {
-            (true, _) => Symbol::ExternalDrive,
-            (false, true) => Symbol::Network,
+        let symbol = match (volume.id.is_empty(), volume.ejectable) {
+            (true, _) => Symbol::Network,
+            (false, true) => Symbol::ExternalDrive,
             (false, false) => Symbol::InternalDrive,
         };
         let row = SidebarItem::new(volume.name.clone())

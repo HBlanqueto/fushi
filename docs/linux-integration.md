@@ -62,7 +62,7 @@ specs.
 | 6 | Reveal in Fushi | `org.freedesktop.FileManager1` | Served by Nautilus, Dolphin, Thunar; COSMIC spawns itself | Serve it on `zbus`; ship its D-Bus service file | Client yes, server no |
 | 7 | Copy, move, rename, duplicate, new folder, compress, undo, live updates | syscalls; clipboard MIME conventions; FileTransfer portal; inotify | GIO jobs, autoar, one undo step / KIO jobs, Ark, undo stack / own jobs, `zip`, notify | `std` + `renameat2` + xattr copy; ZIP with `flate2`; command undo; one inotify watch per open folder | Yes: clipboard types, FileTransfer, command undo |
 | 8 | Tags, comments | `user.xdg.tags` (KDE), `user.xdg.comment` | Stars in a TinySPARQL DB / KFileMetaData xattrs / none | Tags in `user.xdg.tags`; colors in Fushi's config | No |
-| 9 | Search | LocalSearch (`Tracker3.Endpoint`); Baloo (no D-Bus query) | LocalSearch + walk / Baloo / parallel walk | Walk first; LocalSearch later | No |
+| 9 | Search | LocalSearch (`Tracker3.Endpoint`); Baloo (no D-Bus query) | LocalSearch + walk / Baloo / parallel walk | LocalSearch for names and contents, then a walk of names | No |
 | 10 | Get Info | `statx`, `chmod`, `chown`, POSIX ACL xattrs, `statvfs` | No ACLs / ACL editor | `std` + `nix`; ACL shown, not edited | No |
 | 11 | Connect to Server | GVfs, reachable only through GIO | GIO / KIO workers / GIO | v1: omit, show existing mounts; v2: `gio mount` | No |
 | 12 | AirDrop, iCloud, Share | none; Email portal | none | Omit AirDrop and iCloud; Share is Email + Copy | Yes: Email portal |
@@ -122,6 +122,11 @@ specs.
   merges both and hands the list over again after each mount change (`poll` on
   mountinfo) and each disk UDisks2 adds or removes; it mounts a disk whose
   `HintAuto` asks for it, as a desktop without GVfs must.
+- **Connected servers.** A mount that only mountinfo lists (sshfs, NFS, CIFS,
+  the GVfs FUSE folders) is a connected server with an eject button.
+  `platform::eject` unmounts it with `fusermount3 -u` ([fusermount3]), then
+  `umount` for a mount `fstab` marks `user` ([umount.8]); `-z` and `-l` force
+  it after the busy alert.
 - **Reference FMs.** Nautilus reads volumes through GIO's volume monitors,
   which GVfs implements ([gvfs]); COSMIC calls `gio::VolumeMonitor`
   ([C-gvfs]); Dolphin uses Solid inside KIO's places model ([K-places]).
@@ -580,13 +585,13 @@ in-process ([baloo-searchstore]). Fushi cannot use it without KDE's library.
   Mac"). It matches names case-insensitively, skips dot entries, stays on one
   device, and streams results.
 - **Today.** `platform::search` (`src/platform/search.rs`) asks LocalSearch's
-  `Endpoint.Query` first when it runs, then walks for what the index left out,
-  as Nautilus pairs its LocalSearch and simple engines; macOS asks Spotlight
-  (`mdfind -name`). The window shows the results of the typed text for This Mac
-  in place of the folder; scopes and tokens are not built.
-- **v2.** When `org.freedesktop.Tracker3.Miner.Files` has an owner or is
-  activatable, Fushi sends the `Query` over `zbus` with a pipe for content
-  search. The row parser is about 40 lines with a test.
+  `Endpoint.Query` first when `org.freedesktop.Tracker3.Miner.Files` runs, then
+  walks for what the index left out, as Nautilus pairs its LocalSearch and
+  simple engines. The query matches names, and contents through `fts:match`;
+  `search::fts_terms` turns each typed word into a prefix term, so no FTS
+  operator reaches the index. macOS asks Spotlight (`mdfind -onlyin`, names and
+  contents). The window shows the results of the typed text for This Mac in
+  place of the folder; scopes and tokens are not built.
 
 ## 10. Get Info
 
@@ -918,6 +923,8 @@ BK's "Who provides what" table ([BK-platform]).
 <!-- Kernel, libc, Rust -->
 [inotify.7]: https://man7.org/linux/man-pages/man7/inotify.7.html
 [mountinfo]: https://man7.org/linux/man-pages/man5/proc_pid_mountinfo.5.html
+[fusermount3]: https://man7.org/linux/man-pages/man1/fusermount3.1.html
+[umount.8]: https://man7.org/linux/man-pages/man8/umount.8.html
 [xattr.7]: https://man7.org/linux/man-pages/man7/xattr.7.html
 [getxattr]: https://man7.org/linux/man-pages/man2/getxattr.2.html
 [acl.5]: https://man7.org/linux/man-pages/man5/acl.5.html

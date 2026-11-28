@@ -53,6 +53,18 @@ pub fn walk(
     }
 }
 
+/// The typed text as full-text terms LocalSearch's `fts:match` takes: each run of letters and digits becomes a
+/// prefix term (`report*`), so FTS operators, quotes and punctuation in the text cannot change the match. None when
+/// the text has no word.
+pub fn fts_terms(query: &str) -> Option<String> {
+    let terms: Vec<String> = query
+        .split(|char: char| !char.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(|word| format!("{}*", word.to_lowercase()))
+        .collect();
+    (!terms.is_empty()).then(|| terms.join(" "))
+}
+
 /// The first column of each row of a TinySPARQL cursor stream, as `org.freedesktop.Tracker3.Endpoint.Query` writes it:
 /// per row an `i32` column count, the columns' types, each column's end offset, then the NUL-ended strings, all in
 /// host byte order (tinysparql `tracker-endpoint-dbus.c`).
@@ -120,6 +132,20 @@ mod tests {
         });
         assert!(nothing.is_empty());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn fts_terms_keeps_only_words_as_prefix_terms() {
+        assert_eq!(
+            fts_terms("Tax report-2024!").as_deref(),
+            Some("tax* report* 2024*")
+        );
+        assert_eq!(
+            fts_terms("\"x\" OR NEAR(y)").as_deref(),
+            Some("x* or* near* y*")
+        );
+        assert_eq!(fts_terms("año").as_deref(), Some("año*"));
+        assert_eq!(fts_terms(" -* "), None);
     }
 
     #[test]

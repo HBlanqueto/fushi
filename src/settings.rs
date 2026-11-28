@@ -105,13 +105,13 @@ impl Preferences {
         }
     }
 
-    /// A volume row of the sidebar's Locations: ejectable ones are external disks, mounts UDisks2 does not manage are
-    /// servers (sshfs, NFS, SMB), the others internal disks; the startup disk is the Computer place's row.
+    /// A volume row of the sidebar's Locations: mounts UDisks2 does not manage are servers (sshfs, NFS, SMB), ejectable
+    /// disks are external ones, the others internal disks; the startup disk is the Computer place's row.
     pub fn shows_volume(&self, volume: &Volume) -> bool {
-        match (volume.ejectable, volume.id.is_empty()) {
+        match (volume.id.is_empty(), volume.ejectable) {
             _ if volume.path.as_deref() == Some(Path::new("/")) => false,
-            (true, _) => self.sidebar_external_disks,
-            (false, true) => self.sidebar_connected_servers,
+            (true, _) => self.sidebar_connected_servers,
+            (false, true) => self.sidebar_external_disks,
             (false, false) => self.sidebar_computer,
         }
     }
@@ -778,6 +778,7 @@ mod tests {
         assert!(!preferences.shows_volume(&volume("/media/usb", true, "/dev/sdb1")));
         assert!(preferences.shows_volume(&volume("/mnt/data", false, "/dev/sda3")));
         assert!(preferences.shows_volume(&volume("/home/ana/remote", false, "")));
+        assert!(preferences.shows_volume(&volume("/home/ana/sshfs", true, "")));
     }
 
     #[test]

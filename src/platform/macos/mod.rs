@@ -267,8 +267,8 @@ impl Drop for Search {
     }
 }
 
-/// Finds what under `scope` (home for This Mac) has `query` in its name, through Spotlight (`mdfind -name`): `found`
-/// gets each batch, then an empty one with `true` when the search ends.
+/// Finds what under `scope` (home for This Mac) matches `query` in its name or contents, through Spotlight
+/// (`mdfind`), as a Finder search does: `found` gets each batch, then an empty one with `true` when the search ends.
 pub fn search(
     query: String,
     scope: PathBuf,
@@ -277,7 +277,6 @@ pub fn search(
     let child = Command::new("mdfind")
         .arg("-onlyin")
         .arg(&scope)
-        .arg("-name")
         .arg(&query)
         .stdout(std::process::Stdio::piped())
         .spawn();

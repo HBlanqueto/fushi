@@ -553,9 +553,10 @@ fn accessible(path: &Path) -> bool {
 /// `/proc/self/mountinfo` (network shares, FUSE mounts in home). It calls D-Bus: run it off the UI thread.
 pub fn volumes() -> Vec<Volume> {
     let home = home();
-    // shortcut: the user name comes from $USER or $LOGNAME, which login sets; upgrade to getpwuid_r if a session lacks both.
-    let user = env::var("USER")
-        .or_else(|_| env::var("LOGNAME"))
+    let user = nix::unistd::User::from_uid(nix::unistd::getuid())
+        .ok()
+        .flatten()
+        .map(|user| user.name)
         .unwrap_or_default();
     // SAFETY: getuid has no preconditions and cannot fail.
     let is_root = unsafe { libc::getuid() } == 0;
@@ -582,7 +583,7 @@ pub fn volumes() -> Vec<Volume> {
             found.push(Volume {
                 name: display_name(&mount.path),
                 path: Some(mount.path.clone()),
-                ejectable: false,
+                ejectable: true,
                 id: String::new(),
             });
         }
@@ -590,12 +591,30 @@ pub fn volumes() -> Vec<Volume> {
     found
 }
 
-// shortcut: only UDisks2 volumes eject; mounts it does not manage (sshfs, NFS) need fusermount3 -u or umount, added when the sidebar shows them.
 /// Unmounts the volume's drive and powers it off or ejects it; `force` unmounts busy file systems too. A busy file
-/// system fails with `ResourceBusy` (UDisks2's `DeviceBusy`).
+/// system fails with `ResourceBusy` (UDisks2's `DeviceBusy`). A share UDisks2 does not manage (sshfs, NFS, CIFS)
+/// is unmounted as its owner may: `fusermount3 -u` for FUSE, else `umount`; `force` makes it lazy (`-z`, `-l`).
 pub fn eject(volume: &Volume, force: bool) -> io::Result<()> {
     if volume.id.is_empty() {
-        return Err(io::ErrorKind::Unsupported.into());
+        let path = volume.path.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        let run = |program: &str, flags: &[&str]| -> io::Result<()> {
+            let output = Command::new(program).args(flags).arg(path).output()?;
+            let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            match output.status.success() {
+                true => Ok(()),
+                false if message.to_lowercase().contains("busy") => {
+                    Err(io::Error::new(io::ErrorKind::ResourceBusy, message))
+                }
+                false => Err(io::Error::other(message)),
+            }
+        };
+        let fuse = run("fusermount3", if force { &["-u", "-z"] } else { &["-u"] });
+        return match fuse {
+            Err(error) if error.kind() != io::ErrorKind::ResourceBusy => {
+                run("umount", if force { &["-l"] } else { &[] })
+            }
+            unmounted => unmounted,
+        };
     }
     udisks::eject(&volume.id, force).map_err(|error| {
         let busy = matches!(&error, zbus::Error::MethodError(name, ..) if name.as_str() == "org.freedesktop.UDisks2.Error.DeviceBusy");
@@ -648,9 +667,10 @@ impl Drop for Search {
     }
 }
 
-/// Finds what under `scope` (home for This Mac) has `query` in its name, on its own thread: `found` gets each batch,
-/// then an empty one with `true` when the search ends. LocalSearch's index answers first when it runs, and the walk
-/// adds what the index left out, as Nautilus pairs its LocalSearch and simple engines (docs/linux-integration.md, section 9).
+/// Finds what under `scope` (home for This Mac) matches `query`, on its own thread: `found` gets each batch, then an
+/// empty one with `true` when the search ends. LocalSearch's index answers first when it runs, matching names and
+/// contents; the walk adds the names the index left out, as Nautilus pairs its LocalSearch and simple engines
+/// (docs/linux-integration.md, section 9).
 pub fn search(
     query: String,
     scope: PathBuf,
@@ -680,8 +700,9 @@ pub fn search(
     Search(cancelled)
 }
 
-/// LocalSearch's `Endpoint.Query` (docs/linux-integration.md, section 9, v2): the indexed files under `scope` whose
-/// names contain `query`; an error when no index runs.
+/// LocalSearch's `Endpoint.Query` (docs/linux-integration.md, section 9): the indexed files under `scope` whose
+/// names contain `query` or whose contents match its words (`fts:match`, as Nautilus's LocalSearch engine); an error
+/// when no index runs.
 fn localsearch(query: &str, scope: &Path) -> zbus::Result<Vec<PathBuf>> {
     // The query is user text: escaped as a SPARQL string literal, it cannot change the query around it.
     let literal = |text: &str| {
@@ -690,9 +711,16 @@ fn localsearch(query: &str, scope: &Path) -> zbus::Result<Vec<PathBuf>> {
             .replace('\n', "\\n")
             .replace('\r', "\\r")
     };
+    let contents = walk::fts_terms(query).map_or_else(String::new, |terms| {
+        format!(
+            " UNION {{ ?content nie:isStoredAs ?file ; fts:match \"{}\" . }}",
+            literal(&terms)
+        )
+    });
     let sparql = format!(
-        "SELECT ?url WHERE {{ ?file a nfo:FileDataObject ; nie:url ?url ; nfo:fileName ?name . \
-         FILTER (STRSTARTS(?url, \"{}/\") && CONTAINS(LCASE(?name), \"{}\")) }}",
+        "SELECT DISTINCT ?url WHERE {{ ?file a nfo:FileDataObject ; nie:url ?url . \
+         FILTER (STRSTARTS(?url, \"{}/\")) \
+         {{ ?file nfo:fileName ?name . FILTER (CONTAINS(LCASE(?name), \"{}\")) }}{contents} }}",
         literal(&bk::portal::file_uri(scope)),
         literal(&query.to_lowercase())
     );
