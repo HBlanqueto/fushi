@@ -61,9 +61,16 @@ pub fn toolbar(
                         .on_press(move |_| history.write().forward()),
                 ),
         )
+        // Finder's View control: four segments while the bar has room, its pop-up when it does not.
         .toolbar(
             ToolbarItem::new(
                 ToolbarItemPlacement::PrimaryAction,
+                ViewControl {
+                    mode,
+                    on_action: on_action.clone(),
+                },
+            )
+            .collapsed(
                 ToolGroup::new()
                     .style(|style: ToolGroupStyle| ToolGroupStyle {
                         item_size: (
@@ -153,14 +160,47 @@ fn view_items(mode: ViewMode) -> Vec<MenuItem> {
     ]
 }
 
+const VIEWS: [(ViewMode, Action, Symbol); 4] = [
+    (ViewMode::Icons, AS_ICONS, Symbol::SquareGrid),
+    (ViewMode::List, AS_LIST, Symbol::ListBullet),
+    (ViewMode::Columns, AS_COLUMNS, Symbol::RectangleSplit3x1),
+    (ViewMode::Gallery, AS_GALLERY, Symbol::SquaresBelowRectangle),
+];
+
+fn view_index(mode: ViewMode) -> usize {
+    VIEWS
+        .iter()
+        .position(|(shown, ..)| *shown == mode)
+        .unwrap_or_default()
+}
+
+#[derive(PartialEq)]
+struct ViewControl {
+    mode: ViewMode,
+    on_action: Callback<String, ()>,
+}
+
+impl Component for ViewControl {
+    fn render(&self) -> impl IntoElement {
+        let shown = use_reactive(&view_index(self.mode));
+        let mut selection = use_state(|| *shown.peek());
+        let on_action = self.on_action.clone();
+        use_side_effect(move || {
+            let chosen = *selection.read();
+            if chosen != *shown.peek() {
+                on_action.call(VIEWS[chosen].1.id.to_string());
+            }
+        });
+        use_side_effect(move || selection.set_if_modified(*shown.read()));
+        VIEWS.iter().fold(
+            SegmentedControl::new(tr!("view"), selection),
+            |control, (_, action, symbol)| control.segment_image(*symbol, action.title()),
+        )
+    }
+}
+
 fn view_menu(mode: ViewMode, on_action: Callback<String, ()>) -> MenuButton {
-    let symbol = match mode {
-        ViewMode::Icons => Symbol::SquareGrid,
-        ViewMode::List => Symbol::ListBullet,
-        ViewMode::Columns => Symbol::RectangleSplit3x1,
-        ViewMode::Gallery => Symbol::SquaresBelowRectangle,
-    };
-    MenuButton::system_image(tr!("view"), symbol, view_items(mode))
+    MenuButton::system_image(tr!("view"), VIEWS[view_index(mode)].2, view_items(mode))
         .menu_indicator(Visibility::Visible)
         .pulls_down(false)
         .on_activate(on_action)
