@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use bk::path_control::PathControl;
 use bk::prelude::*;
 use bk::views::navigation::History;
-use torin::prelude::Position;
+use torin::prelude::{Gaps, Position};
 
 use crate::localize::tr;
 use crate::{folder, format, icons, platform, sidebar};
@@ -40,7 +40,8 @@ pub fn path_bar(current: &Path, mut history: State<History<PathBuf>>) -> Element
             rect()
                 .width(Size::fill())
                 .height(Size::fill())
-                .padding((0.0, SPACE_3))
+                // Finder's last item ends 10 pt before the window's edge (measured on a deep folder).
+                .padding((0.0, 10.0, 0.0, 0.0))
                 .main_align(Alignment::Center)
                 // Finder opens a path bar folder on a double click; a single click does nothing.
                 .child(
@@ -75,6 +76,28 @@ const ICON_SLIDER_WIDTH: f32 = 82.0;
 const ICON_SIZES: std::ops::RangeInclusive<f32> = 16.0..=512.0;
 
 // The slider shows in icon view only; it edits the icon size the icon view reads.
+// Finder's search scope bar (micro-animations.md §1): "Search:", then This Mac and the window's folder; the chosen one is toggled.
+pub fn scope_bar(folder: &Path, in_folder: bool, choose: Callback<bool, ()>) -> Element {
+    let scope = |label: String, here: bool| {
+        let choose = choose.clone();
+        Button::new(label)
+            .toggled(in_folder == here)
+            .on_press(move |_| choose.call(here))
+    };
+    HStack::new()
+        .spacing(SPACE_2)
+        .padding(Gaps::new(0.0, SPACE_4, 0.0, SPACE_4))
+        .height(Size::px(32.0))
+        .cross_align(Alignment::Center)
+        .child(Text::new(tr!("search-scope")).font(FOOTNOTE))
+        .child(scope(tr!("this-mac").to_string(), false))
+        .child(scope(
+            tr!("quoted", name = platform::display_name(folder)),
+            true,
+        ))
+        .into_element()
+}
+
 pub fn status_bar(current: &Path, count: usize, icon_size: Option<State<f32>>) -> Element {
     let space = folder::available_space(current).map_or_else(String::new, format::byte_count);
     rect()

@@ -130,10 +130,18 @@ impl Component for FinderWindow {
                 (tag, found)
             },
         );
-        // Typed text searches This Mac by name (`platform::search`); the results stand in for the folder.
-        let scope = preferences
-            .peek()
-            .search_scope(&home, history.peek().current());
+        // Typed text searches by name (`platform::search`) where the scope bar points; the results stand in for the folder.
+        let previous_in_folder = use_app_storage("previous_search_in_folder", false);
+        let search_in_folder = use_state(|| None::<bool>);
+        let in_folder = search_in_folder.read().unwrap_or_else(|| {
+            preferences
+                .peek()
+                .searches_folder(*previous_in_folder.peek())
+        });
+        let scope = match history.peek().current() {
+            folder if in_folder && folder.is_dir() => folder.clone(),
+            _ => home.clone(),
+        };
         let found = crate::live::use_search(search.read().clone(), scope);
         let items = use_memo(move || {
             revision.read();
@@ -1104,6 +1112,7 @@ impl Component for FinderWindow {
             open_with.set(Some((path, apps)));
             menu
         });
+        let searching = !search.read().is_empty();
         let content = views::content(
             *mode.read(),
             &items.read(),
@@ -1122,6 +1131,27 @@ impl Component for FinderWindow {
             Callback::new(move |(sources, folder)| files.drop_into(sources, folder)),
             *preview_shown.read(),
         );
+        // Finder's scope bar stands under the toolbar while a search shows its results.
+        let content = match searching {
+            true => rect()
+                .width(Size::fill())
+                .height(Size::fill())
+                .child(content)
+                .safe_area_bar(
+                    VerticalEdge::Top,
+                    bars::scope_bar(
+                        &current,
+                        in_folder,
+                        Callback::new(move |here: bool| {
+                            let (mut chosen, mut previous) = (search_in_folder, previous_in_folder);
+                            chosen.set(Some(here));
+                            previous.set(here);
+                        }),
+                    ),
+                )
+                .into_element(),
+            false => content,
+        };
 
         // Finder's toolbar and bottom bars float over the views, which scroll behind them blurred.
         let preview_pane = views::preview_pane(
@@ -1206,7 +1236,16 @@ impl Component for FinderWindow {
             .safe_area_bar(
                 VerticalEdge::Top,
                 toolbar::toolbar(
-                    sidebar::place_name(&places, &current),
+                    match searching {
+                        true => tr!(
+                            "searching-in",
+                            scope = match in_folder {
+                                true => platform::display_name(&current),
+                                false => tr!("this-mac").to_string(),
+                            }
+                        ),
+                        false => sidebar::place_name(&places, &current),
+                    },
                     history,
                     *mode.read(),
                     has_selection,

@@ -133,12 +133,12 @@ impl Preferences {
         }
     }
 
-    // shortcut: "Use the Previous Search Scope" searches the computer, as the window has no scope bar to change it yet.
-    /// Where a new search looks: the computer (home, as Finder's This Mac) or the window's folder.
-    pub fn search_scope(&self, home: &Path, folder: &Path) -> PathBuf {
+    /// Whether a new search looks in the window's folder rather than the computer; `previous` is the scope bar's last choice.
+    pub fn searches_folder(&self, previous: bool) -> bool {
         match self.search_scope {
-            CURRENT_FOLDER if folder.is_dir() => folder.to_path_buf(),
-            _ => home.to_path_buf(),
+            THIS_COMPUTER => false,
+            CURRENT_FOLDER => true,
+            _ => previous,
         }
     }
 }
