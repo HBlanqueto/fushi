@@ -437,14 +437,17 @@ Lab folders `tabs/alpha`, `beta` and `gamma` (three empty folders each), a 920 �
 
 | What | Drawn | Fit |
 |---|---|---|
-| The bar at rest | A 28 pt capsule track under the 52 pt toolbar, from the sidebar's edge (x 230) to x 880; tabs 24 pt tall split it evenly, unselected ones divided by hairlines; the selected tab is a darker capsule (luma 52 on a 56 track in an active window, 42 inactive) with a white label, the others gray. «+» (AX «nueva pestaña») is a 30 pt circle at x 884–913. Each tab's close button (18 pt) sits at its leading edge + 4. | — |
+| The bar at rest | A 28 pt glass capsule track under the 52 pt toolbar, from the sidebar's edge (x 230; 8–9 pt past it) to x 880; tabs 24 pt tall split it evenly, unselected ones divided by hairlines. Dark, active, at mid-height: unselected tab 75, selected tab a darker capsule 62–65 with a medium-weight white label, the others' labels gray; rims 91 above and below. «+» (AX «nueva pestaña») is a 30 pt glass circle at x 884–913, 66–72 inside with a 104–108 rim. Each tab's close button (18 pt) sits at its leading edge + 4. | — |
+| Hover and press | The hovered tab lightens (75 → 85) and shows its × at the leading edge, the selected tab too; the pressed «+» darkens. | one frame |
 | Content with the bar | The content moves down 36 pt (icon tops 80 → 116; AppKit's safe area 52 → 88); the toolbar's hard pocket grows to the bar's bottom, y 80. | — |
 | File ▸ New Tab (⌘T), Open in New Tab (⌃⌘O) | The new tab is **appended last** and selected, whichever tab was selected; it grows in from the trailing end while the others shrink. | new tab's leading edge 876 → 765 pt: spring ω0 19.0, ζ 0.93 from 758 ms, rms 0.87 pt; cubic-bezier(0.33, 0.57, 0.20, 1.00) over 358 ms, rms 0.76 pt; t50 86 ms, settled 273 ms |
 | Close the selected tab | It goes in one frame; its neighbor is selected and the remaining tabs widen. | selected tab's leading edge 642 → 730 pt: spring ω0 20.7, ζ 1.03, rms 0.36 pt; t50 75 ms, settled 300 ms |
 | Select a tab | One frame. | — |
 | View ▸ Show Tab Bar (⇧⌘T) on one tab | A single-tab bar; AppKit saves the choice per identifier (`NSWindowTabbingShoudShowTabBarKey-com.apple.finder.TBrowserWindow`), so new windows show it too, until Hide Tab Bar removes the key. | — |
 
-- AX `AXPress` on an unselected tab's close button did nothing (no hover); reordering and dragging a tab out need a real pointer.
+- AX `AXPress` on an unselected tab's close button did nothing (no hover). With the pointer (my own window, CGEvent, 2026-11-27): the «+» click, the hover ×, the close and a horizontal tab drag, which AppKit turned into a tear-off (the tab became a window under the pointer).
+- Fushi on macOS shows AppKit's own bar: the same AX tree and geometry (tabs 24 pt, close 18 pt at + 4, «+» 30 × 30 at x 884) and the same pixels within one level (selected 62–65, unselected 75, rims 91/105); the same motion and tear-off in the same steps. Only the band behind the bar differs (Finder 43, Fushi 53): it is the toolbar's scroll pocket. Captures and clips: the tabs session's notes (`tabs-captures/`).
+- On Linux BK draws the bar (BK e836d1a4): the track and «+» are glass declared to the compositor through limitless; drawn on macOS's glass to compare, it reads unselected 75, selected 63, «+» 65–77 (its track rim is brighter, 114 against 91).
 
 ## Needs a real pointer or keyboard
 
