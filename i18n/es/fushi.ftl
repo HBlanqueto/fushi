@@ -303,6 +303,7 @@ preview-information = Información
 preview-created = Creación
 preview-modified = Modificación
 preview-last-opened = Última apertura
+preview-more = Más…
 default-app = { $name } (predeterminada)
 name-extension-taken = El nombre “{ $name }” con la extensión “{ $extension }” ya existe. Elige otro.
 info-title = Información de { $name }

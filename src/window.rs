@@ -19,7 +19,6 @@ use bk::prelude::*;
 use bk::views::feedback::Alert;
 use bk::views::navigation::History;
 use bk::views::table::SortOrder;
-use torin::prelude::{Content, Direction};
 
 use crate::batch_rename;
 use crate::folder::{self, Item};
@@ -114,7 +113,6 @@ impl Component for FinderWindow {
         });
         let sidebar_shown = use_state(|| true);
         let preview_shown = use_state(|| false);
-        let bottom_bar = use_state(|| 0.0f32);
         let path_bar_shown = use_state(|| true);
         let status_bar_shown = use_state(|| false);
         let toolbar_shown = use_state(|| true);
@@ -1162,7 +1160,6 @@ impl Component for FinderWindow {
             *grouped.read(),
             open_with_menu,
             Callback::new(move |(sources, folder)| files.drop_into(sources, folder)),
-            *preview_shown.read(),
         );
         // Finder's scope bar stands under the toolbar while a search shows its results.
         let content = match searching {
@@ -1186,14 +1183,8 @@ impl Component for FinderWindow {
             false => content,
         };
 
+        let preview_pane = views::preview_pane(&items.read(), selection, on_action.clone());
         // Finder's toolbar and bottom bars float over the views, which scroll behind them blurred.
-        let preview_pane = views::preview_pane(
-            &items.read(),
-            selection,
-            *mode.read(),
-            *preview_shown.read(),
-            *bottom_bar.read(),
-        );
         let detail = rect()
             .width(Size::fill())
             .height(Size::fill())
@@ -1230,41 +1221,29 @@ impl Component for FinderWindow {
                         let mut content_size = content_size;
                         content_size.set_if_modified((event.area.width(), event.area.height()));
                     })
-                    // Finder's path and status bars float over the views, which scroll behind them;
-                    // the preview pane stands beside both.
-                    .direction(Direction::Horizontal)
-                    .content(Content::flex())
+                    // Finder's path and status bars float over the views, which scroll behind them.
                     .child(
-                        rect().width(Size::flex(1.0)).height(Size::fill()).child(
-                            rect()
-                                .width(Size::fill())
-                                .height(Size::fill())
-                                .child(content)
-                                .safe_area_bar(
-                                    VerticalEdge::Bottom,
-                                    VStack::new()
-                                        // The preview pane covers the system's pocket under these bars.
-                                        .on_sized(move |event: Event<SizedEventData>| {
-                                            let mut bottom_bar = bottom_bar;
-                                            bottom_bar.set_if_modified(event.area.height());
-                                        })
-                                        .maybe_child(
-                                            path_bar_shown
-                                                .read()
-                                                .then(|| bars::path_bar(&current, history)),
+                        rect()
+                            .width(Size::fill())
+                            .height(Size::fill())
+                            .child(content)
+                            .safe_area_bar(
+                                VerticalEdge::Bottom,
+                                VStack::new()
+                                    .maybe_child(
+                                        path_bar_shown
+                                            .read()
+                                            .then(|| bars::path_bar(&current, history)),
+                                    )
+                                    .maybe_child(status_bar_shown.read().then(|| {
+                                        bars::status_bar(
+                                            &current,
+                                            items.read().len(),
+                                            (*mode.read() == ViewMode::Icons).then_some(icon_size),
                                         )
-                                        .maybe_child(status_bar_shown.read().then(|| {
-                                            bars::status_bar(
-                                                &current,
-                                                items.read().len(),
-                                                (*mode.read() == ViewMode::Icons)
-                                                    .then_some(icon_size),
-                                            )
-                                        })),
-                                ),
-                        ),
-                    )
-                    .maybe_child(preview_pane),
+                                    })),
+                            ),
+                    ),
             )
             .safe_area_bar(
                 VerticalEdge::Top,
@@ -1295,8 +1274,17 @@ impl Component for FinderWindow {
             .height(Size::fill())
             .child(
                 SplitView::new(sidebar, detail)
+                    .style(|style| SplitViewStyle {
+                        inspector_width: views::PREVIEW_PANE_WIDTH,
+                        ..style
+                    })
                     .sidebar_width(229.0)
-                    .sidebar_visible(*sidebar_shown.read() && *toolbar_shown.read()),
+                    .sidebar_visible(*sidebar_shown.read() && *toolbar_shown.read())
+                    // View ▸ Show Preview: Finder's preview pane is the window's glass inspector.
+                    .inspector(
+                        preview_pane,
+                        *preview_shown.read() && *mode.read() != ViewMode::Columns,
+                    ),
             )
             .on_open_url(opened)
             .sheet(rename_shown, move || {

@@ -454,11 +454,6 @@ pub fn watch(
     Ok(Watcher { _stop: stop })
 }
 
-/// AppKit's scroll pocket under the bottom bars spans the window, under the preview pane too.
-pub fn bottom_pocket_spans_window() -> bool {
-    true
-}
-
 /// Whether `path` is a bundle Finder shows as one item, such as an app.
 pub fn is_package(path: &Path) -> bool {
     path.to_str().is_some_and(|path| {

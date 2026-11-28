@@ -42,7 +42,7 @@ use macos as sys;
 use std::path::PathBuf;
 
 pub use sys::{
-    Search, Watcher, attribute, bottom_pocket_spans_window, computer_name, display_name, eject, hidden_flag, icon, icon_revision, is_package, kind, open,
+    Search, Watcher, attribute, computer_name, display_name, eject, hidden_flag, icon, icon_revision, is_package, kind, open,
     open_with, open_with_apps, places, recents, rename_new, search, serve_file_manager, set_attribute, trash,
     utilities, watch, watch_volumes,
 };

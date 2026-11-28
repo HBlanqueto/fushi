@@ -6,15 +6,15 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use bk::app::{Action, COPY};
+use bk::buttons::MenuButton;
 use bk::drag::DragPayload;
-use bk::media::Material;
 use bk::menu::MenuItem;
 use bk::prelude::*;
 use bk::views::collection::{CollectionView, FieldEditor, select, type_select, type_select_prefix};
 use bk::views::table::{DisclosureTableRow, SortOrder, Table, TruncationMode};
 use bk::views::tree::{Browser, TreeNode};
 use serde::{Deserialize, Serialize};
-use torin::prelude::{Gaps, Position};
+use torin::prelude::{Content, Gaps};
 
 use crate::folder::{self, Item};
 use crate::localize::tr;
@@ -48,9 +48,10 @@ const KIND_TEXT_WIDTH: f32 = 103.0;
 // Finder's column view, measured: 245 pt columns; the preview shows a 203 pt picture of the item.
 const BROWSER_COLUMN_WIDTH: f32 = 245.0;
 const PREVIEW_SIZE: f32 = 203.0;
-// Finder's preview pane measured at a 920 pt window (View ▸ Show Preview, icon view), and the rows of
-// column-view.md, "Preview column".
+// Finder's preview pane is 250 pt at every window width (measured at 920, 1100 and 1400 pt), its
+// Quick Actions band 70 pt under the scroll area; the rows follow column-view.md, "Preview column".
 pub const PREVIEW_PANE_WIDTH: f32 = 250.0;
+const QUICK_ACTIONS_HEIGHT: f32 = 70.0;
 const INFO_ROW_HEIGHT: f32 = 22.0;
 // Finder's gallery view, measured with medium thumbnails: the preview fills the content 32 pt in;
 // 48 pt thumbnails sit 11 pt apart, the selected one on a backing 3 pt larger on each side, over a
@@ -78,13 +79,7 @@ pub fn content(
     grouped: bool,
     open_with_menu: Callback<Vec<usize>, Vec<MenuItem>>,
     drop_into: Callback<(Vec<PathBuf>, PathBuf), ()>,
-    show_preview: bool,
 ) -> Element {
-    // The preview pane takes its width out of the content column, which gallery view fills.
-    let content_size = match show_preview {
-        true => (content_size.0 - PREVIEW_PANE_WIDTH - 1.0, content_size.1),
-        false => content_size,
-    };
     let menu =
         Rc::new(move |targets: Vec<usize>| context_menu(selection, targets, &open_with_menu));
     let editor = rename.map(|rename| {
@@ -227,59 +222,59 @@ impl Component for InSafeArea {
     }
 }
 
-/// View ▸ Show Preview's pane on the right of icon, list and gallery views, for the item selected
-/// last; column view has its preview column instead.
+/// View ▸ Show Preview's pane, the window's inspector, for the item selected last.
 pub fn preview_pane(
     items: &[Item],
     selection: State<Vec<usize>>,
-    mode: ViewMode,
-    shown: bool,
-    bottom_bar: f32,
-) -> Option<Element> {
+    on_action: Callback<String, ()>,
+) -> Element {
     let item = selection
         .read()
         .last()
         .and_then(|&index| items.get(index).cloned());
-    // AppKit draws the pocket's line in the point above the bars, so the strip takes it too.
-    let strip = if bottom_bar > 0.0 && platform::bottom_pocket_spans_window() {
-        bottom_bar + 1.0
-    } else {
-        0.0
-    };
-    (shown && mode != ViewMode::Columns).then(|| {
-        // The pane scrolls under the toolbar as the views do; the bottom bar stops at its edge.
-        HStack::new()
-            .height(Size::fill())
-            .child(Divider::new().width(Size::px(1.0)).height(Size::fill()))
-            .child(
-                rect()
-                    .width(Size::px(PREVIEW_PANE_WIDTH))
-                    .height(Size::fill())
-                    .child(
-                        ScrollView::new().expanded().child(
-                            rect()
-                                .width(Size::fill())
-                                .padding(Gaps::new(0.0, 0.0, strip, 0.0))
-                                .maybe_child(item.map(|item| preview(&item).into_element())),
-                        ),
+    VStack::new()
+        .expanded()
+        .spacing(0.0)
+        .content(Content::flex())
+        .child(
+            ScrollView::new()
+                .width(Size::fill())
+                .height(Size::flex(1.0))
+                .maybe_child(item.as_ref().map(|item| preview(item).into_element())),
+        )
+        .maybe_child(item.map(|_| quick_actions(on_action)))
+        .into_element()
+}
+
+// Finder's Quick Actions band at the foot of the pane: opaque in the content's color under a hairline,
+// «Más…» (More…) centered. Fushi has no Quick Actions, so «Más…» opens the item's own actions.
+fn quick_actions(on_action: Callback<String, ()>) -> Element {
+    VStack::new()
+        .width(Size::fill())
+        .height(Size::px(QUICK_ACTIONS_HEIGHT))
+        .spacing(0.0)
+        .background_style(ShapeStyle::Role(Role::WindowBackground))
+        .child(Divider::new())
+        .child(
+            VStack::new()
+                .expanded()
+                .center()
+                .spacing(SPACE_1)
+                .child(
+                    MenuButton::system_image(
+                        tr!("preview-more"),
+                        Symbol::EllipsisCircle,
+                        item_menu(true, Vec::new()),
                     )
-                    // AppKit's scroll pocket under the path bar spans the window, but Finder's stops at
-                    // the pane: a chrome of the kit's own, above the pocket, covers the pane's strip.
-                    .maybe_child((strip > 0.0).then(|| {
-                        rect()
-                            .position(Position::new_absolute().left(0.0).bottom(0.0))
-                            .width(Size::fill())
-                            .height(Size::px(strip))
-                            .child(Material::new(0.0))
-                            .child(
-                                rect()
-                                    .expanded()
-                                    .background_style(ShapeStyle::Role(Role::WindowBackground)),
-                            )
-                    })),
-            )
-            .into_element()
-    })
+                    .on_activate(on_action),
+                )
+                .child(
+                    Text::new(tr!("preview-more"))
+                        .font(CAPTION)
+                        .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
+                ),
+        )
+        .into_element()
 }
 
 /// The longest of `kinds` that fits `width`, else the shortest, as Finder shortens a Kind cell.
