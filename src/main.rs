@@ -60,6 +60,7 @@ fn main() -> Result<(), RunError> {
             window
                 .size((920, 436))
                 .window_style(WindowStyle::HiddenTitleBar)
+                .tabbing_identifier(FOLDER_WINDOW)
         })
         .scene(
             WindowGroup::for_value(FOLDER_WINDOW, "Fushi", |open: Open| {
@@ -69,6 +70,7 @@ fn main() -> Result<(), RunError> {
                 window
                     .size((920, 436))
                     .window_style(WindowStyle::HiddenTitleBar)
+                    .tabbing_identifier(FOLDER_WINDOW)
             }),
         )
         .scene(Settings::new(|| SettingsView).options(|window| {

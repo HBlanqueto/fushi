@@ -62,6 +62,8 @@ Times are from the trigger (the AX call); "one frame" means the next frame alrea
 | List disclosure expand (§10) | children, rows below | slide: the children come out from under the folder, last child first | ease-in-out cubic-bezier(0.42, 0, 0.61, 0.96), 242 ms from 24 ms | `TABLE.disclosure_open_ms` 240 with `ease_in_ease_out`: matches |
 | List disclosure collapse (§10) | children, rows below | slide back under the folder | ease-out (0, 0, 0.56, 1), 202 ms from 12 ms | `TABLE.disclosure_close_ms` 200 with `ease_out_appkit`: matches |
 | Items appearing and leaving, folder open, new column, gallery preview (§10) | content | one frame | — | matches |
+| New tab (§11) | tab widths; the new tab grows in at the trailing end | spring | ω0 19.0, ζ 0.93 = `Spring(330 ms, bounce 0.07)`; settled ≈ 273 ms | AppKit's own bar on macOS: matches; none on Linux |
+| Tab closed (§11) | the tab goes in one frame; the others widen | spring | ω0 20.7, ζ ≈ 1 = `Spring(303 ms)`; settled ≈ 300 ms | AppKit's own bar on macOS: matches; none on Linux |
 
 ## 1. Toolbar search: circle and field
 
@@ -428,6 +430,21 @@ Lab folder `fxanim` (four files, the folders «Carpeta» with six files and «Ot
 | Gallery view, the selection moved to «Carpeta» | The large preview swaps in one frame (489 ms, while Quick Look renders); no cross-fade. | — |
 
 - Fushi, recorded the same way with → and ← on «Carpeta» (BK 22a490a3): open cubic-bezier(0.42, 0.15, 0.59, 0.98) over 219 ms, close ease-out (0, 0, 0.55, 1) over 199 ms, rms ≤ 0.6 pt; the block slides last child first. Fushi starts 95–130 ms after the key where Finder starts 12–24 ms after the AX call: the key, the folder read and the render before the first frame.
+
+## 11. Window tabs
+
+Lab folders `tabs/alpha`, `beta` and `gamma` (three empty folders each), a 920 × 464 window, measured 2026-11-27 with [cap2](probe/cap2.swift) (`f:<wid>`, the band y 44–88) and the AX tree. New Tab was a menu click with Finder in front; the close was `AXPress` on the tab's close button. The tab bar is AppKit's (`AXTabGroup` «Barra de pestañas»), so Fushi on macOS draws the same one ([BarrierKit chapter 8, Tabs](https://github.com/HBlanqueto/barrierkit/blob/main/docs/barrierkit/08-windows.md#tabs)).
+
+| What | Drawn | Fit |
+|---|---|---|
+| The bar at rest | A 28 pt capsule track under the 52 pt toolbar, from the sidebar's edge (x 230) to x 880; tabs 24 pt tall split it evenly, unselected ones divided by hairlines; the selected tab is a darker capsule (luma 52 on a 56 track in an active window, 42 inactive) with a white label, the others gray. «+» (AX «nueva pestaña») is a 30 pt circle at x 884–913. Each tab's close button (18 pt) sits at its leading edge + 4. | — |
+| Content with the bar | The content moves down 36 pt (icon tops 80 → 116; AppKit's safe area 52 → 88); the toolbar's hard pocket grows to the bar's bottom, y 80. | — |
+| File ▸ New Tab (⌘T), Open in New Tab (⌃⌘O) | The new tab is **appended last** and selected, whichever tab was selected; it grows in from the trailing end while the others shrink. | new tab's leading edge 876 → 765 pt: spring ω0 19.0, ζ 0.93 from 758 ms, rms 0.87 pt; cubic-bezier(0.33, 0.57, 0.20, 1.00) over 358 ms, rms 0.76 pt; t50 86 ms, settled 273 ms |
+| Close the selected tab | It goes in one frame; its neighbor is selected and the remaining tabs widen. | selected tab's leading edge 642 → 730 pt: spring ω0 20.7, ζ 1.03, rms 0.36 pt; t50 75 ms, settled 300 ms |
+| Select a tab | One frame. | — |
+| View ▸ Show Tab Bar (⇧⌘T) on one tab | A single-tab bar; AppKit saves the choice per identifier (`NSWindowTabbingShoudShowTabBarKey-com.apple.finder.TBrowserWindow`), so new windows show it too, until Hide Tab Bar removes the key. | — |
+
+- AX `AXPress` on an unselected tab's close button did nothing (no hover); reordering and dragging a tab out need a real pointer.
 
 ## Needs a real pointer or keyboard
 

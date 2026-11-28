@@ -562,6 +562,27 @@ impl Component for FinderWindow {
                 }
             }
         };
+        // Finder's Command-double-click opens each folder in a tab or a window of its own.
+        let row_opener = open_window.clone();
+        let double_click = move |rows: Vec<usize>| {
+            if !bk::platform::modifier_flags().contains(Modifiers::CONTROL) {
+                return open_rows(rows);
+            }
+            let folder = |index: &usize| {
+                items
+                    .peek()
+                    .get(*index)
+                    .filter(|item| item.is_dir && !platform::is_package(&item.path))
+                    .map(|item| item.path.clone())
+            };
+            let (folders, rest): (Vec<usize>, Vec<usize>) =
+                rows.into_iter().partition(|index| folder(index).is_some());
+            let tabbed = preferences.peek().open_folders_in_tabs;
+            for path in folders.iter().filter_map(folder) {
+                open_folder(&row_opener, path, tabbed);
+            }
+            open_rows(rest);
+        };
         let menu_quick_look = toggle_quick_look.clone();
         let handle = std::rc::Rc::new(move |id: &str| {
             let (mut history, mut mode, mut selection) = (history, mode, selection);
@@ -737,9 +758,12 @@ impl Component for FinderWindow {
                         history.write().push(package);
                     }
                 }
-                _ if id == OPEN_IN_NEW_WINDOW.id => files.open_in_windows(&open_window),
+                _ if id == OPEN_IN_NEW_WINDOW.id => files.open_in_windows(&open_window, false),
+                _ if id == OPEN_IN_NEW_TAB.id => {
+                    files.open_in_windows(&open_window, preferences.peek().open_folders_in_tabs)
+                }
                 _ if id == OPEN_AND_CLOSE.id => {
-                    files.open_in_windows(&open_window);
+                    files.open_in_windows(&open_window, false);
                     dismiss.dismiss();
                 }
                 _ if id == CLOSE_ALL.id => {
@@ -805,6 +829,15 @@ impl Component for FinderWindow {
             real_folder && current.parent().is_some(),
         );
         use_menu_enabled(OPEN.id, has_selection);
+        use_menu_enabled(OPEN_IN_NEW_TAB.id, has_selection);
+        // Finder's Control alternate of Open follows the tabs setting (finder-menus.md §2, FV7/FV17).
+        use_menu_label(
+            OPEN_IN_NEW_TAB.id,
+            match preferences.read().open_folders_in_tabs {
+                true => tr!("open-in-new-tab"),
+                false => tr!("open-in-new-window"),
+            },
+        );
         use_menu_enabled(QUICK_LOOK.id, has_selection);
         use_menu_enabled(SELECT_ALL.id, !items.read().is_empty());
         use_menu_enabled(DESELECT_ALL.id, !selection.read().is_empty());
@@ -1117,7 +1150,7 @@ impl Component for FinderWindow {
             *mode.read(),
             &items.read(),
             selection,
-            open_rows,
+            double_click,
             on_action.clone(),
             rename,
             Callback::new(move |index| files.start_renaming_at(index)),
@@ -1494,6 +1527,18 @@ fn recent_item(path: &Path) -> Option<Item> {
         size: metadata.len(),
         modified: metadata.modified().ok(),
     })
+}
+
+/// Opens `folder` in a tab of this window or in a window of its own.
+fn open_folder(open_window: &OpenWindowAction, folder: PathBuf, tabbed: bool) {
+    let open = Open {
+        folder,
+        select: Vec::new(),
+    };
+    match tabbed {
+        true => open_window.open_value_in_tab(open),
+        false => open_window.open_value(open),
+    }
 }
 
 /// The file File ▸ Open With lists apps for: the first selected item, unless it is a folder or an alias, as in Finder.
@@ -2424,14 +2469,12 @@ impl Files {
         self.refresh(Vec::new());
     }
 
-    /// Opens each selected folder in a window of its own, as Open in New Window; files open in their app.
-    fn open_in_windows(self, open_window: &OpenWindowAction) {
+    /// Opens each selected folder in a window of its own, or a tab of this one, as Open in New Window or Tab; files
+    /// open in their app.
+    fn open_in_windows(self, open_window: &OpenWindowAction, tabbed: bool) {
         for path in self.selected() {
             match path.is_dir() {
-                true => open_window.open_value(Open {
-                    folder: path,
-                    select: Vec::new(),
-                }),
+                true => open_folder(open_window, path, tabbed),
                 false => platform::open(&path),
             }
         }

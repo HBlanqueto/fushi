@@ -1,6 +1,7 @@
 use bk::app::{
-    Action, CLOSE_WINDOW, COPY, CUT, CommandGroup, CommandGroupPlacement, Commands, NEW_WINDOW,
-    PASTE, SELECT_ALL, SETTINGS, Shortcut, ShortcutKey,
+    Action, CLOSE_WINDOW, COPY, CUT, CommandGroup, CommandGroupPlacement, Commands,
+    MERGE_ALL_WINDOWS, MOVE_TAB_TO_NEW_WINDOW, NEW_TAB, NEW_WINDOW, PASTE, SELECT_ALL, SETTINGS,
+    SHOW_ALL_TABS, SHOW_NEXT_TAB, SHOW_PREVIOUS_TAB, Shortcut, ShortcutKey, TOGGLE_TAB_BAR,
 };
 use bk::main_menu::Menu;
 use bk::menu::MenuIcon::System;
@@ -34,7 +35,6 @@ pub const NEW_FOLDER_WITH_SELECTION: Action = Action::new("new-folder-with-selec
 })
 .shortcut(keys(CONTROL_COMMAND, 'n'));
 pub const NEW_SMART_FOLDER: Action = Action::new("new-smart-folder", || tr!("new-smart-folder"));
-pub const NEW_TAB: Action = Action::new("new-tab", || tr!("new-tab")).shortcut(keys(COMMAND, 't'));
 pub const OPEN: Action = Action::new("open", || tr!("open")).shortcut(keys(COMMAND, 'o'));
 pub const OPEN_WITH: &str = "open-with";
 pub const GET_INFO: Action =
@@ -99,10 +99,6 @@ pub const CLEAN_UP_BY_SIZE: Action =
     Action::new("clean-up-size", || tr!("size")).shortcut(keys(OPTION_COMMAND, '6'));
 pub const CLEAN_UP_BY_TAGS: Action =
     Action::new("clean-up-tags", || tr!("tags")).shortcut(keys(OPTION_COMMAND, '7'));
-pub const TOGGLE_TAB_BAR: Action =
-    Action::new("toggle-tab-bar", || tr!("show-tab-bar")).shortcut(keys(SHIFT_COMMAND, 't'));
-pub const SHOW_ALL_TABS: Action =
-    Action::new("show-all-tabs", || tr!("show-all-tabs")).shortcut(keys(SHIFT_COMMAND, '\\'));
 pub const TOGGLE_SIDEBAR: Action =
     Action::new("toggle-sidebar", || tr!("hide-sidebar")).shortcut(keys(CONTROL_COMMAND, 's'));
 pub const TOGGLE_PREVIEW: Action =
@@ -254,7 +250,7 @@ pub fn commands() -> Commands {
                 NEW_FOLDER.item(true),
                 NEW_FOLDER_WITH_SELECTION.item(false),
                 NEW_SMART_FOLDER.item(false),
-                NEW_TAB.item(false),
+                NEW_TAB.item(true),
                 OPEN.item(false),
                 alternate(OPEN_IN_NEW_TAB, false),
                 alternate(OPEN_AND_CLOSE, false),
@@ -401,7 +397,15 @@ pub fn commands() -> Commands {
         ))
         .group(CommandGroup::after(
             WindowArrangement,
-            vec![separator(), SHOW_PROGRESS_WINDOW.item(false)],
+            vec![
+                separator(),
+                SHOW_PREVIOUS_TAB.item(false),
+                SHOW_NEXT_TAB.item(false),
+                MOVE_TAB_TO_NEW_WINDOW.item(false),
+                MERGE_ALL_WINDOWS.item(false),
+                separator(),
+                SHOW_PROGRESS_WINDOW.item(false),
+            ],
         ))
 }
 

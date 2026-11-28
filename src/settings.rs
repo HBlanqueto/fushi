@@ -57,6 +57,7 @@ pub struct Preferences {
     pub remove_old_trash_items: bool,
     pub folders_on_top: bool,
     pub search_scope: usize,
+    pub open_folders_in_tabs: bool,
 }
 
 // Finder's defaults on a new account (docs/finder-window.md and Finder Settings).
@@ -85,6 +86,7 @@ impl Default for Preferences {
             remove_old_trash_items: false,
             folders_on_top: false,
             search_scope: THIS_COMPUTER,
+            open_folders_in_tabs: true,
         }
     }
 }
@@ -180,25 +182,25 @@ fn row(height: f32, x: f32, control: impl IntoElement) -> Rect {
         .child(control)
 }
 
-/// A Finder setting Fushi has no service behind yet (iCloud, a desktop, tabs, Bonjour): drawn disabled in Finder's
+/// A Finder setting Fushi has no service behind yet (iCloud, a desktop, Bonjour): drawn disabled in Finder's
 /// place and state, storing nothing, until the feature exists.
 fn unavailable(label: impl Into<Cow<'static, str>>, checked: bool) -> Checkbox {
     Checkbox::new(label, use_state(|| checked)).disabled(true)
 }
 
-/// `unavailable` with its label wrapped at `width`, as Finder's two-line settings.
-fn unavailable_wrapped(label: &'static str, width: f32, checked: bool) -> HStack {
+/// A checkbox with its label wrapped at `width`, as Finder's two-line settings.
+fn wrapped(control: Checkbox, label: &'static str, width: f32, enabled: bool) -> HStack {
     let style = CheckboxStyle::tengen();
     HStack::new()
         .spacing(style.label_gap)
         .cross_align(Alignment::Start)
-        .child(unavailable(label, checked).style(|style| CheckboxStyle {
+        .child(control.style(|style| CheckboxStyle {
             label_position: None,
             ..style
         }))
         .child(
             rect()
-                .opacity(style.disabled_opacity)
+                .opacity(if enabled { 1.0 } else { style.disabled_opacity })
                 .child(Text::new(label).width(Size::px(width))),
         )
 }
@@ -340,7 +342,12 @@ impl Component for General {
             .child(row(
                 45.0,
                 30.0,
-                unavailable_wrapped(tr!("sync-desktop-documents"), 210.0, false),
+                wrapped(
+                    unavailable(tr!("sync-desktop-documents"), false),
+                    tr!("sync-desktop-documents"),
+                    210.0,
+                    false,
+                ),
             ))
             .child(row(
                 47.1,
@@ -350,7 +357,16 @@ impl Component for General {
             .child(row(
                 51.0,
                 30.0,
-                unavailable_wrapped(tr!("open-folders-in-tabs"), 229.0, true),
+                wrapped(
+                    checkbox(
+                        tr!("open-folders-in-tabs"),
+                        "open_folders_in_tabs",
+                        defaults.open_folders_in_tabs,
+                    ),
+                    tr!("open-folders-in-tabs"),
+                    229.0,
+                    true,
+                ),
             ))
             .child(row(
                 57.0,
