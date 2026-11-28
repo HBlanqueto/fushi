@@ -222,7 +222,19 @@ impl Component for SettingsView {
         // Finder opens its settings on the tab shown last.
         let tab = use_app_storage("settings_tab", 0usize);
         TabView::new(tr!("settings-title"))
-            .style(|_| TabViewStyle::toolbar())
+            // Finder's tab icons are 20 pt (BK sizes symbols 1.25 per point) in a toolbar as tall as the kit's.
+            .style(|_| {
+                let toolbar = TabViewStyle::toolbar();
+                let grown = 25.0 - toolbar.icon_size;
+                TabViewStyle {
+                    icon_size: 25.0,
+                    tab_padding: (
+                        toolbar.tab_padding.0 - grown / 2.0,
+                        toolbar.tab_padding.1 - grown / 2.0,
+                    ),
+                    ..toolbar
+                }
+            })
             .selection(tab)
             .tab(Symbol::GearShape, tr!("general"), General.into_element())
             .tab(Symbol::Tag, tr!("tags"), tags_pane())
@@ -602,7 +614,7 @@ fn sidebar_pane() -> VStack {
                     "sidebar_recents",
                     d.sidebar_recents,
                 ),
-                off(tr!("shared").into(), Symbol::Person, false).into_element(),
+                off(tr!("shared").into(), Symbol::Person2, false).into_element(),
             ],
             32.0,
         ),
@@ -657,12 +669,12 @@ fn sidebar_pane() -> VStack {
                     "sidebar_external_disks",
                     d.sidebar_external_disks,
                 ),
-                off(tr!("cds-dvds-ios").into(), Symbol::Circle, true).into_element(),
+                off(tr!("cds-dvds-ios").into(), Symbol::OpticalDisc, true).into_element(),
                 off(tr!("airdrop").into(), Symbol::Wifi, false).into_element(),
-                off(tr!("bonjour-computers").into(), Symbol::Network, true).into_element(),
+                off(tr!("bonjour-computers").into(), Symbol::Bonjour, true).into_element(),
                 item(
                     tr!("connected-servers").into(),
-                    Symbol::Display,
+                    Symbol::Pc,
                     "sidebar_connected_servers",
                     d.sidebar_connected_servers,
                 ),
@@ -679,7 +691,7 @@ fn sidebar_pane() -> VStack {
             Some(tr!("tags")),
             vec![item(
                 tr!("recent-tags").into(),
-                Symbol::Tag,
+                Symbol::CircleBadge2,
                 "sidebar_recent_tags",
                 d.sidebar_recent_tags,
             )],
