@@ -1159,7 +1159,7 @@ impl Component for FinderWindow {
                                 .width(Size::fill())
                                 .height(Size::fill())
                                 .child(content)
-                                .safe_area_inset(
+                                .safe_area_bar(
                                     VerticalEdge::Bottom,
                                     VStack::new()
                                         .maybe_child(
@@ -1180,7 +1180,7 @@ impl Component for FinderWindow {
                     )
                     .maybe_child(preview_pane),
             )
-            .safe_area_inset(
+            .safe_area_bar(
                 VerticalEdge::Top,
                 toolbar::toolbar(
                     sidebar::place_name(&places, &current),
