@@ -908,6 +908,11 @@ pub fn watch(
     })
 }
 
+/// The compositor draws the bottom bar's edge from the bar's own chrome, which stops at the preview pane.
+pub fn bottom_pocket_spans_window() -> bool {
+    false
+}
+
 /// Linux has no bundles that a file manager shows as one item.
 pub fn is_package(_path: &Path) -> bool {
     false

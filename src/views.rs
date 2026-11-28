@@ -241,7 +241,7 @@ pub fn preview_pane(
         .last()
         .and_then(|&index| items.get(index).cloned());
     // AppKit draws the pocket's line in the point above the bars, so the strip takes it too.
-    let strip = if bottom_bar > 0.0 {
+    let strip = if bottom_bar > 0.0 && platform::bottom_pocket_spans_window() {
         bottom_bar + 1.0
     } else {
         0.0
@@ -265,7 +265,7 @@ pub fn preview_pane(
                     )
                     // AppKit's scroll pocket under the path bar spans the window, but Finder's stops at
                     // the pane: a chrome of the kit's own, above the pocket, covers the pane's strip.
-                    .child(
+                    .maybe_child((strip > 0.0).then(|| {
                         rect()
                             .position(Position::new_absolute().left(0.0).bottom(0.0))
                             .width(Size::fill())
@@ -275,8 +275,8 @@ pub fn preview_pane(
                                 rect()
                                     .expanded()
                                     .background_style(ShapeStyle::Role(Role::WindowBackground)),
-                            ),
-                    ),
+                            )
+                    })),
             )
             .into_element()
     })
