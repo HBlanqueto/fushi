@@ -317,20 +317,7 @@ impl Component for SettingsView {
         // Finder opens its settings on the tab shown last.
         let tab = use_app_storage("settings_tab", 0usize);
         TabView::new(tr!("settings-title"))
-            // Finder's tab icons are 20 pt (BK sizes symbols 1.25 per point) in a toolbar as tall as the kit's, their
-            // icon and label 3.5 points higher than the kit centers them.
-            .style(|_| {
-                let toolbar = TabViewStyle::toolbar();
-                let grown = 25.0 - toolbar.icon_size;
-                TabViewStyle {
-                    icon_size: 25.0,
-                    tab_padding: (
-                        toolbar.tab_padding.0 - grown / 2.0 - 3.5,
-                        toolbar.tab_padding.1 - grown / 2.0 + 3.5,
-                    ),
-                    ..toolbar
-                }
-            })
+            .style(|_| TabViewStyle::toolbar())
             .selection(tab)
             .tab(Symbol::GearShape, tr!("general"), General.into_element())
             .tab(Symbol::Tag, tr!("tags"), TagsPane.into_element())
@@ -1089,7 +1076,7 @@ impl Component for TagsPane {
             }
             None => Alert::new("", ""),
         };
-        pane(377.0, 19.0, 20.0)
+        pane(377.0, 20.0, 20.0)
             .on_sized(move |event: Event<SizedEventData>| {
                 let mut known = *areas.peek();
                 known.pane = event.area;
@@ -1116,7 +1103,7 @@ impl Component for TagsPane {
                     }
                 }
             })
-            .child(row(19.0, 27.0, heading(tr!("show-tags-in-sidebar"))))
+            .child(row(18.0, 27.0, heading(tr!("show-tags-in-sidebar"))))
             .child(row(259.0, 20.0, table))
             .child(row(34.0, 20.0, add_remove))
             .child(row(
@@ -1302,7 +1289,7 @@ fn sidebar_pane() -> VStack {
             16.0,
         ),
     ];
-    pane(391.0, 19.0, 32.0)
+    pane(391.0, 20.0, 31.0)
         .child(row(32.0, 27.0, heading(tr!("show-in-sidebar"))))
         .children(rows.into_iter().flatten().map(IntoElement::into_element))
 }
@@ -1317,7 +1304,7 @@ fn advanced_pane() -> VStack {
         .item(tr!("search-current-folder"))
         .item(tr!("search-previous-scope"))
         .width(Size::px(274.0));
-    pane(394.0, 19.0, 19.0)
+    pane(394.0, 20.0, 18.0)
         .child(row(
             26.0,
             28.0,

@@ -80,6 +80,7 @@ fn main() -> Result<(), RunError> {
         .scene(Settings::new(|| SettingsView).options(|window| {
             window
                 .size((377, 527))
+                .window_style(WindowStyle::HiddenTitleBar)
                 .window_resizability(WindowResizability::ContentSize)
         }))
         .scene(

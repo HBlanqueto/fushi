@@ -15,9 +15,9 @@ Coordinates are points from the window's top-left corner; "below the toolbar" co
 ## 1. Chrome
 
 1. Title «Configuración del Finder» (nib `1.title`, en "Finder Settings"), 13 pt bold, centered; it never changes per tab.
-2. Title bar 32 tall, toolbar 56 (y 32–88), 1 px separator at y 88. Corner radius 16.
+2. One bar (AppKit's `.preference` toolbar style): the title on the lights' row, 32 tall, and the toolbar 56 (y 32–88) on the same title bar material (dark #262627), a 1 px separator at y 88 (#2e2e30), the content from there. Corner radius 16.
 3. Only Close works: minimize and zoom are disabled, there is no full-screen button, the window does not resize.
-4. Toolbar tabs General, Etiquetas, Barra lateral, Avanzado (nib `258/968/260/261.label`; symbols gearshape, tag, sidebar.left, gearshape.2): 55, 62, 76 and 63 wide, 1 apart, centered. The selected tab has a rounded platter 48 tall and an accent icon and label; labels are about 11 pt.
+4. Toolbar tabs General, Etiquetas, Barra lateral, Avanzado (nib `258/968/260/261.label`; symbols gearshape, tag, sidebar.left, gearshape.2): 55, 62, 76 and 63 wide, 1 apart, centered. The selected tab stands on Liquid Glass as wide as the tab, from y 32, 48 tall, radius 8, light rims at its top and bottom rows and a dark edge at its sides; its icon and label are in the accent. Labels are about 11 pt; icons 20 pt (glyph y 37–57), labels y 64–73. The pointer and a held press show nothing on a tab; the glass jumps on release, with no animation (recorded 2026-11-27 with `screencapture -v`; the SwiftUI `Settings` twin behaves the same).
 5. Text: 13 pt at 85 % white; secondary text 55 % white; checkboxes filled with the accent when checked.
 
 ## 2. Size per tab and behavior
@@ -62,7 +62,7 @@ Coordinates are points from the window's top-left corner; "below the toolbar" co
 
 ## 7. Fushi
 
-1. `src/settings.rs` builds the four tabs with these margins and pitches; each tab's pane is as wide as Finder's, and the `ContentSize` Settings scene (BK) fits the window to it, top edge fixed, animated on macOS.
+1. `src/settings.rs` builds the four tabs with these margins and pitches; each tab's pane is as wide as Finder's, and the `ContentSize` Settings scene (BK) fits the window to it, top edge fixed, animated on macOS. The scene is `HiddenTitleBar`, so BK's `TabViewStyle::toolbar()` tabs are the window's `Preference` bar: on macOS AppKit draws the title row and the bar's material and separator, and the chosen tab is AppKit's glass; on Linux the kit draws the bar and the compositor the glass. Only close works, as in Finder.
 2. Options with no Linux service behind them are drawn disabled in Finder's place, text and check state, and store nothing: the desktop items (Fushi draws no desktop), the iCloud Drive warning, «Sugerir nombres de archivos», «Mostrar extensiones…» (Linux has no hidden-extension flag), Compartido, iCloud Drive, Almacenamiento en la nube, the computer row (no Computer view; named by `platform::computer_name`), Discos CD/DVD (volumes carry no optical kind yet), AirDrop, Computadoras Bonjour (no Network view), «En el escritorio» and the tint switch. The session that builds a feature behind one enables it.
 3. Etiquetas works on `user.xdg.tags`: the table lists Finder's ten tags plus every tag a walk of home finds; double-click or Return renames, + adds «Sin título», − deletes after Finder's question, a drag reorders the rows or moves a tag into, within or out of the favorites box, and the checkbox sets what the sidebar's Tags section lists. Rename and delete rewrite every tagged item on a thread. The File menu's color dots apply each color's tag by its current name; they do not follow the favorites' order yet (BK has no way to change a menu item's swatch).
 4. «Buscar en esta Mac» reads «Search This Computer» in Fushi.
