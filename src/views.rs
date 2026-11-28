@@ -9,7 +9,7 @@ use bk::app::{Action, COPY};
 use bk::drag::DragPayload;
 use bk::menu::MenuItem;
 use bk::prelude::*;
-use bk::views::collection::{CollectionView, FieldEditor};
+use bk::views::collection::{CollectionView, FieldEditor, select, type_select, type_select_prefix};
 use bk::views::table::{DisclosureTableRow, SortOrder, Table, TruncationMode};
 use bk::views::tree::{Browser, TreeNode};
 use serde::{Deserialize, Serialize};
@@ -897,7 +897,8 @@ fn gallery_view(
                 thumbnail.background_style(ShapeStyle::Role(Role::SystemFill))
             })
             .on_mouse_down(move |event: Event<MouseEventData>| {
-                selection.set(vec![index]);
+                let chosen = select(&selection.peek(), index, bk::platform::modifier_flags());
+                selection.set(chosen);
                 if EventsCombos::<()>::pressed(event.global_location).is_double() {
                     open(vec![index]);
                 }
@@ -907,6 +908,8 @@ fn gallery_view(
             .into_element()
     });
     let (count, step_open) = (items.len(), open.clone());
+    let names: Vec<String> = items.iter().map(|item| item.display.clone()).collect();
+    let mut typed = use_state(|| (String::new(), std::time::Instant::now()));
     VStack::new()
         .expanded()
         .a11y_focusable(true)
@@ -924,6 +927,20 @@ fn gallery_view(
                 }
                 (Key::Named(NamedKey::ArrowRight), Some(at)) => {
                     selection.set(vec![(at + 1).min(count.saturating_sub(1))])
+                }
+                // Typed letters pick an item, as in the other views.
+                (Key::Character(letters), _)
+                    if !event
+                        .modifiers
+                        .intersects(Modifiers::META | Modifiers::CONTROL | Modifiers::ALT) =>
+                {
+                    let mut state = typed.peek().clone();
+                    if let Some(found) = type_select_prefix(&mut state, letters)
+                        .and_then(|prefix| type_select(names.iter().map(String::as_str), &prefix))
+                    {
+                        selection.set(vec![found]);
+                    }
+                    typed.set(state);
                 }
                 _ => {}
             }
