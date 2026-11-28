@@ -60,10 +60,12 @@ fn md5(message: &[u8]) -> [u8; 16] {
     }
     padded.extend_from_slice(&((message.len() as u64).wrapping_mul(8)).to_le_bytes());
     let mut state: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
-    for block in padded.chunks_exact(64) {
+    for block in padded.as_chunks::<64>().0 {
         let words: Vec<u32> = block
-            .chunks_exact(4)
-            .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|word| u32::from_le_bytes(*word))
             .collect();
         let [mut a, mut b, mut c, mut d] = state;
         for i in 0..64 {
@@ -85,8 +87,8 @@ fn md5(message: &[u8]) -> [u8; 16] {
         }
     }
     let mut digest = [0u8; 16];
-    for (chunk, word) in digest.chunks_exact_mut(4).zip(state) {
-        chunk.copy_from_slice(&word.to_le_bytes());
+    for (chunk, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(state) {
+        *chunk = word.to_le_bytes();
     }
     digest
 }
@@ -140,7 +142,7 @@ mod tests {
         let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
         png.extend(chunk(b"IHDR", &[0; 13]));
         png.extend(chunk(b"tEXt", b"Thumb::URI\0file:///a"));
-        png.extend(chunk(b"tEXt", b"Thumb::MTime\01700000000"));
+        png.extend(chunk(b"tEXt", b"Thumb::MTime\x001700000000"));
         png.extend(chunk(b"IEND", &[]));
         assert_eq!(text(&png, "Thumb::MTime"), Some("1700000000"));
         assert_eq!(text(&png, "Thumb::URI"), Some("file:///a"));

@@ -257,7 +257,11 @@ fn icon_names(path: &Path) -> Vec<String> {
 /// The thumbnail another app cached for `path` per the Thumbnail Managing Standard, when it is as new as the file.
 fn thumbnail(path: &Path, size: u32) -> Option<Vec<u8>> {
     let modified = fs::metadata(path).ok()?.modified().ok()?;
-    let seconds = modified.duration_since(UNIX_EPOCH).ok()?.as_secs().to_string();
+    let seconds = modified
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_secs()
+        .to_string();
     let cache = env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
