@@ -62,8 +62,8 @@ Times are from the trigger (the AX call); "one frame" means the next frame alrea
 | List disclosure expand (§10) | children, rows below | slide: the children come out from under the folder, last child first | ease-in-out cubic-bezier(0.42, 0, 0.61, 0.96), 242 ms from 24 ms | `TABLE.disclosure_open_ms` 240 with `ease_in_ease_out`: matches |
 | List disclosure collapse (§10) | children, rows below | slide back under the folder | ease-out (0, 0, 0.56, 1), 202 ms from 12 ms | `TABLE.disclosure_close_ms` 200 with `ease_out_appkit`: matches |
 | Items appearing and leaving, folder open, new column, gallery preview (§10) | content | one frame | — | matches |
-| New tab (§11) | tab widths; the new tab grows in at the trailing end | spring | ω0 19.0, ζ 0.93 = `Spring(330 ms, bounce 0.07)`; settled ≈ 273 ms | AppKit's own bar on macOS: matches; none on Linux |
-| Tab closed (§11) | the tab goes in one frame; the others widen | spring | ω0 20.7, ζ ≈ 1 = `Spring(303 ms)`; settled ≈ 300 ms | AppKit's own bar on macOS: matches; none on Linux |
+| New tab (§11) | tab widths; the new tab grows in at the trailing end | spring | ω0 19.0, ζ 0.93 = `Spring(330 ms, bounce 0.07)`; settled ≈ 273 ms | AppKit's own bar on macOS: matches; BK's `TabBar` on Linux, `TAB_BAR` spring (320 ms, bounce 0.05) |
+| Tab closed (§11) | the tab goes in one frame; the others widen | spring | ω0 20.7, ζ ≈ 1 = `Spring(303 ms)`; settled ≈ 300 ms | AppKit's own bar on macOS: matches; BK's `TabBar` on Linux: the others widen over ≈ 370 ms (seen on macOS with the bar forced on) |
 
 ## 1. Toolbar search: circle and field
 
