@@ -34,6 +34,8 @@ use crate::settings::SettingsView;
 use crate::window::{FOLDER_WINDOW, FinderWindow, Open};
 
 const ID: &str = "org.malaysia.Fushi";
+// Finder's windows stop at 280 pt high (measured 2026-11-27): BK's min_size counts below the 52 pt bar, and its split view keeps the width.
+const FOLDER_WINDOW_MIN_SIZE: (u32, u32) = (0, 228);
 
 /// The running instance, which takes the folders a second `fushi` or D-Bus hands over.
 static INSTANCE: OnceLock<Instance> = OnceLock::new();
@@ -60,6 +62,7 @@ fn main() -> Result<(), RunError> {
             window
                 .size((920, 436))
                 .window_style(WindowStyle::HiddenTitleBar)
+                .min_size(Some(FOLDER_WINDOW_MIN_SIZE))
                 .tabbing_identifier(FOLDER_WINDOW)
         })
         .scene(
@@ -70,6 +73,7 @@ fn main() -> Result<(), RunError> {
                 window
                     .size((920, 436))
                     .window_style(WindowStyle::HiddenTitleBar)
+                    .min_size(Some(FOLDER_WINDOW_MIN_SIZE))
                     .tabbing_identifier(FOLDER_WINDOW)
             }),
         )
