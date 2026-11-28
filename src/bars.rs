@@ -60,7 +60,8 @@ pub fn path_bar(current: &Path, mut history: State<History<PathBuf>>) -> Element
 fn finder_path_style(style: PathControlStyle) -> PathControlStyle {
     let scale = SUBHEADLINE.size as f32 / style.font.size as f32;
     PathControlStyle {
-        icon_size: style.icon_size * scale,
+        // Finder draws a segment's icon at 14 pt, AppKit's small control size (fitted pixel for pixel).
+        icon_size: 14.0,
         chevron_size: style.chevron_size * scale,
         label: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
         chevron: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),

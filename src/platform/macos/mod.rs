@@ -6,7 +6,10 @@ use std::process::Command;
 use std::time::Instant;
 
 use objc2::AnyThread;
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSWorkspace};
+use objc2_app_kit::{
+    NSBitmapImageFileType, NSBitmapImageRep, NSCalibratedRGBColorSpace, NSColorSpace,
+    NSGraphicsContext, NSWorkspace,
+};
 use objc2_foundation::{
     NSDictionary, NSFileManager, NSPoint, NSRect, NSSize, NSString, NSURL,
     NSURLLocalizedTypeDescriptionKey,
@@ -35,14 +38,34 @@ pub fn places(home: &Path) -> Vec<Place> {
     .collect()
 }
 
-/// The PNG of the icon Finder shows for `path`, `size` pixels square.
+/// The PNG of the icon Finder shows for `path`, drawn by AppKit `size` pixels square as Finder draws it: the
+/// artwork for that size, scaled with AppKit's own filter.
 pub fn icon(path: &Path, size: u32) -> Option<Vec<u8>> {
     let image = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path.to_str()?));
+    let pixels = size as isize;
+    // SAFETY: null planes make the bitmap own its pixels, and the color space name is AppKit's constant.
+    let bitmap = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(),
+            std::ptr::null_mut(),
+            pixels,
+            pixels,
+            8,
+            4,
+            true,
+            false,
+            NSCalibratedRGBColorSpace,
+            0,
+            0,
+        )
+    }?
+    .bitmapImageRepByRetaggingWithColorSpace(&NSColorSpace::sRGBColorSpace())?;
+    let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap)?;
+    let previous = NSGraphicsContext::currentContext();
+    NSGraphicsContext::setCurrentContext(Some(&context));
     let side = f64::from(size);
-    let mut rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(side, side));
-    // SAFETY: a null context and hints ask AppKit for the representation that best fits `rect`.
-    let picture = unsafe { image.CGImageForProposedRect_context_hints(&mut rect, None, None) }?;
-    let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &picture);
+    image.drawInRect(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(side, side)));
+    NSGraphicsContext::setCurrentContext(previous.as_deref());
     // SAFETY: an empty properties dictionary is valid for PNG.
     let png = unsafe {
         bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
