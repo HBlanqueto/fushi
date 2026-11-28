@@ -13,7 +13,7 @@ use bk::views::collection::{CollectionView, FieldEditor};
 use bk::views::table::{DisclosureTableRow, SortOrder, Table, TruncationMode};
 use bk::views::tree::{Browser, TreeNode};
 use serde::{Deserialize, Serialize};
-use torin::prelude::Position;
+use torin::prelude::Gaps;
 
 use crate::folder::{self, Item};
 use crate::localize::tr;
@@ -47,8 +47,9 @@ const KIND_TEXT_WIDTH: f32 = 103.0;
 // Finder's column view, measured: 245 pt columns; the preview shows a 203 pt picture of the item.
 const BROWSER_COLUMN_WIDTH: f32 = 245.0;
 const PREVIEW_SIZE: f32 = 203.0;
-// docs/finder-behavior/gallery-view.md, "Preview pane", and column-view.md, "Preview column".
-pub const PREVIEW_PANE_WIDTH: f32 = 294.0;
+// Finder's preview pane measured at a 920 pt window (View ▸ Show Preview, icon view), and the rows of
+// column-view.md, "Preview column".
+pub const PREVIEW_PANE_WIDTH: f32 = 250.0;
 const INFO_ROW_HEIGHT: f32 = 22.0;
 // Finder's gallery view, measured with medium thumbnails: the preview fills the content 32 pt in;
 // 48 pt thumbnails sit 11 pt apart, the selected one on a backing 3 pt larger on each side, over a
@@ -153,7 +154,23 @@ pub fn content(
             .into_element()
         }
         ViewMode::Gallery => {
-            gallery_view(items, selection, open, content_size, on_action).into_element()
+            let (items, open) = (items.to_vec(), Rc::new(open));
+            InSafeArea::new(move |insets| {
+                let open = open.clone();
+                let (width, height) = content_size;
+                rect()
+                    .expanded()
+                    .padding(Gaps::new(insets.top, 0.0, insets.bottom, 0.0))
+                    .child(gallery_view(
+                        &items,
+                        selection,
+                        move |rows| open(rows),
+                        (width, height - insets.top - insets.bottom),
+                        on_action.clone(),
+                    ))
+                    .into_element()
+            })
+            .into_element()
         }
         ViewMode::Columns => {
             let listing = (*sort_order.read(), show_hidden);
@@ -186,6 +203,29 @@ pub fn content(
     }
 }
 
+/// A view laid out with the insets of the bars floating over it, for views that do not scroll by
+/// themselves (a BK `ScrollView` pads its content by them on its own).
+struct InSafeArea(Rc<dyn Fn(SafeAreaInsets) -> Element>);
+
+impl InSafeArea {
+    fn new(view: impl Fn(SafeAreaInsets) -> Element + 'static) -> Self {
+        Self(Rc::new(view))
+    }
+}
+
+// The closure is rebuilt with each render of the window, as the view it replaces was.
+impl PartialEq for InSafeArea {
+    fn eq(&self, _: &Self) -> bool {
+        false
+    }
+}
+
+impl Component for InSafeArea {
+    fn render(&self) -> impl IntoElement {
+        (self.0)(use_safe_area_insets())
+    }
+}
+
 /// View ▸ Show Preview's pane on the right of icon, list and gallery views, for the item selected
 /// last; column view has its preview column instead.
 pub fn preview_pane(
@@ -193,28 +233,20 @@ pub fn preview_pane(
     selection: State<Vec<usize>>,
     mode: ViewMode,
     shown: bool,
-    (width, height): (f32, f32),
 ) -> Option<Element> {
     let item = selection
         .read()
         .last()
         .and_then(|&index| items.get(index).cloned());
     (shown && mode != ViewMode::Columns).then(|| {
+        // The pane scrolls under the toolbar as the views do; the bottom bar stops at its edge.
         HStack::new()
-            .position(
-                Position::new_absolute()
-                    .left(width - PREVIEW_PANE_WIDTH - 1.0)
-                    .top(0.0),
-            )
-            .height(Size::px(height))
+            .height(Size::fill())
             .child(Divider::new().width(Size::px(1.0)).height(Size::fill()))
-            // shortcut: the pane clips instead of scrolling, since a ScrollView placed this way loses its
-            // offset; make it scroll when the pane moves into the layout flow.
             .child(
-                rect()
+                ScrollView::new()
                     .width(Size::px(PREVIEW_PANE_WIDTH))
                     .height(Size::fill())
-                    .overflow(Overflow::Clip)
                     .maybe_child(item.map(|item| preview(&item).into_element())),
             )
             .into_element()
@@ -232,7 +264,7 @@ fn fitting_kind(kinds: Vec<String>, width: f32, measure: impl Fn(&str) -> f32) -
 
 // Finder's Kind at its default width: the system's kind, or one of Finder's shorter forms
 // (`LocalizableMerged.strings` KIND_FORMATTER_<n>_<i>, docs/finder-behavior/list-view.md).
-fn finder_kind(item: &Item) -> String {
+fn finder_kind(item: &Item, width: f32) -> String {
     let long = platform::kind(&item.path, item.is_dir);
     let extension = item
         .path
@@ -250,7 +282,7 @@ fn finder_kind(item: &Item) -> String {
     let size = TableStyle::tengen().font.size as f32;
     fitting_kind(
         std::iter::once(long).chain(shorter).collect(),
-        KIND_TEXT_WIDTH,
+        width,
         |kind| bk::menu::measure_text(kind, size),
     )
 }
@@ -582,7 +614,7 @@ fn list_view(
                     item.display.clone(),
                     item.modified.map(format::date_modified).unwrap_or_default(),
                     size.clone(),
-                    finder_kind(item),
+                    finder_kind(item, KIND_TEXT_WIDTH),
                 ]
             })
             .collect(),
@@ -757,6 +789,11 @@ fn preview(item: &Item) -> impl IntoElement {
     } else {
         format::byte_count(item.size)
     };
+    // Finder's preview shows the kind that fits beside the size: «Texto sin formato - 5 bytes».
+    let font = TableStyle::tengen().font.size as f32;
+    let room = PREVIEW_PANE_WIDTH
+        - 2.0 * SPACE_3
+        - bk::menu::measure_text(&tr!("kind-and-size", kind = "", size = size.clone()), font);
     VStack::new()
         .width(Size::fill())
         .padding(SPACE_3)
@@ -766,7 +803,7 @@ fn preview(item: &Item) -> impl IntoElement {
         .child(
             Text::new(tr!(
                 "kind-and-size",
-                kind = platform::kind(&item.path, item.is_dir),
+                kind = finder_kind(item, room),
                 size = size
             ))
             .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
@@ -786,10 +823,15 @@ fn information(item: &Item) -> Element {
                 .width(Size::fill())
                 .height(Size::px(INFO_ROW_HEIGHT))
                 .cross_align(Alignment::Center)
-                .child(rect().width(Size::flex(1.0)).child(
-                    Text::new(title).foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
-                ))
-                .child(Text::new(format::date_absolute(when)))
+                .child(
+                    rect().width(Size::flex(1.0)).child(
+                        Text::new(title)
+                            .line_limit(1)
+                            .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
+                    ),
+                )
+                // Finder's pane dates are relative, «hoy, 6:08 p.m.», as in list view.
+                .child(Text::new(format::date_modified(when)).line_limit(1))
         })
     };
     VStack::new()
@@ -823,7 +865,12 @@ fn column_view(items: &[Item], column_path: State<Vec<usize>>, listing: Listing)
         .preview(move |path| {
             item_at(&items, &path, listing).map_or_else(
                 || rect().into_element(),
-                |item| preview(&item).into_element(),
+                |item| {
+                    ScrollView::new()
+                        .expanded()
+                        .child(preview(&item))
+                        .into_element()
+                },
             )
         })
 }

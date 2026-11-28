@@ -19,7 +19,7 @@ use bk::prelude::*;
 use bk::views::feedback::Alert;
 use bk::views::navigation::History;
 use bk::views::table::SortOrder;
-use torin::prelude::Gaps;
+use torin::prelude::{Content, Direction};
 
 use crate::folder::{self, Item};
 use crate::go_to;
@@ -222,6 +222,39 @@ impl Component for FinderWindow {
         });
         let current = history.read().current().clone();
         let recent_folders = use_app_storage("recent_folders", Vec::<PathBuf>::new());
+        // A folder opens with the view it was left in (views::FolderView); only a change made in it is kept.
+        let folder_views = use_app_storage(
+            "folder_views",
+            BTreeMap::<PathBuf, views::FolderView>::new(),
+        );
+        use_side_effect(move || {
+            let folder = history.read().current().clone();
+            if let Some(view) = folder_views.peek().get(&folder).copied() {
+                let (mut mode, mut sort_order) = (mode, sort_order);
+                let (mut icon_size, mut grouped) = (icon_size, grouped);
+                mode.set_if_modified(view.mode);
+                sort_order.set_if_modified(view.sort_order());
+                icon_size.set_if_modified(view.icon_size);
+                grouped.set_if_modified(view.grouped);
+            }
+        });
+        let view_changed = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
+        use_side_effect(move || {
+            let view = views::FolderView::new(
+                *mode.read(),
+                *sort_order.read(),
+                *icon_size.read(),
+                *grouped.read(),
+            );
+            if !view_changed.replace(true) {
+                return;
+            }
+            let folder = history.peek().current().clone();
+            if folder_views.peek().get(&folder) != Some(&view) {
+                let mut folder_views = folder_views;
+                folder_views.write().insert(folder, view);
+            }
+        });
         // A folder opens with the view it was left in (views::FolderView); only a change made in it is kept.
         let folder_views = use_app_storage(
             "folder_views",
@@ -1044,11 +1077,7 @@ impl Component for FinderWindow {
             selection,
             *mode.read(),
             *preview_shown.read(),
-            *content_size.read(),
         );
-        let preview_width = preview_pane
-            .as_ref()
-            .map_or(0.0, |_| views::PREVIEW_PANE_WIDTH + 1.0);
         let detail = rect()
             .width(Size::fill())
             .height(Size::fill())
@@ -1086,29 +1115,33 @@ impl Component for FinderWindow {
                         content_size.set_if_modified((event.area.width(), event.area.height()));
                     })
                     // Finder's path and status bars float over the views, which scroll behind them;
-                    // the preview pane stands beside both, in the room this padding leaves.
-                    .padding(Gaps::new(0.0, preview_width, 0.0, 0.0))
+                    // the preview pane stands beside both.
+                    .direction(Direction::Horizontal)
+                    .content(Content::flex())
                     .child(
-                        rect()
-                            .width(Size::fill())
-                            .height(Size::fill())
-                            .child(content)
-                            .safe_area_inset(
-                                VerticalEdge::Bottom,
-                                VStack::new()
-                                    .maybe_child(
-                                        path_bar_shown
-                                            .read()
-                                            .then(|| bars::path_bar(&current, history)),
-                                    )
-                                    .maybe_child(status_bar_shown.read().then(|| {
-                                        bars::status_bar(
-                                            &current,
-                                            items.read().len(),
-                                            (*mode.read() == ViewMode::Icons).then_some(icon_size),
+                        rect().width(Size::flex(1.0)).height(Size::fill()).child(
+                            rect()
+                                .width(Size::fill())
+                                .height(Size::fill())
+                                .child(content)
+                                .safe_area_inset(
+                                    VerticalEdge::Bottom,
+                                    VStack::new()
+                                        .maybe_child(
+                                            path_bar_shown
+                                                .read()
+                                                .then(|| bars::path_bar(&current, history)),
                                         )
-                                    })),
-                            ),
+                                        .maybe_child(status_bar_shown.read().then(|| {
+                                            bars::status_bar(
+                                                &current,
+                                                items.read().len(),
+                                                (*mode.read() == ViewMode::Icons)
+                                                    .then_some(icon_size),
+                                            )
+                                        })),
+                                ),
+                        ),
                     )
                     .maybe_child(preview_pane),
             )
