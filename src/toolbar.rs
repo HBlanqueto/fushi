@@ -43,23 +43,32 @@ pub fn toolbar(
     Titlebar::new()
         .title(title)
         .with_sidebar(true)
-        .left(
-            ToolGroup::new()
-                .style(|style: ToolGroupStyle| ToolGroupStyle {
-                    separator: Some(StateValue::new(ShapeStyle::Role(Role::Separator))),
-                    item_size: (slot_width(&style, BACK_FORWARD_WIDTH, 2), style.item_size.1),
-                    ..style
-                })
-                .child(
-                    IconButton::new(Symbol::ChevronLeft, BACK.title())
-                        .disabled(!history.read().can_go_back())
-                        .on_press(move |_| history.write().back()),
-                )
-                .child(
-                    IconButton::new(Symbol::ChevronRight, FORWARD.title())
-                        .disabled(!history.read().can_go_forward())
-                        .on_press(move |_| history.write().forward()),
-                ),
+        .toolbar_removing(ToolbarDefaultItemKind::SidebarToggle)
+        // Finder's Back/Forward leaves last for the «»» menu, as a disabled "Back/Forward" row.
+        .toolbar(
+            ToolbarItem::new(
+                ToolbarItemPlacement::Navigation,
+                ToolGroup::new()
+                    .style(|style: ToolGroupStyle| ToolGroupStyle {
+                        separator: Some(StateValue::new(ShapeStyle::Role(Role::Separator))),
+                        item_size: (slot_width(&style, BACK_FORWARD_WIDTH, 2), style.item_size.1),
+                        ..style
+                    })
+                    .child(
+                        IconButton::new(Symbol::ChevronLeft, BACK.title())
+                            .disabled(!history.read().can_go_back())
+                            .on_press(move |_| history.write().back()),
+                    )
+                    .child(
+                        IconButton::new(Symbol::ChevronRight, FORWARD.title())
+                            .disabled(!history.read().can_go_forward())
+                            .on_press(move |_| history.write().forward()),
+                    ),
+            )
+            .menu_form(
+                vec![MenuItem::action("back-forward", tr!("back-forward")).with_enabled(false)],
+                on_action.clone(),
+            ),
         )
         // Finder's View control: four segments while the bar has room, its pop-up when it does not.
         .toolbar(

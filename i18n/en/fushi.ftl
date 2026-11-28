@@ -73,6 +73,7 @@ show-view-options = Show View Options
 show-preview-options = Show Preview Options
 menu-go = Go
 back = Back
+back-forward = Back/Forward
 forward = Forward
 enclosing-folder = Enclosing Folder
 # Menu alternates.
