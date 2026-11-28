@@ -12,6 +12,7 @@ use bk::prelude::*;
 use bk::views::collection::{CollectionView, FieldEditor};
 use bk::views::table::{DisclosureTableRow, SortOrder, Table, TruncationMode};
 use bk::views::tree::{Browser, TreeNode};
+use serde::{Deserialize, Serialize};
 use torin::prelude::Position;
 
 use crate::folder::{self, Item};
@@ -24,7 +25,7 @@ use crate::menus::{
 use crate::ops::Rename;
 use crate::{format, icons, platform};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
     Icons,
     List,
@@ -373,6 +374,33 @@ fn item_image(item: &Item, size: f32) -> Image {
         }),
     }
     .size(size)
+}
+
+/// What Fushi keeps of a folder's view, so the folder opens as it was left: Finder keeps it in the
+/// folder's `.DS_Store`, Nautilus in GVfs metadata (`metadata::nautilus-*`, nautilus-metadata.h);
+/// Fushi, without GIO, in its own storage.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FolderView {
+    pub mode: ViewMode,
+    sort: Option<(usize, bool)>,
+    pub icon_size: f32,
+    pub grouped: bool,
+}
+
+impl FolderView {
+    pub fn new(mode: ViewMode, sort: Option<SortOrder>, icon_size: f32, grouped: bool) -> Self {
+        Self {
+            mode,
+            sort: sort.map(|order| (order.column, order.ascending)),
+            icon_size,
+            grouped,
+        }
+    }
+
+    pub fn sort_order(&self) -> Option<SortOrder> {
+        self.sort
+            .map(|(column, ascending)| SortOrder { column, ascending })
+    }
 }
 
 /// What a drop of items does (docs/finder-behavior/item-flows.md, "Drag and drop").

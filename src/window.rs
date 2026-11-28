@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
 use std::os::unix::fs::{MetadataExt, symlink};
@@ -222,6 +222,39 @@ impl Component for FinderWindow {
         });
         let current = history.read().current().clone();
         let recent_folders = use_app_storage("recent_folders", Vec::<PathBuf>::new());
+        // A folder opens with the view it was left in (views::FolderView); only a change made in it is kept.
+        let folder_views = use_app_storage(
+            "folder_views",
+            BTreeMap::<PathBuf, views::FolderView>::new(),
+        );
+        use_side_effect(move || {
+            let folder = history.read().current().clone();
+            if let Some(view) = folder_views.peek().get(&folder).copied() {
+                let (mut mode, mut sort_order) = (mode, sort_order);
+                let (mut icon_size, mut grouped) = (icon_size, grouped);
+                mode.set_if_modified(view.mode);
+                sort_order.set_if_modified(view.sort_order());
+                icon_size.set_if_modified(view.icon_size);
+                grouped.set_if_modified(view.grouped);
+            }
+        });
+        let view_changed = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
+        use_side_effect(move || {
+            let view = views::FolderView::new(
+                *mode.read(),
+                *sort_order.read(),
+                *icon_size.read(),
+                *grouped.read(),
+            );
+            if !view_changed.replace(true) {
+                return;
+            }
+            let folder = history.peek().current().clone();
+            if folder_views.peek().get(&folder) != Some(&view) {
+                let mut folder_views = folder_views;
+                folder_views.write().insert(folder, view);
+            }
+        });
         use_side_effect(move || {
             let (mut place, mut selection, mut recent_folders) = (place, selection, recent_folders);
             let current = history.read().current().clone();
