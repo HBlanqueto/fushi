@@ -478,8 +478,6 @@ dont-add-extension = Don’t Add
 # Finder settings Fushi draws disabled until a service backs them (Localizable.strings, PreferencesWindow.nib, SD11–SD17, TG4, TG_DEFAULT_1–3).
 show-on-desktop = Show these items on the desktop:
 cds-dvds-ipods = CDs, DVDs, and iPods
-sync-desktop-documents = Sync Desktop & Documents folders
-sync-desktop-documents-hint = Store your Desktop & Documents folders in iCloud Drive and access them from your other devices.
 open-folders-in-tabs = Open folders in tabs instead of new windows
 suggest-file-names = Suggest file names
 suggest-file-names-hint = Suggested names when renaming, saving, and editing files are based on file content and the names of other files in the folder.
@@ -498,3 +496,19 @@ bonjour-computers = Bonjour computers
 show-all-extensions = Show all filename extensions
 warn-before-removing-from-icloud = Show warning before removing from iCloud Drive
 on-desktop = On Desktop
+# Settings ▸ Tags (Finder TG13, TG13.1, TG15, TG15.1, TG17; the + / − segments' accessibility names).
+delete-tag-question = { $count ->
+    [0] Do you want to delete tag “{ $name }”?
+    [one] Do you want to delete tag “{ $name }” and remove it from { $count } item?
+   *[other] Do you want to delete tag “{ $name }” and remove it from { $count } items?
+}
+delete-tags-question = { $count ->
+    [0] Do you want to delete { $tags } tags?
+    [one] Do you want to delete { $tags } tags, which are used a total of { $count } time?
+   *[other] Do you want to delete { $tags } tags, which are used a total of { $count } times?
+}
+delete-tag-button = Delete Tag
+delete-tags-button = Delete Tags
+untitled-tag = Untitled
+tag-add = add
+tag-remove = remove

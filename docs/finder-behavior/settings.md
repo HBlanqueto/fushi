@@ -37,13 +37,16 @@ Coordinates are points from the window's top-left corner; "below the toolbar" co
 1. Left margin 30; controls under a heading at 48. Heading 16 below the toolbar; heading to its first control 8; checkbox pitch 22; boxes 16 × 16; a block to the next heading 23; bottom margin 16.
 2. «Mostrar estos elementos en el escritorio:» Discos duros, Discos externos, Discos CD, discos DVD y iPod, Servidores conectados.
 3. «Las nuevas ventanas del Finder muestran:» pop-up at (48, 258), 284 × 24, a 16 pt icon before the name. Items: computer name, startup disk, separator, home, Escritorio, Documentos, Recientes, iCloud Drive, separator, Otro….
-4. «Sincronizar las carpetas Escritorio y Documentos» with a 10 pt explanation; «Abrir carpetas en pestañas en vez de en ventanas»; «Sugerir nombres de archivos» with a 10 pt explanation.
+4. «Sincronizar las carpetas Escritorio y Documentos» with a 10 pt explanation; «Abrir carpetas en pestañas en vez de en ventanas»; «Sugerir nombres de archivos» with a 10 pt explanation. Fushi leaves the iCloud sync out (Linux has no iCloud, the owner's decision), so its General tab is 435 tall.
 
 ## 4. Etiquetas
 
 1. «Mostrar estas etiquetas en la barra lateral:» at x 27, 19 below the toolbar.
 2. Table at (20, 126), 337 × 251, 1 px border, rows 20 tall with stripes that go on below the last row, no row lines. A row: 12 pt dot at x 35 (a ring for a tag without color), name at x 55, checkbox (14 × 14) at x 327.
 3. Below: + / − segmented buttons, the favorite tags text (11 pt), the favorites box (61, 469, 255 × 70) with «Etiquetas…», seven 14 pt dots and «Etiquetas favoritas», then the row «Teñir las carpetas según las etiquetas» with a switch. Bottom margin 20.
+4. Every row's checkbox reads mixed (AX value 2, a dash) on this Mac, as do «Discos duros» and «Almacenamiento en la nube» in Barra lateral, where it means "partly shown". Fushi reads a tag's dash as "listed while recently used" (Barra lateral ▸ Etiquetas recientes), checked as always and unchecked as never; a click steps through AppKit's mixed, on, off cycle. That meaning was inferred, not observed: changing a tag's checkbox in the owner's Finder was not allowed.
+5. Strings: a new tag is «Sin título» (TG17); a taken name answers TG12; deleting asks TG13 (one tag) or TG13.1 (several), with the number of items that carry them, «Esta acción no se puede deshacer.» (TG14) and the button «Eliminar etiqueta(s)» (TG15, TG15.1); renaming and deleting rewrite every tagged item (PW34–PW41).
+6. Dot colors: dark measured (Rojo (255,111,108) with a (249,72,73) rim, Naranja (255,168,96), Amarillo (255,222,88), Verde (108,219,124), Azul (90,169,255), Morado (230,101,246), Gris (171,173,176)); light not measured (the owner's appearance was not changed). `FavoriteTagNames` holds "" for «Etiquetas…», then the seven color names.
 
 ## 5. Barra lateral
 
@@ -60,5 +63,6 @@ Coordinates are points from the window's top-left corner; "below the toolbar" co
 ## 7. Fushi
 
 1. `src/settings.rs` builds the four tabs with these margins and pitches; each tab's pane is as wide as Finder's, and the `ContentSize` Settings scene (BK) fits the window to it, top edge fixed, animated on macOS.
-2. Options with no Linux service behind them are drawn disabled in Finder's place, text and check state, and store nothing: the desktop items (Fushi draws no desktop), iCloud sync and its warning, «Sugerir nombres de archivos», «Mostrar extensiones…» (Linux has no hidden-extension flag), Compartido, iCloud Drive, Almacenamiento en la nube, the computer row (no Computer view; named by `platform::computer_name`), Discos CD/DVD (volumes carry no optical kind yet), AirDrop, Computadoras Bonjour (no Network view), «Abrir carpetas en pestañas…» (no tabs yet), «En el escritorio», and in Etiquetas the tags Trabajo, Casa and Importante, + / −, the favorites box and the tint switch. The session that builds a feature behind one enables it.
-3. «Buscar en esta Mac» reads «Search This Computer» in Fushi, and the window has no scope bar yet, so the previous scope is the computer.
+2. Options with no Linux service behind them are drawn disabled in Finder's place, text and check state, and store nothing: the desktop items (Fushi draws no desktop), the iCloud Drive warning, «Sugerir nombres de archivos», «Mostrar extensiones…» (Linux has no hidden-extension flag), Compartido, iCloud Drive, Almacenamiento en la nube, the computer row (no Computer view; named by `platform::computer_name`), Discos CD/DVD (volumes carry no optical kind yet), AirDrop, Computadoras Bonjour (no Network view), «En el escritorio» and the tint switch. The session that builds a feature behind one enables it.
+3. Etiquetas works on `user.xdg.tags`: the table lists Finder's ten tags plus every tag a walk of home finds; double-click or Return renames, + adds «Sin título», − deletes after Finder's question, a drag reorders the rows or moves a tag into, within or out of the favorites box, and the checkbox sets what the sidebar's Tags section lists. Rename and delete rewrite every tagged item on a thread. The File menu's color dots apply each color's tag by its current name; they do not follow the favorites' order yet (BK has no way to change a menu item's swatch).
+4. «Buscar en esta Mac» reads «Search This Computer» in Fushi.

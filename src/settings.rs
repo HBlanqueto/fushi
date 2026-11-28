@@ -1,19 +1,27 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use bk::app::{Publisher, use_defaults, use_published};
+use bk::drag::DRAG;
 use bk::menu::MenuIcon;
 use bk::platform::WindowControls;
 use bk::prelude::*;
-use serde::Deserialize;
-use torin::prelude::Gaps;
+use bk::views::collection::FieldEditor;
+use bk::views::feedback::Alert;
+use bk::views::table::Table;
+use serde::{Deserialize, Serialize};
+use torin::prelude::{Area, Gaps, Position};
 
-use crate::icons;
+use crate::ID;
 use crate::localize::tr;
 use crate::places::{Place, PlaceKind};
 use crate::platform::{self, Volume};
-use crate::sidebar;
-use crate::tags::{COLORS, TagColor};
-use crate::window;
+use crate::tags::{self, COLORS, TagColor};
+use crate::{icons, ops, sidebar, window};
 
 /// The places of Finder's «New Finder windows show:» pop-up that Fushi has, in its order, a separator after the first:
 /// no Computer view and no iCloud Drive.
@@ -27,6 +35,58 @@ const NEW_WINDOW_PLACES: [Option<PlaceKind>; 5] = [
 /// `new_windows_show` past the places: the folder chosen with Other….
 const CHOSEN_FOLDER: usize = NEW_WINDOW_PLACES.len();
 
+/// How many recently used tags the sidebar keeps.
+// shortcut: Finder's own count is not documented (`FXSidebarShowLessTagCount`); ten until it is measured.
+const RECENT_TAGS: usize = 10;
+/// The favorites box holds seven dots, as Finder's File menu shows seven.
+const FAVORITE_TAGS: usize = 7;
+
+/// Finder's tag checkbox: the dash (default) lists the tag in the sidebar while recently used, checked always, unchecked never.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub enum TagSidebar {
+    #[default]
+    Recent,
+    Always,
+    Never,
+}
+
+impl TagSidebar {
+    /// AppKit's cycle for a checkbox that allows the mixed state: mixed, on, off.
+    fn next(self) -> Self {
+        match self {
+            Self::Recent => Self::Always,
+            Self::Always => Self::Never,
+            Self::Never => Self::Recent,
+        }
+    }
+}
+
+/// A tag of Settings ▸ Tags, in the table's order; files carry its name in `user.xdg.tags`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct TagEntry {
+    pub name: String,
+    #[serde(default)]
+    pub color: Option<TagColor>,
+    #[serde(default)]
+    pub sidebar: TagSidebar,
+}
+
+/// Finder's tags on a new account: the seven colors, then Work, Home and Important (TG_DEFAULT_1–3).
+fn default_tags() -> Vec<TagEntry> {
+    let colored = COLORS.map(|color| TagEntry {
+        name: color.name(),
+        color: Some(color),
+        sidebar: TagSidebar::Recent,
+    });
+    let plain =
+        [tr!("tag-work"), tr!("tag-home-place"), tr!("tag-important")].map(|name| TagEntry {
+            name: name.to_owned(),
+            color: None,
+            sidebar: TagSidebar::Recent,
+        });
+    colored.into_iter().chain(plain).collect()
+}
+
 /// Finder's «When performing a search:» choices, in its order.
 const THIS_COMPUTER: usize = 0;
 const CURRENT_FOLDER: usize = 1;
@@ -37,7 +97,9 @@ const CURRENT_FOLDER: usize = 1;
 pub struct Preferences {
     pub new_windows_show: usize,
     pub new_window_folder: PathBuf,
-    pub hidden_tags: Vec<String>,
+    pub tags: Vec<TagEntry>,
+    pub favorite_tags: Vec<String>,
+    pub recent_tags: Vec<String>,
     pub sidebar_recents: bool,
     pub sidebar_applications: bool,
     pub sidebar_desktop: bool,
@@ -66,7 +128,10 @@ impl Default for Preferences {
         Self {
             new_windows_show: 1,
             new_window_folder: PathBuf::new(),
-            hidden_tags: Vec::new(),
+            tags: default_tags(),
+            favorite_tags: COLORS.map(TagColor::name).to_vec(),
+            // The sidebar starts with the seven colors, as Finder's did before tags were recent.
+            recent_tags: COLORS.map(TagColor::name).to_vec(),
             sidebar_recents: true,
             sidebar_applications: true,
             sidebar_desktop: true,
@@ -118,11 +183,39 @@ impl Preferences {
         }
     }
 
-    /// The color tags the sidebar's Tags section lists, in Finder's order.
-    pub fn sidebar_tags(&self) -> Vec<TagColor> {
-        COLORS
-            .into_iter()
-            .filter(|color| !self.hidden_tags.iter().any(|name| name == color.english()))
+    /// The tags the sidebar's Tags section lists, in the table's order.
+    pub fn sidebar_tags(&self) -> Vec<TagEntry> {
+        self.tags
+            .iter()
+            .filter(|tag| match tag.sidebar {
+                TagSidebar::Always => true,
+                TagSidebar::Never => false,
+                TagSidebar::Recent => {
+                    self.sidebar_recent_tags && self.recent_tags.contains(&tag.name)
+                }
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The name a File-menu color dot applies: the first tag of that color, else the color's own name.
+    pub fn color_tag_name(&self, color: TagColor) -> String {
+        self.tags
+            .iter()
+            .find(|tag| tag.color == Some(color))
+            .map_or_else(|| color.name(), |tag| tag.name.clone())
+    }
+
+    /// The recently used tags with `name` used now: first, without repeats, at most `RECENT_TAGS`.
+    pub fn recent_with(&self, name: &str) -> Vec<String> {
+        std::iter::once(name.to_owned())
+            .chain(
+                self.recent_tags
+                    .iter()
+                    .filter(|kept| *kept != name)
+                    .cloned(),
+            )
+            .take(RECENT_TAGS)
             .collect()
     }
 
@@ -224,22 +317,23 @@ impl Component for SettingsView {
         // Finder opens its settings on the tab shown last.
         let tab = use_app_storage("settings_tab", 0usize);
         TabView::new(tr!("settings-title"))
-            // Finder's tab icons are 20 pt (BK sizes symbols 1.25 per point) in a toolbar as tall as the kit's.
+            // Finder's tab icons are 20 pt (BK sizes symbols 1.25 per point) in a toolbar as tall as the kit's, their
+            // icon and label 3.5 points higher than the kit centers them.
             .style(|_| {
                 let toolbar = TabViewStyle::toolbar();
                 let grown = 25.0 - toolbar.icon_size;
                 TabViewStyle {
                     icon_size: 25.0,
                     tab_padding: (
-                        toolbar.tab_padding.0 - grown / 2.0,
-                        toolbar.tab_padding.1 - grown / 2.0,
+                        toolbar.tab_padding.0 - grown / 2.0 - 3.5,
+                        toolbar.tab_padding.1 - grown / 2.0 + 3.5,
                     ),
                     ..toolbar
                 }
             })
             .selection(tab)
             .tab(Symbol::GearShape, tr!("general"), General.into_element())
-            .tab(Symbol::Tag, tr!("tags"), tags_pane())
+            .tab(Symbol::Tag, tr!("tags"), TagsPane.into_element())
             .tab(Symbol::SidebarLeft, tr!("sidebar"), sidebar_pane())
             .tab(Symbol::GearShape2, tr!("advanced"), advanced_pane())
     }
@@ -338,22 +432,8 @@ impl Component for General {
                 unavailable(tr!("connected-servers"), false),
             ))
             .child(row(24.5, 30.0, heading(tr!("new-windows-show"))))
+            // Finder's iCloud Desktop & Documents sync sits here; Linux has no iCloud, so the next setting moves up.
             .child(row(52.8, 48.0, popup))
-            .child(row(
-                45.0,
-                30.0,
-                wrapped(
-                    unavailable(tr!("sync-desktop-documents"), false),
-                    tr!("sync-desktop-documents"),
-                    210.0,
-                    false,
-                ),
-            ))
-            .child(row(
-                47.1,
-                48.5,
-                hint(tr!("sync-desktop-documents-hint"), 283.0),
-            ))
             .child(row(
                 51.0,
                 30.0,
@@ -382,211 +462,719 @@ impl Component for General {
 
 const POPUP_ICON: f32 = 16.0;
 
-fn tags_pane() -> VStack {
-    let hidden = use_app_storage("hidden_tags", Vec::<String>::new());
-    // Finder's tags beyond the colors (TG_DEFAULT_1–3): listed disabled, as Fushi keeps no tags of its own yet.
-    let user_tags =
-        [tr!("tag-work"), tr!("tag-home-place"), tr!("tag-important")].map(str::to_owned);
-    let names = COLORS
-        .iter()
-        .map(|color| color.name())
-        .chain(user_tags.iter().cloned())
-        .collect();
-    let table = List::new(tr!("show-tags-in-sidebar"), names)
-        .style(|_| TableStyle {
-            row_height: 20.0,
-            row_separator: None,
-            alternate_row_background: TableStyle::tengen().alternate_row_background,
-            ..TableStyle::bordered_list()
-        })
-        .row(move |index| -> Element {
-            match COLORS.get(index) {
-                Some(&color) => TagRow { color, hidden }.into_element(),
-                None => UserTagRow(user_tags[index - COLORS.len()].clone()).into_element(),
-            }
-        })
-        .scroll_bar(false)
-        .width(Size::px(337.0))
-        .height(Size::px(251.0));
-    let off = |symbol| {
-        rect()
-            .width(Size::px(24.0))
-            .height(Size::px(24.0))
-            .center()
-            .child(Image::system(symbol).size(12.0))
-    };
-    let add_remove = HStack::new()
-        .width(Size::px(48.0))
-        .height(Size::px(24.0))
-        .cross_align(Alignment::Center)
-        .corner_radius(6.0)
-        .background_style(ShapeStyle::Role(Role::SystemFill))
-        .opacity(CheckboxStyle::tengen().disabled_opacity)
-        .child(off(Symbol::Plus))
-        .child(
-            rect()
-                .width(Size::px(1.0))
-                .height(Size::px(14.0))
-                .background_style(ShapeStyle::Role(Role::SegmentDivider)),
-        )
-        .child(off(Symbol::Minus));
-    let dots = COLORS.iter().fold(
-        HStack::new()
-            .spacing(17.8)
-            .padding(Gaps::new(0.0, 0.0, 0.0, 25.0)),
-        |dots, tag| {
-            dots.child(
-                rect()
-                    .width(Size::px(14.0))
-                    .height(Size::px(14.0))
-                    .corner_radius(7.0)
-                    .background(color(tag.rgba())),
-            )
-        },
-    );
-    let secondary = |text: &'static str, font: Font| {
-        Text::new(text).style(move |_| TextStyle {
-            foreground: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
-            font,
-        })
-    };
-    // Finder's favorites box: a 1-point separator-colored frame around the window's background.
-    let favorites = rect()
-        .width(Size::px(255.0))
-        .height(Size::px(70.0))
-        .padding(Gaps::new_all(1.0))
-        .corner_radius(6.0)
-        .background_style(ShapeStyle::Role(Role::Separator))
-        .opacity(CheckboxStyle::tengen().disabled_opacity)
-        .child(
-            VStack::new()
-                .width(Size::fill())
-                .height(Size::fill())
-                .padding(Gaps::new(4.0, 0.0, 0.0, 0.0))
-                .spacing(0.0)
-                .cross_align(Alignment::Start)
-                .corner_radius(5.0)
-                .background_style(ShapeStyle::Role(Role::WindowBackground))
-                .child(row(23.0, 20.0, secondary(tr!("edit-tags"), BODY)))
-                .child(rect().height(Size::px(19.0)).child(dots))
-                .child(
-                    rect()
-                        .width(Size::fill())
-                        .cross_align(Alignment::Center)
-                        .child(secondary(tr!("favorite-tags"), SUBHEADLINE)),
-                ),
-        );
-    let tint = HStack::new()
-        .width(Size::px(336.0))
-        .height(Size::px(36.0))
-        .padding(Gaps::new(0.0, 16.0, 0.0, 7.0))
-        .cross_align(Alignment::Center)
-        .corner_radius(12.0)
-        .background_style(ShapeStyle::Role(Role::SystemFill))
-        .child(
-            rect()
-                .width(Size::flex(1.0))
-                .opacity(CheckboxStyle::tengen().disabled_opacity)
-                .child(Text::new(tr!("tint-folders"))),
-        )
-        .child(
-            Switch::new(tr!("tint-folders"), use_state(|| true))
-                .style(|style| SwitchStyle {
-                    label_position: None,
-                    ..style
-                })
-                .disabled(true),
-        );
-    pane(377.0, 19.0, 20.0)
-        .child(row(19.0, 27.0, heading(tr!("show-tags-in-sidebar"))))
-        .child(row(259.0, 20.0, table))
-        .child(row(34.0, 20.0, add_remove))
-        .child(row(
-            50.0,
-            27.0,
-            Text::new(tr!("favorite-tags-hint"))
-                .font(SUBHEADLINE)
-                .width(Size::px(289.0)),
-        ))
-        .child(row(80.0, 61.0, favorites))
-        .child(row(36.0, 20.0, tint))
+/// What Settings ▸ Tags asks before it acts.
+#[derive(Clone, PartialEq)]
+enum TagPrompt {
+    /// Finder's delete question (TG13, TG13.1), with how many items carry the tags.
+    Delete { names: Vec<String>, count: usize },
+    /// A rename to a name another tag has (TG12).
+    Taken(String),
+    /// A rename with a comma, which `user.xdg.tags` uses between names (RN31, RN32).
+    Unusable(String),
 }
 
-/// A tag Fushi cannot keep yet: Finder's colorless ring, its name and a disabled mixed checkbox, as Finder shows it.
-#[derive(PartialEq)]
-struct UserTagRow(String);
+/// A tag the pointer holds in Settings ▸ Tags: from a table `row` or a `favorite` dot, where it went down and is now.
+#[derive(Clone, PartialEq)]
+struct TagDrag {
+    name: String,
+    row: Option<usize>,
+    favorite: Option<usize>,
+    start: (f64, f64),
+    at: (f64, f64),
+    moving: bool,
+}
 
-impl Component for UserTagRow {
-    fn render(&self) -> impl IntoElement {
-        HStack::new()
-            .width(Size::fill())
-            .padding(Gaps::new(0.0, 16.0, 0.0, 14.0))
-            .spacing(8.0)
-            .cross_align(Alignment::Center)
-            .child(
-                Image::system(Symbol::Circle)
-                    .style(|style| ImageStyle {
-                        foreground: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
-                        ..style
-                    })
-                    .size(TAG_DOT),
-            )
-            .child(Text::new(self.0.clone()).width(Size::flex(1.0)))
-            .child(
-                unavailable(self.0.clone(), true)
-                    .mixed(true)
-                    .style(|style| CheckboxStyle {
-                        label_position: None,
-                        ..style
-                    }),
-            )
+/// Where the pane, the table and the favorites box lie in the window.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct TagAreas {
+    pane: Area,
+    table: Area,
+    favorites: Area,
+}
+
+const TAG_ROW: f32 = 20.0;
+static TAGS_WALKED: AtomicBool = AtomicBool::new(false);
+/// The favorites box's first dot and the distance between dots (Finder: cells 32 apart, dots 9 into them).
+const FAVORITE_X: f32 = 25.0;
+const FAVORITE_PITCH: f32 = 31.8;
+
+/// The lists Settings ▸ Tags edits, saved in the app's settings the main window reads.
+#[derive(Clone, Copy, PartialEq)]
+struct TagLists {
+    entries: State<Vec<TagEntry>>,
+    favorites: State<Vec<String>>,
+    recent: State<Vec<String>>,
+    selection: State<Vec<usize>>,
+    /// The saved settings: Finder windows add recent tags while this pane is open.
+    saved: Memo<Preferences>,
+    /// Names renamed or deleted here, which the walk that started before must not bring back.
+    forgotten: State<Vec<String>>,
+}
+
+impl TagLists {
+    fn rename(self, index: usize, old: &str, name: &str) {
+        let (mut entries, mut favorites, mut recent, mut forgotten) =
+            (self.entries, self.favorites, self.recent, self.forgotten);
+        let renamed = |list: &mut Vec<String>| {
+            list.iter_mut()
+                .filter(|kept| *kept == old)
+                .for_each(|kept| *kept = name.to_owned())
+        };
+        entries.with_mut(|mut list| list[index].name = name.to_owned());
+        favorites.with_mut(|mut list| renamed(&mut list));
+        let mut used = self.saved.peek().recent_tags.clone();
+        renamed(&mut used);
+        recent.set(used);
+        forgotten.with_mut(|mut list| list.push(old.to_owned()));
+    }
+
+    fn delete(self, names: &[String]) {
+        let (mut entries, mut favorites, mut recent, mut selection, mut forgotten) = (
+            self.entries,
+            self.favorites,
+            self.recent,
+            self.selection,
+            self.forgotten,
+        );
+        entries.with_mut(|mut list| list.retain(|tag| !names.contains(&tag.name)));
+        favorites.with_mut(|mut list| list.retain(|name| !names.contains(name)));
+        let mut used = self.saved.peek().recent_tags.clone();
+        used.retain(|name| !names.contains(name));
+        recent.set(used);
+        forgotten.with_mut(|mut list| list.extend_from_slice(names));
+        selection.set(Vec::new());
+    }
+
+    /// Adds Finder's untitled tag (TG17), numbered when the name is taken, and returns its row.
+    fn add(self) -> (usize, String) {
+        let mut entries = self.entries;
+        let taken = |name: &str| entries.peek().iter().any(|tag| tag.name == name);
+        let name = (1..)
+            .map(|n| ops::numbered(tr!("untitled-tag"), n))
+            .find(|name| !taken(name))
+            .expect("some numbered name is free");
+        entries.with_mut(|mut list| {
+            list.push(TagEntry {
+                name: name.clone(),
+                color: None,
+                sidebar: TagSidebar::Recent,
+            })
+        });
+        (entries.peek().len() - 1, name)
+    }
+
+    fn move_tag(self, row: usize, before: usize) {
+        let (mut entries, mut selection) = (self.entries, self.selection);
+        let mut list = entries.peek().clone();
+        if let Some(to) = moved(&mut list, row, before) {
+            entries.set(list);
+            selection.set(vec![to]);
+        }
+    }
+
+    fn place_favorite(self, name: &str, slot: usize, from: Option<usize>) {
+        let mut favorites = self.favorites;
+        let list = placed(&favorites.peek(), name, slot, from);
+        if let Some(list) = list {
+            favorites.set(list);
+        }
+    }
+
+    fn remove_favorite(self, index: usize) {
+        let mut favorites = self.favorites;
+        if index < favorites.peek().len() {
+            favorites.with_mut(|mut list| {
+                list.remove(index);
+            });
+        }
+    }
+
+    // Finder: a drop on the favorites box adds or moves the tag there, on the table it reorders, elsewhere a favorite leaves.
+    fn drop(self, drag: &TagDrag, areas: TagAreas) {
+        let (x, y) = (drag.at.0 as f32, drag.at.1 as f32);
+        let inside = |area: Area| {
+            x >= area.min_x() && x < area.max_x() && y >= area.min_y() && y < area.max_y()
+        };
+        if inside(areas.favorites) {
+            let first_center = areas.favorites.min_x() + FAVORITE_X + 8.0;
+            let slot = (x - first_center + FAVORITE_PITCH / 2.0) / FAVORITE_PITCH;
+            self.place_favorite(&drag.name, slot.max(0.0) as usize, drag.favorite);
+        } else if let (true, Some(row)) = (inside(areas.table), drag.row) {
+            self.move_tag(
+                row,
+                row_boundary(y - areas.table.min_y(), self.entries.peek().len()),
+            );
+        } else if let Some(index) = drag.favorite {
+            self.remove_favorite(index);
+        }
     }
 }
 
-/// A tag of the Tags pane: its color dot, its name and, at the end, whether the sidebar lists it.
-#[derive(PartialEq)]
-struct TagRow {
-    color: TagColor,
-    hidden: State<Vec<String>>,
+/// Moves the item at `from` before the item `before` (`list.len()`: last) and returns where it lands, if it moves.
+fn moved<T>(list: &mut Vec<T>, from: usize, before: usize) -> Option<usize> {
+    let to = if before > from { before - 1 } else { before };
+    if from >= list.len() || to == from {
+        return None;
+    }
+    let item = list.remove(from);
+    let to = to.min(list.len());
+    list.insert(to, item);
+    Some(to)
 }
 
-impl Component for TagRow {
+/// The favorites with `name` before the dot `slot`, moved if it is there (`from`, or by name); none when new and full.
+fn placed(
+    favorites: &[String],
+    name: &str,
+    slot: usize,
+    from: Option<usize>,
+) -> Option<Vec<String>> {
+    let mut list = favorites.to_vec();
+    match from.or_else(|| list.iter().position(|kept| kept == name)) {
+        Some(index) => {
+            let before = slot.min(list.len());
+            moved(&mut list, index, before);
+            Some(list)
+        }
+        None if list.len() >= FAVORITE_TAGS => None,
+        None => {
+            list.insert(slot.min(list.len()), name.to_owned());
+            Some(list)
+        }
+    }
+}
+
+/// The row boundary nearest to `y` points down the table, from 0 (above the first row) to `rows` (below the last).
+fn row_boundary(y: f32, rows: usize) -> usize {
+    ((y / TAG_ROW).round().max(0.0) as usize).min(rows)
+}
+
+fn hex(color: Rgba) -> String {
+    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        channel(color.r),
+        channel(color.g),
+        channel(color.b)
+    )
+}
+
+// An SVG, so lists that tint their icons keep the color: Finder's dot with its 1-point rim, or a ring without a color.
+fn tag_dot(color: Option<TagColor>, diameter: f32) -> Image {
+    let radius = (diameter - 1.0) / 2.0;
+    match color {
+        Some(color) => Image::data(
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="{radius}" fill="{}" stroke="{}" stroke-width="1"/></svg>"#,
+                hex(color.rgba()),
+                hex(color.rim()),
+            )
+            .into_bytes(),
+        ),
+        None => Image::system(Symbol::Circle).style(|style| ImageStyle {
+            foreground: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
+            ..style
+        }),
+    }
+}
+
+#[derive(PartialEq)]
+struct TagsPane;
+
+impl Component for TagsPane {
     fn render(&self) -> impl IntoElement {
-        let name = self.color.name();
-        let tag = self.color.english();
-        let mut hidden = self.hidden;
-        let shown = use_state(|| !hidden.peek().iter().any(|kept| kept == tag));
+        let defaults = Preferences::default();
+        let lists = TagLists {
+            entries: use_app_storage("tags", defaults.tags),
+            favorites: use_app_storage("favorite_tags", defaults.favorite_tags),
+            recent: use_app_storage("recent_tags", defaults.recent_tags),
+            selection: use_state(Vec::new),
+            saved: use_defaults::<Preferences>(ID),
+            forgotten: use_state(Vec::new),
+        };
+        let mut entries = lists.entries;
+        let mut editing = use_state(|| None::<usize>);
+        let mut edit_text = use_state(String::new);
+        let mut prompt = use_state(|| None::<TagPrompt>);
+        let mut alert_shown = use_state(|| false);
+        let mut drag = use_state(|| None::<TagDrag>);
+        let mut areas = use_state(TagAreas::default);
+        let home = use_hook(window::home);
+        // Finder lists every tag the items carry: a walk, once a launch as the table keeps what it adds, finds the others.
+        let walked = home.clone();
+        let found = use_published(Vec::<String>::new(), move |publisher| {
+            if !TAGS_WALKED.swap(true, Ordering::Relaxed) {
+                std::thread::spawn(move || publisher.send(tags::known(&walked)));
+            }
+        });
         use_side_effect(move || {
-            let shown = *shown.read();
-            let listed = hidden.peek().iter().any(|kept| kept == tag);
-            if shown == listed {
-                hidden.with_mut(|mut names| match shown {
-                    true => names.retain(|kept| kept != tag),
-                    false => names.push(tag.to_owned()),
+            let forgotten = lists.forgotten.peek().clone();
+            let fresh: Vec<String> = found
+                .read()
+                .iter()
+                .filter(|name| !forgotten.contains(name))
+                .filter(|name| !entries.peek().iter().any(|tag| tag.name == **name))
+                .cloned()
+                .collect();
+            if !fresh.is_empty() {
+                entries.with_mut(|mut list| {
+                    list.extend(fresh.into_iter().map(|name| TagEntry {
+                        name,
+                        color: None,
+                        sidebar: TagSidebar::Recent,
+                    }))
                 });
             }
         });
-        HStack::new()
-            .width(Size::fill())
-            .padding(Gaps::new(0.0, 16.0, 0.0, 14.0))
-            .spacing(8.0)
+        // "−" counts the items that carry the tags off the window's thread, then asks.
+        let counter = use_hook(|| {
+            Rc::new(RefCell::new(
+                None::<Arc<Publisher<Option<(Vec<String>, usize)>>>>,
+            ))
+        });
+        let slot = counter.clone();
+        let mut counted = use_published(None, move |publisher| {
+            *slot.borrow_mut() = Some(Arc::new(publisher))
+        });
+        use_side_effect(move || {
+            let Some((names, count)) = counted.read().clone() else {
+                return;
+            };
+            counted.set(None);
+            prompt.set(Some(TagPrompt::Delete { names, count }));
+            alert_shown.set(true);
+        });
+        let start_editing = move |row: usize| {
+            let (mut text, mut edited) = (edit_text, editing);
+            if let Some(tag) = entries.peek().get(row) {
+                text.set(tag.name.clone());
+                edited.set(Some(row));
+            }
+        };
+        let renamed = home.clone();
+        let commit = move |()| {
+            let Some(index) = *editing.peek() else {
+                return;
+            };
+            editing.set(None);
+            let name = edit_text.peek().trim().to_owned();
+            let Some(old) = entries.peek().get(index).map(|tag| tag.name.clone()) else {
+                return;
+            };
+            if name.is_empty() || name == old {
+                return;
+            }
+            if name.contains(',') {
+                prompt.set(Some(TagPrompt::Unusable(name)));
+                alert_shown.set(true);
+                return;
+            }
+            if entries.peek().iter().any(|tag| tag.name == name) {
+                prompt.set(Some(TagPrompt::Taken(name)));
+                alert_shown.set(true);
+                return;
+            }
+            lists.rename(index, &old, &name);
+            let home = renamed.clone();
+            // shortcut: the count of files retag could not rewrite is not shown; Finder shows PW34's progress window.
+            std::thread::spawn(move || tags::retag(&home, &old, Some(&name)));
+        };
+        let cancel = move |()| editing.set(None);
+        let add = move |()| {
+            let (row, name) = lists.add();
+            let mut selection = lists.selection;
+            selection.set(vec![row]);
+            edit_text.set(name);
+            editing.set(Some(row));
+        };
+        let (counting, sender) = (home.clone(), counter.clone());
+        let remove = move |()| {
+            let names: Vec<String> = lists
+                .selection
+                .peek()
+                .iter()
+                .filter_map(|&row| entries.peek().get(row).map(|tag| tag.name.clone()))
+                .collect();
+            let (home, sender) = (counting.clone(), sender.borrow().clone());
+            if names.is_empty() {
+                return;
+            }
+            std::thread::spawn(move || {
+                let count = names
+                    .iter()
+                    .map(|name| tags::tagged(&home, name).len())
+                    .sum();
+                if let Some(sender) = sender {
+                    sender.send(Some((names, count)));
+                }
+            });
+        };
+
+        let list = entries.read().clone();
+        let table = Table::new(tr!("show-tags-in-sidebar"), ["", ""])
+            // Finder's dots sit 15 points into the table and the names 35; the checkboxes end 17 before its edge.
+            .style(|_| {
+                let list = TableStyle::bordered_list();
+                TableStyle {
+                    header_height: 0.0,
+                    row_height: TAG_ROW,
+                    row_separator: None,
+                    padding_x: list.padding_x + 4.0,
+                    icon_size: 16.0,
+                    icon_spacing: list.icon_spacing + 5.0,
+                    icon: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
+                    alternate_row_background: TableStyle::tengen().alternate_row_background,
+                    ..list
+                }
+            })
+            .rows(
+                list.iter()
+                    .map(|tag| vec![tag.name.clone(), String::new()])
+                    .collect(),
+            )
+            .icons(list.iter().map(|tag| tag_dot(tag.color, 12.0)).collect())
+            .cell(1, move |row| {
+                let name = entries
+                    .peek()
+                    .get(row)
+                    .map(|tag| tag.name.clone())
+                    .unwrap_or_default();
+                rect().key(name.clone()).child(TagCheck { name, entries })
+            })
+            .column_width(1, 43.0)
+            .selection(lists.selection)
+            .primary_action(move |rows: Vec<usize>| {
+                if let [row] = rows[..] {
+                    start_editing(row)
+                }
+            })
+            .rename_action(start_editing)
+            .scroll_bar(false)
+            .map(*editing.read(), |table, row| {
+                table.editing(row, FieldEditor::new(edit_text, commit, cancel))
+            })
+            .width(Size::px(337.0))
+            .height(Size::px(251.0));
+        let dragged = drag.read().clone().filter(|drag| drag.moving);
+        let insertion = dragged
+            .as_ref()
+            .filter(|drag| drag.row.is_some())
+            .map(|drag| {
+                let area = areas.read().table;
+                row_boundary(drag.at.1 as f32 - area.min_y(), list.len())
+            });
+        // shortcut: a press maps to a row by height alone, so a table scrolled past twelve tags picks the wrong row.
+        let table = rect()
+            .on_sized(move |event: Event<SizedEventData>| {
+                let mut known = *areas.peek();
+                known.table = event.area;
+                areas.set_if_modified(known);
+            })
+            .on_pointer_down(move |event: Event<PointerEventData>| {
+                // The deepest listener gets the press, so a checkbox's own coordinates would always read row 0.
+                let at = event.global_location();
+                let row = ((at.y as f32 - areas.peek().table.min_y()) / TAG_ROW) as usize;
+                let Some(name) = entries.peek().get(row).map(|tag| tag.name.clone()) else {
+                    return;
+                };
+                drag.set(Some(TagDrag {
+                    name,
+                    row: Some(row),
+                    favorite: None,
+                    start: (at.x, at.y),
+                    at: (at.x, at.y),
+                    moving: false,
+                }));
+            })
+            .child(table)
+            .maybe_child(insertion.map(|before| {
+                rect()
+                    .position(
+                        Position::new_absolute()
+                            .left(0.0)
+                            .top(before as f32 * TAG_ROW),
+                    )
+                    .width(Size::px(337.0))
+                    .height(Size::px(2.0))
+                    .background_style(ShapeStyle::Accent)
+            }));
+
+        let segment =
+            |symbol: Symbol, label: &'static str, enabled: bool, action: Callback<(), ()>| {
+                rect()
+                    .width(Size::px(24.0))
+                    .height(Size::px(24.0))
+                    .center()
+                    .a11y_role(AccessibilityRole::Button)
+                    .a11y_alt(label)
+                    .maybe(enabled, |segment| {
+                        segment.on_press(move |_| action.call(()))
+                    })
+                    .child(
+                        Image::system(symbol)
+                            .size(16.25)
+                            .style(move |style| ImageStyle {
+                                foreground: StateValue::new(ShapeStyle::Role(match enabled {
+                                    true => Role::Label,
+                                    false => Role::TertiaryLabel,
+                                })),
+                                ..style
+                            }),
+                    )
+            };
+        // Finder's small momentary segmented control: + always, − with a tag selected.
+        let add_remove = HStack::new()
+            .width(Size::px(48.0))
+            .height(Size::px(24.0))
             .cross_align(Alignment::Center)
+            .corner_radius(6.0)
+            .background_style(ShapeStyle::Role(Role::SystemFill))
+            .child(segment(
+                Symbol::Plus,
+                tr!("tag-add"),
+                true,
+                Callback::new(add),
+            ))
             .child(
                 rect()
-                    .width(Size::px(TAG_DOT))
-                    .height(Size::px(TAG_DOT))
-                    .corner_radius(TAG_DOT / 2.0)
-                    .background(color(self.color.rgba())),
+                    .width(Size::px(1.0))
+                    .height(Size::px(14.0))
+                    .background_style(ShapeStyle::Role(Role::SegmentDivider)),
             )
-            .child(Text::new(name.clone()).width(Size::flex(1.0)))
-            .child(Checkbox::new(name, shown).style(|style| CheckboxStyle {
-                label_position: None,
-                ..style
-            }))
+            .child(segment(
+                Symbol::Minus,
+                tr!("tag-remove"),
+                !lists.selection.read().is_empty(),
+                Callback::new(remove),
+            ));
+
+        let favorites = lists.favorites.read().clone();
+        let dots = favorites.iter().enumerate().fold(
+            HStack::new()
+                .spacing(FAVORITE_PITCH - 16.0)
+                .padding(Gaps::new(0.0, 0.0, 0.0, FAVORITE_X - 1.0)),
+            |dots, (index, name)| {
+                let color = list
+                    .iter()
+                    .find(|tag| &tag.name == name)
+                    .and_then(|tag| tag.color);
+                let name = name.clone();
+                dots.child(
+                    rect()
+                        .a11y_role(AccessibilityRole::Image)
+                        .a11y_alt(name.clone())
+                        .on_pointer_down(move |event: Event<PointerEventData>| {
+                            let at = event.global_location();
+                            drag.set(Some(TagDrag {
+                                name: name.clone(),
+                                row: None,
+                                favorite: Some(index),
+                                start: (at.x, at.y),
+                                at: (at.x, at.y),
+                                moving: false,
+                            }));
+                        })
+                        .child(tag_dot(color, 14.0).size(16.0)),
+                )
+            },
+        );
+        let secondary = |text: &'static str, font: Font| {
+            Text::new(text).style(move |_| TextStyle {
+                foreground: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
+                font,
+            })
+        };
+        // Finder's favorites box: a 1-point separator-colored frame around the window's background.
+        let favorites_box = rect()
+            .width(Size::px(255.0))
+            .height(Size::px(70.0))
+            .padding(Gaps::new_all(1.0))
+            .corner_radius(6.0)
+            .background_style(ShapeStyle::Role(Role::Separator))
+            .on_sized(move |event: Event<SizedEventData>| {
+                let mut known = *areas.peek();
+                known.favorites = event.area;
+                areas.set_if_modified(known);
+            })
+            .child(
+                VStack::new()
+                    .width(Size::fill())
+                    .height(Size::fill())
+                    .padding(Gaps::new(4.0, 0.0, 0.0, 0.0))
+                    .spacing(0.0)
+                    .cross_align(Alignment::Start)
+                    .corner_radius(5.0)
+                    .background_style(ShapeStyle::Role(Role::WindowBackground))
+                    .child(row(23.0, 20.0, secondary(tr!("edit-tags"), BODY)))
+                    .child(rect().height(Size::px(19.0)).child(dots))
+                    .child(
+                        rect()
+                            .width(Size::fill())
+                            .cross_align(Alignment::Center)
+                            .child(secondary(tr!("favorite-tags"), SUBHEADLINE)),
+                    ),
+            );
+        let tint = HStack::new()
+            .width(Size::px(336.0))
+            .height(Size::px(36.0))
+            .padding(Gaps::new(0.0, 16.0, 0.0, 7.0))
+            .cross_align(Alignment::Center)
+            .corner_radius(12.0)
+            .background_style(ShapeStyle::Role(Role::SystemFill))
+            .child(
+                rect()
+                    .width(Size::flex(1.0))
+                    .opacity(CheckboxStyle::tengen().disabled_opacity)
+                    .child(Text::new(tr!("tint-folders"))),
+            )
+            .child(
+                Switch::new(tr!("tint-folders"), use_state(|| true))
+                    .style(|style| SwitchStyle {
+                        label_position: None,
+                        ..style
+                    })
+                    .disabled(true),
+            );
+        let pane_area = areas.read().pane;
+        let ghost = dragged.map(|drag| {
+            let color = list
+                .iter()
+                .find(|tag| tag.name == drag.name)
+                .and_then(|tag| tag.color);
+            HStack::new()
+                .position(
+                    Position::new_absolute()
+                        .left(drag.at.0 as f32 - pane_area.min_x() + 8.0)
+                        .top(drag.at.1 as f32 - pane_area.min_y() - 8.0),
+                )
+                .layer(Layer::Overlay)
+                .opacity(0.8)
+                .spacing(4.0)
+                .cross_align(Alignment::Center)
+                .child(tag_dot(color, 12.0).size(16.0))
+                .child(Text::new(drag.name))
+        });
+        let alert = move || match prompt.read().clone() {
+            Some(TagPrompt::Delete { names, count }) => {
+                let (title, button) = match &names[..] {
+                    [name] => (
+                        tr!("delete-tag-question", name = name.clone(), count = count),
+                        tr!("delete-tag-button").to_owned(),
+                    ),
+                    _ => (
+                        tr!("delete-tags-question", tags = names.len(), count = count),
+                        tr!("delete-tags-button").to_owned(),
+                    ),
+                };
+                let home = home.clone();
+                Alert::new(title, tr!("cannot-undo"))
+                    .destructive()
+                    .confirm(button, move |_| {
+                        lists.delete(&names);
+                        let (home, names) = (home.clone(), names.clone());
+                        std::thread::spawn(move || {
+                            names.iter().for_each(|name| {
+                                tags::retag(&home, name, None);
+                            })
+                        });
+                    })
+            }
+            Some(TagPrompt::Taken(name)) => Alert::new(tr!("name-taken", name = name), "")
+                .confirm(tr!("ok"), |_| {})
+                .single_button(),
+            Some(TagPrompt::Unusable(name)) => {
+                Alert::new(tr!("name-unusable", name = name), tr!("name-unusable-hint"))
+                    .confirm(tr!("ok"), |_| {})
+                    .single_button()
+            }
+            None => Alert::new("", ""),
+        };
+        pane(377.0, 19.0, 20.0)
+            .on_sized(move |event: Event<SizedEventData>| {
+                let mut known = *areas.peek();
+                known.pane = event.area;
+                areas.set_if_modified(known);
+            })
+            .on_global_pointer_move(move |event: Event<PointerEventData>| {
+                let Some(mut held) = drag.peek().clone() else {
+                    return;
+                };
+                let at = event.global_location();
+                held.at = (at.x, at.y);
+                let (dx, dy) = (at.x - held.start.0, at.y - held.start.1);
+                held.moving |= (dx * dx + dy * dy).sqrt() as f32 > DRAG.threshold;
+                if held.moving {
+                    drag.set(Some(held));
+                }
+            })
+            .on_global_pointer_up(move |_| {
+                let held = drag.peek().clone();
+                if let Some(held) = held {
+                    drag.set(None);
+                    if held.moving {
+                        lists.drop(&held, *areas.peek());
+                    }
+                }
+            })
+            .child(row(19.0, 27.0, heading(tr!("show-tags-in-sidebar"))))
+            .child(row(259.0, 20.0, table))
+            .child(row(34.0, 20.0, add_remove))
+            .child(row(
+                50.0,
+                27.0,
+                Text::new(tr!("favorite-tags-hint"))
+                    .font(SUBHEADLINE)
+                    .width(Size::px(289.0)),
+            ))
+            .child(row(80.0, 61.0, favorites_box))
+            .child(row(36.0, 20.0, tint))
+            .maybe_child(ghost)
+            .alert(alert_shown, alert)
     }
 }
 
-const TAG_DOT: f32 = 12.0;
+/// A tag's sidebar checkbox: checked always, unchecked never, the dash while the tag is recently used.
+#[derive(PartialEq)]
+struct TagCheck {
+    name: String,
+    entries: State<Vec<TagEntry>>,
+}
+
+impl Component for TagCheck {
+    fn render(&self) -> impl IntoElement {
+        let mut entries = self.entries;
+        let sidebar = |list: &[TagEntry], name: &str| {
+            list.iter()
+                .find(|tag| tag.name == name)
+                .map_or(TagSidebar::Recent, |tag| tag.sidebar)
+        };
+        let state = sidebar(&entries.read(), &self.name);
+        let mut checked = use_state(|| state == TagSidebar::Always);
+        let name = self.name.clone();
+        // A click flips `checked`; the tag then steps through AppKit's mixed, on, off cycle.
+        use_side_effect(move || {
+            let now = *checked.read();
+            let current = sidebar(&entries.peek(), &name);
+            if now != (current == TagSidebar::Always) {
+                let next = current.next();
+                entries.with_mut(|mut list| {
+                    list.iter_mut()
+                        .filter(|tag| tag.name == name)
+                        .for_each(|tag| tag.sidebar = next)
+                });
+                if now != (next == TagSidebar::Always) {
+                    checked.set(next == TagSidebar::Always);
+                }
+            }
+        });
+        Checkbox::new(self.name.clone(), checked)
+            .mixed(state == TagSidebar::Recent)
+            .style(|style| CheckboxStyle {
+                label_position: None,
+                ..style
+            })
+    }
+}
 
 fn sidebar_pane() -> VStack {
     let d = Preferences::default();
@@ -793,6 +1381,63 @@ mod tests {
             ejectable,
             id: id.to_owned(),
         }
+    }
+
+    #[test]
+    fn rows_and_favorites_move_as_dragged() {
+        let mut rows = vec!['a', 'b', 'c', 'd'];
+        assert_eq!(moved(&mut rows, 0, 3), Some(2));
+        assert_eq!(rows, ['b', 'c', 'a', 'd']);
+        assert_eq!(moved(&mut rows, 3, 0), Some(0));
+        assert_eq!(rows, ['d', 'b', 'c', 'a']);
+        assert_eq!(moved(&mut rows, 1, 2), None);
+        let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        let favorites = names(&["Rojo", "Azul"]);
+        assert_eq!(
+            placed(&favorites, "Casa", 1, None),
+            Some(names(&["Rojo", "Casa", "Azul"]))
+        );
+        assert_eq!(
+            placed(&favorites, "Rojo", 2, Some(0)),
+            Some(names(&["Azul", "Rojo"]))
+        );
+        assert_eq!(
+            placed(&favorites, "Azul", 0, None),
+            Some(names(&["Azul", "Rojo"]))
+        );
+        let full = names(&["1", "2", "3", "4", "5", "6", "7"]);
+        assert_eq!(placed(&full, "8", 0, None), None);
+    }
+
+    #[test]
+    fn the_sidebar_lists_checked_and_recently_used_dashed_tags() {
+        let tag = |name: &str, sidebar| TagEntry {
+            name: name.to_owned(),
+            color: None,
+            sidebar,
+        };
+        let mut preferences = Preferences {
+            tags: vec![
+                tag("Always", TagSidebar::Always),
+                tag("Never", TagSidebar::Never),
+                tag("Used", TagSidebar::Recent),
+                tag("Unused", TagSidebar::Recent),
+            ],
+            recent_tags: vec!["Used".to_owned(), "Never".to_owned()],
+            ..Preferences::default()
+        };
+        let names = |preferences: &Preferences| {
+            preferences
+                .sidebar_tags()
+                .into_iter()
+                .map(|tag| tag.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&preferences), ["Always", "Used"]);
+        preferences.sidebar_recent_tags = false;
+        assert_eq!(names(&preferences), ["Always"]);
+        assert_eq!(preferences.recent_with("Never"), ["Never", "Used"]);
+        assert_eq!(TagSidebar::Recent.next().next().next(), TagSidebar::Recent);
     }
 
     #[test]

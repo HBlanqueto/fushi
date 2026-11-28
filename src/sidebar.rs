@@ -112,16 +112,24 @@ pub fn sidebar(
             false => row,
         }
     });
-    let tags = preferences.sidebar_tags().into_iter().map(|color| {
-        let rgba = color.rgba();
-        SidebarItem::new(color.name())
-            .symbol(Symbol::CircleFill)
-            .tag(place, tag_path(&color.name()))
-            .style(move |style| SidebarItemStyle {
-                symbol: StateValue::new(ShapeStyle::Color(rgba)),
-                ..finder_glyph(style)
-            })
-    });
+    let tags: Vec<SidebarItem> = preferences
+        .sidebar_tags()
+        .into_iter()
+        .map(|tag| {
+            let row = SidebarItem::new(tag.name.clone()).tag(place, tag_path(&tag.name));
+            match tag.color {
+                Some(color) => {
+                    let rgba = color.rgba();
+                    row.symbol(Symbol::CircleFill)
+                        .style(move |style| SidebarItemStyle {
+                            symbol: StateValue::new(ShapeStyle::Color(rgba)),
+                            ..finder_glyph(style)
+                        })
+                }
+                None => row.symbol(Symbol::Circle).style(gray_symbol),
+            }
+        })
+        .collect();
     let (before_trash, trash) = shown(&LOCATIONS)
         .into_iter()
         .partition::<Vec<_>, _>(|entry| entry.kind != PlaceKind::Trash);
@@ -148,7 +156,7 @@ pub fn sidebar(
         }))
         .child(SidebarSection::new(tr!("favorites")).children(favorites))
         .child(SidebarSection::new(tr!("locations")).children(locations))
-        .maybe_child(preferences.sidebar_recent_tags.then(|| {
+        .maybe_child((!tags.is_empty()).then(|| {
             SidebarSection::new(tr!("tags"))
                 .is_expanded(tags_expanded)
                 .children(tags)

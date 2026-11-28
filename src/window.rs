@@ -86,6 +86,7 @@ impl Component for FinderWindow {
             places
         });
         let preferences = use_defaults::<Preferences>(ID);
+        let recent_tags = use_app_storage("recent_tags", Vec::<String>::new());
         let opened = self.0.clone();
         let start = use_hook(|| {
             let first = !FIRST_WINDOW_OPENED.swap(true, Ordering::Relaxed);
@@ -682,10 +683,18 @@ impl Component for FinderWindow {
                         .iter()
                         .position(|dot| *dot == id)
                         .and_then(|index| tags::COLORS.get(index));
-                    if let Some(color) = color
-                        && let Err(error) = tags::toggle(&files.selected(), &color.name())
-                    {
-                        files.notice(tr!("operation-failed"), error.to_string());
+                    if let Some(&color) = color {
+                        // A dot applies its color's tag as Settings ▸ Tags names it; a tag it adds is recently used.
+                        let name = preferences.peek().color_tag_name(color);
+                        let adding = !tags::all_have(&files.selected(), &name);
+                        match tags::toggle(&files.selected(), &name) {
+                            Err(error) => files.notice(tr!("operation-failed"), error.to_string()),
+                            Ok(()) if adding => {
+                                let mut recent_tags = recent_tags;
+                                recent_tags.set(preferences.peek().recent_with(&name));
+                            }
+                            Ok(()) => {}
+                        }
                     }
                     let mut revision = files.revision;
                     *revision.write() += 1;
@@ -983,8 +992,8 @@ impl Component for FinderWindow {
         // A dot reads "Remove Tag" once every selected item has its tag (N160.1), else "Add" (TG5).
         files.revision.read();
         let selected_paths: Vec<PathBuf> = selected.iter().map(|item| item.path.clone()).collect();
-        for (color, id) in tags::COLORS.iter().zip(TAG_DOTS) {
-            let name = color.name();
+        for (&color, id) in tags::COLORS.iter().zip(TAG_DOTS) {
+            let name = preferences.read().color_tag_name(color);
             use_menu_enabled(id, has_selection && !in_trash);
             use_menu_label(
                 id,

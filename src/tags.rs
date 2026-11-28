@@ -3,8 +3,10 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
-use bk::styles::{ACCENT_SWATCHES, Rgba};
+use bk::styles::{Rgba, SYSTEM_COLORS, SYSTEM_COLORS_DARK, TAG_COLORS, TAG_COLORS_DARK};
+use serde::{Deserialize, Serialize};
 
 use crate::localize::tr;
 use crate::platform;
@@ -13,8 +15,8 @@ use crate::platform;
 const TAGS: &str = "user.xdg.tags";
 const COMMENT: &str = "user.xdg.comment";
 
-/// Finder's seven color tags, in the order of its File menu's dots.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Finder's seven color tags, in the order of its File menu's dots (and of ctdesign's `TAG_COLORS`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum TagColor {
     Red,
     Orange,
@@ -50,30 +52,18 @@ impl TagColor {
         .to_owned()
     }
 
-    /// The name Fushi keeps settings by, whatever the app's language.
-    pub fn english(self) -> &'static str {
-        match self {
-            TagColor::Red => "Red",
-            TagColor::Orange => "Orange",
-            TagColor::Yellow => "Yellow",
-            TagColor::Green => "Green",
-            TagColor::Blue => "Blue",
-            TagColor::Purple => "Purple",
-            TagColor::Gray => "Gray",
-        }
+    /// The fill of Finder's tag dot in the current appearance.
+    pub fn rgba(self) -> Rgba {
+        let dark = bk::theme::resolved().scheme.is_dark();
+        [TAG_COLORS, TAG_COLORS_DARK][usize::from(dark)][self as usize]
     }
 
-    /// The system color Finder draws the dot in: the accent of the same name, graphite for gray.
-    pub fn rgba(self) -> Rgba {
-        let accent = match self {
-            TagColor::Gray => "graphite",
-            color => color.english(),
-        };
-        ACCENT_SWATCHES
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(accent))
-            .map(|(_, rgba)| *rgba)
-            .expect("ctdesign has an accent for every Finder tag color")
+    /// The dot's 1-point rim: the system color of the same name, gray for gray.
+    pub fn rim(self) -> Rgba {
+        let dark = bk::theme::resolved().scheme.is_dark();
+        // ctdesign's system colors: red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, brown, gray.
+        let system = [0, 1, 2, 3, 7, 9, 12][self as usize];
+        [SYSTEM_COLORS, SYSTEM_COLORS_DARK][usize::from(dark)][system]
     }
 }
 
@@ -135,34 +125,82 @@ pub fn all_have(paths: &[PathBuf], tag: &str) -> bool {
             .all(|path| tags(path).iter().any(|kept| kept == tag))
 }
 
-// shortcut: a sidebar tag walks the whole home folder on each visit, as no tag index runs; upgrade to LocalSearch's nao:hasTag.
+// shortcut: tag lookups walk the whole home folder each time, as no tag index runs; upgrade to LocalSearch's nao:hasTag.
 /// The items under `root` that have `tag`, shallow ones first; the walk skips hidden items and packages and follows no links.
 pub fn tagged(root: &Path, tag: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    walk(root, |path, tags| {
+        if tags.iter().any(|kept| kept == tag) {
+            found.push(path.to_path_buf());
+        }
+    });
+    found
+}
+
+/// Every tag the items under `root` carry, in the order the walk meets them.
+pub fn known(root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    walk(root, |_, tags| {
+        for tag in tags {
+            if !names.contains(&tag) {
+                names.push(tag);
+            }
+        }
+    });
+    names
+}
+
+/// One rename or delete at a time: two walks at once would leave the items split between names.
+static RETAGGING: Mutex<()> = Mutex::new(());
+
+/// Renames `tag` to `to` (removes it for `None`) on every item under `root` that has it; returns the items left as they were.
+pub fn retag(root: &Path, tag: &str, to: Option<&str>) -> usize {
+    let _one_at_a_time = RETAGGING.lock().unwrap_or_else(PoisonError::into_inner);
+    tagged(root, tag)
+        .iter()
+        .filter(|path| {
+            let renamed = tags(path)
+                .into_iter()
+                .filter_map(|kept| match kept == tag {
+                    true => to.map(str::to_owned),
+                    false => Some(kept),
+                })
+                .fold(Vec::new(), |mut kept: Vec<String>, name| {
+                    if !kept.contains(&name) {
+                        kept.push(name);
+                    }
+                    kept
+                });
+            set_tags(path, &renamed).is_err()
+        })
+        .count()
+}
+
+/// Calls `visit` with each item under `root` and its tags, shallow ones first.
+fn walk(root: &Path, mut visit: impl FnMut(&Path, Vec<String>)) {
     // A dead network mount under home would block the walk for good: it stays on the home device, as search does.
     let Ok(device) = fs::metadata(root).map(|metadata| metadata.dev()) else {
-        return Vec::new();
+        return;
     };
     let mut folders = VecDeque::from([root.to_path_buf()]);
-    let mut found = Vec::new();
     while let Some(folder) = folders.pop_front() {
         for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
             let (path, Ok(metadata)) = (entry.path(), entry.metadata()) else {
                 continue;
             };
+            // The attribute calls follow links: a link's target lies elsewhere, perhaps on a dead mount.
             if entry.file_name().to_string_lossy().starts_with('.')
                 || platform::hidden_flag(&metadata)
+                || metadata.is_symlink()
             {
                 continue;
             }
-            if tags(&path).iter().any(|kept| kept == tag) {
-                found.push(path.clone());
-            }
+            visit(&path, tags(&path));
             if metadata.is_dir() && metadata.dev() == device && !platform::is_package(&path) {
                 folders.push_back(path);
             }
         }
     }
-    found
 }
 
 pub fn comment(path: &Path) -> String {
@@ -224,6 +262,11 @@ mod tests {
             tagged(&root, "Red"),
             [root.join("Work"), root.join("Work/deep/a.txt")]
         );
+        assert_eq!(known(&root), ["Red", "Blue"]);
+        assert_eq!(retag(&root, "Red", Some("Blue")), 0);
+        assert_eq!(tags(&root.join("Work")), ["Blue"]);
+        assert_eq!(retag(&root, "Blue", None), 0);
+        assert_eq!(known(&root), Vec::<String>::new());
         fs::remove_dir_all(root).unwrap();
     }
 }

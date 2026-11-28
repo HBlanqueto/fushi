@@ -475,8 +475,6 @@ dont-add-extension = No agregar
 # Finder settings Fushi draws disabled until a service backs them (Localizable.strings, PreferencesWindow.nib, SD11–SD17, TG4, TG_DEFAULT_1–3).
 show-on-desktop = Mostrar estos elementos en el escritorio:
 cds-dvds-ipods = Discos CD, discos DVD y iPod
-sync-desktop-documents = Sincronizar las carpetas Escritorio y Documentos
-sync-desktop-documents-hint = Almacena tus carpetas Escritorio y Documentos en iCloud Drive y accede a ellas desde tus otros dispositivos.
 open-folders-in-tabs = Abrir carpetas en pestañas en vez de en ventanas
 suggest-file-names = Sugerir nombres de archivos
 suggest-file-names-hint = Los nombres sugeridos al renombrar, guardar y editar archivos se basan en el contenido del archivo y en los nombres de los otros archivos de la carpeta.
@@ -495,3 +493,19 @@ bonjour-computers = Computadoras Bonjour
 show-all-extensions = Mostrar extensiones de los nombres de archivo
 warn-before-removing-from-icloud = Mostrar avisos antes de eliminar de iCloud Drive
 on-desktop = En el escritorio
+# Settings ▸ Tags (Finder TG13, TG13.1, TG15, TG15.1, TG17; the + / − segments' accessibility names).
+delete-tag-question = { $count ->
+    [0] ¿Quieres eliminar la etiqueta “{ $name }”?
+    [one] ¿Quieres eliminar la etiqueta “{ $name }” y borrarla de { $count } elemento?
+   *[other] ¿Quieres eliminar la etiqueta “{ $name }” y borrarla de { $count } elementos?
+}
+delete-tags-question = { $count ->
+    [0] ¿Quieres eliminar { $tags } etiquetas?
+    [one] ¿Quieres eliminar { $tags } etiquetas, que se usan un total de { $count } vez?
+   *[other] ¿Quieres eliminar { $tags } etiquetas, las cuales están siendo utilizadas un total de { $count } veces?
+}
+delete-tag-button = Eliminar etiqueta
+delete-tags-button = Eliminar etiquetas
+untitled-tag = Sin título
+tag-add = agregar
+tag-remove = eliminar
