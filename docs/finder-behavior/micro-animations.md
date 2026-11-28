@@ -59,6 +59,9 @@ Times are from the trigger (the AX call); "one frame" means the next frame alrea
 | Path bar (§9) | segments | one frame | — | matches |
 | Status bar show and hide (§9) | window height ± 28 pt | resize | ease-out (0, 0, 0.44, 1), 182 ms | `DURATION_BASE` 250: too long |
 | Icon-size slider set in code (§9) | grid, knob | one frame | — | matches |
+| List disclosure expand (§10) | children, rows below | slide: the children come out from under the folder, last child first | ease-in-out cubic-bezier(0.42, 0, 0.61, 0.96), 242 ms from 24 ms | `TABLE.disclosure_open_ms` 240 with `ease_in_ease_out`: matches |
+| List disclosure collapse (§10) | children, rows below | slide back under the folder | ease-out (0, 0, 0.56, 1), 202 ms from 12 ms | `TABLE.disclosure_close_ms` 200 with `ease_out_appkit`: matches |
+| Items appearing and leaving, folder open, new column, gallery preview (§10) | content | one frame | — | matches |
 
 ## 1. Toolbar search: circle and field
 
@@ -409,6 +412,22 @@ Window «fx-me», 1100 × 560, inactive. Triggers: `ax act wid:<id> @AXImage=Fot
 
 - The status bar reveal is an ease-out like BarrierKit's "revealing hidden titlebars" (`DURATION_BASE` 250 ms), but shorter. `duration.outline-expand` 200 ms with `ease_out_appkit` (0, 0, 0.58, 1) stays within 1.5 pt of Finder over the 28 pt.
 - The path bar (`path-control`) has no motion token, which matches. The slider set in code is instant in BarrierKit too.
+
+## 10. Views: list disclosure, items, folders, columns and gallery
+
+Lab folder `fxanim` (four files, the folders «Carpeta» with six files and «Otra»), a 920 × 464 window, measured 2026-11-27 with [cap2](probe/cap2.swift), Finder brought to the front for each capture as in step 7. The position fits come from the lower folder icon's row ([fit.py](probe/fit.py)).
+
+| Trigger | Drawn | Fit |
+|---|---|---|
+| List view, `AXPress` on «Carpeta»'s disclosure triangle (open) | The chevron flips in one frame (38 ms). The six children slide out from under the folder's row as one block, last child first, and push the rows below 120 pt down. | 147 → 267 pt: cubic-bezier(0.42, 0.00, 0.61, 0.96) from 24 ms over 242 ms, rms 0.35 pt; t50 150 ms, settled 250 ms |
+| The same triangle again (close) | The block slides back under the folder. | ease-out (0, 0, 0.56, 1) from 12 ms over 202 ms, rms 0.30 pt; settled 194 ms |
+| Icon view, a file written from the shell | It appears in one frame once Finder sees it (388 ms here, the file system's delay). | — |
+| Icon view, a file deleted from the shell | It goes in one frame (185 ms); the other icons stay put (the folder is not arranged). | — |
+| Icon view, AppleScript `set target` to «Carpeta» | The content swaps in one frame (294 ms). | — |
+| Column view, «Carpeta» selected through `AXSelectedChildren` | The next column appears in one frame once the selection takes (the AX call itself blocked 5 s). | — |
+| Gallery view, the selection moved to «Carpeta» | The large preview swaps in one frame (489 ms, while Quick Look renders); no cross-fade. | — |
+
+- Fushi, recorded the same way with → and ← on «Carpeta» (BK 22a490a3): open cubic-bezier(0.42, 0.15, 0.59, 0.98) over 219 ms, close ease-out (0, 0, 0.55, 1) over 199 ms, rms ≤ 0.6 pt; the block slides last child first. Fushi starts 95–130 ms after the key where Finder starts 12–24 ms after the AX call: the key, the folder read and the render before the first frame.
 
 ## Needs a real pointer or keyboard
 
