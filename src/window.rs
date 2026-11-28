@@ -872,7 +872,9 @@ impl Component for FinderWindow {
         let chosen = selection.read().len();
         use_menu_enabled(
             RENAME.id,
-            !editing && !in_trash && (chosen > 1 || chosen == 1 && *mode.read() != ViewMode::Gallery),
+            !editing
+                && !in_trash
+                && (chosen > 1 || chosen == 1 && *mode.read() != ViewMode::Gallery),
         );
         use_menu_label(
             RENAME.id,
@@ -1218,19 +1220,21 @@ impl Component for FinderWindow {
                     .sidebar_visible(*sidebar_shown.read() && *toolbar_shown.read()),
             )
             .on_open_url(opened)
-            .sheet(rename_shown, move || batch_rename::RenamePanel {
-                items: rename_items.read().clone(),
-                rename: Callback::new(move |planned| {
-                    let mut shown = rename_shown;
-                    shown.set(false);
-                    files.rename_all(planned);
-                }),
-                close: Callback::new(move |()| {
-                    let mut shown = rename_shown;
-                    shown.set(false);
-                }),
-            }
-            .into_element())
+            .sheet(rename_shown, move || {
+                batch_rename::RenamePanel {
+                    items: rename_items.read().clone(),
+                    rename: Callback::new(move |planned| {
+                        let mut shown = rename_shown;
+                        shown.set(false);
+                        files.rename_all(planned);
+                    }),
+                    close: Callback::new(move |()| {
+                        let mut shown = rename_shown;
+                        shown.set(false);
+                    }),
+                }
+                .into_element()
+            })
             .sheet(go_to_shown, {
                 let (home, current) = (home.clone(), current.clone());
                 move || {
@@ -1313,6 +1317,32 @@ impl Component for FinderWindow {
                 }
             })
             .alert(files.alert_shown, move || files.alert_view())
+    }
+}
+
+/// Finder's alert for a typed name whose extension differs from the item's: its title, then Use and Keep.
+pub fn extension_question(old: &str, new: &str) -> (String, String, String) {
+    let (old, new) = (old.to_owned(), new.to_owned());
+    match (old.is_empty(), new.is_empty()) {
+        (true, _) => (
+            tr!("extension-add-question", extension = new),
+            tr!("add-extension").to_owned(),
+            tr!("dont-add-extension").to_owned(),
+        ),
+        (_, true) => (
+            tr!("extension-remove-question", extension = old.clone()),
+            tr!("remove-extension").to_owned(),
+            tr!("keep-extension", extension = old),
+        ),
+        _ => (
+            tr!(
+                "extension-change-question",
+                old = old.clone(),
+                new = new.clone()
+            ),
+            tr!("use-extension", extension = new),
+            tr!("keep-extension", extension = old),
+        ),
     }
 }
 
@@ -1738,27 +1768,7 @@ impl Files {
                 old,
                 new,
             } => {
-                let (title, apply, keep) = match (old.is_empty(), new.is_empty()) {
-                    (true, _) => (
-                        tr!("extension-add-question", extension = new.clone()),
-                        tr!("add-extension").to_owned(),
-                        tr!("dont-add-extension").to_owned(),
-                    ),
-                    (_, true) => (
-                        tr!("extension-remove-question", extension = old.clone()),
-                        tr!("remove-extension").to_owned(),
-                        tr!("keep-extension", extension = old.clone()),
-                    ),
-                    _ => (
-                        tr!(
-                            "extension-change-question",
-                            old = old.clone(),
-                            new = new.clone()
-                        ),
-                        tr!("use-extension", extension = new.clone()),
-                        tr!("keep-extension", extension = old.clone()),
-                    ),
-                };
+                let (title, apply, keep) = extension_question(&old, &new);
                 // Finder's Keep appends the old extension to the typed name; Don't Add renames nothing.
                 let kept = (!old.is_empty()).then(|| (from.clone(), format!("{name}{old}")));
                 Alert::new(title, tr!("extension-change-hint"))
@@ -2006,7 +2016,10 @@ impl Files {
         let mut error = None;
         let changes: Vec<Change> = planned
             .iter()
-            .filter(|(from, name)| from.file_name().is_some_and(|old| old.to_string_lossy() != name.as_str()))
+            .filter(|(from, name)| {
+                from.file_name()
+                    .is_some_and(|old| old.to_string_lossy() != name.as_str())
+            })
             .map_while(|(from, name)| {
                 let to = from.with_file_name(name);
                 let renamed = match name.is_empty() || ops::refusal(name).is_some() {

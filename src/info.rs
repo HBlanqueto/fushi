@@ -2,19 +2,21 @@ use std::cell::RefCell;
 use std::ffi::CStr;
 use std::fs;
 use std::mem::MaybeUninit;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use bk::app::{Publisher, use_dismiss_window, use_menu_action, use_published};
+use bk::app::{Publisher, use_defaults, use_dismiss_window, use_menu_action, use_published};
 use bk::main_menu::{use_menu_enabled, use_menu_label};
 use bk::platform::WindowControls;
 use bk::prelude::*;
+use bk::views::feedback::Alert;
 use bk::views::group::DisclosureGroup;
-use bk::views::table::Table;
 
 use crate::localize::tr;
 use crate::menus::SHOW_INSPECTOR;
-use crate::{format, icons, panels, platform, tags};
+use crate::settings::Preferences;
+use crate::window::extension_question;
+use crate::{ID, format, icons, ops, panels, platform, tags};
 
 const LABEL_WIDTH: f32 = 77.0;
 const VALUE_WIDTH: f32 = 160.0;
@@ -30,6 +32,30 @@ pub enum Privilege {
     ReadOnly,
     WriteOnly,
     NoAccess,
+}
+
+/// The privileges in the order of Get Info's pop-up menus.
+const PRIVILEGES: [Privilege; 4] = [
+    Privilege::ReadWrite,
+    Privilege::ReadOnly,
+    Privilege::WriteOnly,
+    Privilege::NoAccess,
+];
+
+/// `mode` with the read and write bits of the triplet `shift` bits up set to `privilege`; execute bits stay.
+pub fn with_privilege(mode: u32, shift: u32, privilege: Privilege) -> u32 {
+    let bits = match privilege {
+        Privilege::ReadWrite => 0o6,
+        Privilege::ReadOnly => 0o4,
+        Privilege::WriteOnly => 0o2,
+        Privilege::NoAccess => 0,
+    };
+    mode & !(0o6 << shift) | bits << shift
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
 /// The privilege of the triplet `shift` bits up in `mode` (6 owner, 3 group, 0 everyone).
@@ -201,11 +227,17 @@ impl Component for InfoWindow {
     }
 
     fn render(&self) -> impl IntoElement {
-        let path = self.0.clone();
+        // The item can be renamed here, so the window follows its path.
+        let current = use_state(|| self.0.clone());
+        let path = current.read().clone();
         let name = platform::display_name(&path);
         let controls = WindowControls::get();
-        let title = tr!("info-title", name = name.clone());
-        use_hook(move || controls.set_title(title));
+        use_side_effect(move || {
+            controls.set_title(tr!(
+                "info-title",
+                name = platform::display_name(&current.read())
+            ))
+        });
         let measured = use_published(None, {
             let path = path.clone();
             move |publisher| {
@@ -216,16 +248,59 @@ impl Component for InfoWindow {
             let path = path.clone();
             move || tags::comment(&path)
         });
-        // shortcut: a comment that the file system cannot hold is dropped without a word; upgrade with an alert.
-        use_side_effect({
-            let path = path.clone();
-            move || {
-                let typed = comment.read().clone();
-                if typed != tags::comment(&path) {
-                    let _ = tags::set_comment(&path, &typed);
-                }
+        // shortcut: a comment, tags or privileges the file system refuses are dropped without a word; upgrade with an alert.
+        use_side_effect(move || {
+            let typed = comment.read().clone();
+            let path = current.peek().clone();
+            if typed != tags::comment(&path) {
+                let _ = tags::set_comment(&path, &typed);
             }
         });
+        let tag_text = use_state(|| tags::tags(&self.0).join(", "));
+        use_side_effect(move || {
+            let typed = tags::parse(tag_text.read().as_bytes());
+            let path = current.peek().clone();
+            if typed != tags::tags(&path) {
+                let _ = tags::set_tags(&path, &typed);
+            }
+        });
+        let name_text = use_state(|| file_name(&self.0));
+        let pending = use_state(|| None::<(String, String)>);
+        let alert_shown = use_state(|| false);
+        let preferences = use_defaults::<Preferences>(ID);
+        let rename_to = move |typed: String| {
+            let (mut current, mut name_text) = (current, name_text);
+            let from = current.peek().clone();
+            let to = from.with_file_name(&typed);
+            match to == from || ops::rename_item(&from, &to).is_ok() {
+                true => current.set(to),
+                false => name_text.set(file_name(&from)),
+            }
+        };
+        // Return renames, with Finder's alert when the extension changes and the setting asks for it.
+        let submit = move |typed: String| {
+            let from = current.peek().clone();
+            let (old, is_dir) = (file_name(&from), from.is_dir());
+            let old_extension = ops::split_extension(&old, is_dir).1.to_owned();
+            let new_extension = ops::split_extension(&typed, is_dir).1.to_owned();
+            if typed == old {
+                return;
+            }
+            if typed.is_empty() || ops::refusal(&typed).is_some() {
+                let mut name_text = name_text;
+                return name_text.set(old);
+            }
+            match !old_extension.eq_ignore_ascii_case(&new_extension)
+                && preferences.peek().warn_before_changing_extension
+            {
+                true => {
+                    let (mut pending, mut alert_shown) = (pending, alert_shown);
+                    pending.set(Some((typed, old_extension)));
+                    alert_shown.set(true);
+                }
+                false => rename_to(typed),
+            }
+        };
         let metadata = fs::symlink_metadata(&path).ok();
         let is_dir = metadata.as_ref().is_some_and(|metadata| metadata.is_dir());
         let date = |time: Option<std::time::SystemTime>| {
@@ -264,6 +339,34 @@ impl Component for InfoWindow {
         });
         // SAFETY: getuid has no preconditions and cannot fail.
         let user = unsafe { libc::getuid() };
+        // The lock opens without asking on an item the user owns, as Finder's (docs/finder-behavior/get-info.md).
+        // shortcut: another owner's item stays locked; upgrade with polkit (pkexec) for chmod and chown.
+        let unlocked = use_state(|| false);
+        let chosen = [6, 3, 0].map(|shift| {
+            use_state(move || {
+                PRIVILEGES
+                    .iter()
+                    .position(|listed| *listed == privilege(mode, shift))
+                    .unwrap_or(0)
+            })
+        });
+        use_side_effect(move || {
+            let wanted = chosen.map(|state| *state.read());
+            let path = current.peek().clone();
+            let Ok(metadata) = fs::symlink_metadata(&path) else {
+                return;
+            };
+            let old = metadata.mode() & 0o7777;
+            let new = [6, 3, 0]
+                .into_iter()
+                .zip(wanted)
+                .fold(old, |mode, (shift, index)| {
+                    with_privilege(mode, shift, PRIVILEGES[index])
+                });
+            if new != old {
+                let _ = fs::set_permissions(&path, fs::Permissions::from_mode(new));
+            }
+        });
         let owner_name = user_name(owner).unwrap_or_else(|| owner.to_string());
         let accounts = vec![
             vec![
@@ -338,52 +441,112 @@ impl Component for InfoWindow {
             .child(row(tr!("info-where"), place))
             .child(row(tr!("info-created"), created))
             .child(row(tr!("info-modified"), date(modified_at)));
-        ScrollView::new().expanded().child(
-            VStack::new()
-                .width(Size::fill())
-                .padding(8.0)
-                .spacing(8.0)
-                .cross_align(Alignment::Start)
-                .child(header)
-                .child(Divider::new())
-                .child(
-                    DisclosureGroup::new(tr!("info-general"))
-                        .expanded(true)
-                        .child(general),
-                )
-                .child(Divider::new())
-                .child(
-                    DisclosureGroup::new(tr!("info-name-extension")).child(Text::new(
-                        path.file_name()
-                            .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
-                    )),
-                )
-                .child(Divider::new())
-                .child(
-                    DisclosureGroup::new(tr!("info-comments"))
-                        .child(TextField::new(comment, "").width(Size::fill())),
-                )
-                .child(Divider::new())
-                .child(
-                    DisclosureGroup::new(tr!("info-sharing"))
-                        .child(Text::new(summary).font(SUBHEADLINE))
-                        .child(
-                            rect().height(Size::px(113.0)).child(
-                                Table::new(
-                                    tr!("info-sharing"),
-                                    [tr!("name"), tr!("info-privilege")],
-                                )
-                                .rows(accounts),
-                            ),
+        ScrollView::new()
+            .expanded()
+            .child(
+                VStack::new()
+                    .width(Size::fill())
+                    .padding(8.0)
+                    .spacing(8.0)
+                    .cross_align(Alignment::Start)
+                    .child(header)
+                    .child(TextField::new(tag_text, tr!("info-add-tags")).width(Size::fill()))
+                    .child(Divider::new())
+                    .child(
+                        DisclosureGroup::new(tr!("info-general"))
+                            .expanded(true)
+                            .child(general),
+                    )
+                    .child(Divider::new())
+                    .child(
+                        DisclosureGroup::new(tr!("info-name-extension")).child(
+                            TextField::new(name_text, "")
+                                .width(Size::fill())
+                                .on_submit(Callback::new(submit)),
                         ),
-                ),
-        )
+                    )
+                    .child(Divider::new())
+                    .child(
+                        DisclosureGroup::new(tr!("info-comments"))
+                            .child(TextField::new(comment, "").width(Size::fill())),
+                    )
+                    .child(Divider::new())
+                    .child(
+                        DisclosureGroup::new(tr!("info-sharing"))
+                            .child(Text::new(summary).font(SUBHEADLINE))
+                            .child(VStack::new().width(Size::fill()).spacing(6.0).children(
+                                accounts.into_iter().zip(chosen).map(|(account, state)| {
+                                    let label = account.first().cloned().unwrap_or_default();
+                                    let popup = PRIVILEGES
+                                        .iter()
+                                        .fold(
+                                            PopUpButton::new(label.clone(), state),
+                                            |popup, listed| popup.item(privilege_name(*listed)),
+                                        )
+                                        .disabled(!*unlocked.read());
+                                    HStack::new()
+                                        .width(Size::fill())
+                                        .spacing(8.0)
+                                        .cross_align(Alignment::Center)
+                                        .child(
+                                            rect()
+                                                .width(Size::px(110.0))
+                                                .cross_align(Alignment::Start)
+                                                .child(
+                                                    Text::new(label)
+                                                        .font(SUBHEADLINE)
+                                                        .line_limit(1),
+                                                ),
+                                        )
+                                        .child(popup)
+                                        .into_element()
+                                }),
+                            ))
+                            .child(
+                                IconButton::new(
+                                    match *unlocked.read() {
+                                        true => Symbol::LockOpen,
+                                        false => Symbol::LockFill,
+                                    },
+                                    tr!("info-lock"),
+                                )
+                                .on_press(move |_| {
+                                    if owner == user {
+                                        let mut unlocked = unlocked;
+                                        unlocked.toggle();
+                                    }
+                                }),
+                            ),
+                    ),
+            )
+            .alert(alert_shown, move || {
+                let (typed, old) = pending.read().clone().unwrap_or_default();
+                let new = ops::split_extension(&typed, false).1.to_owned();
+                let (title, apply, keep) = extension_question(&old, &new);
+                let kept = format!("{typed}{old}");
+                Alert::new(title, tr!("extension-change-hint"))
+                    .confirm(apply, move |_| rename_to(typed.clone()))
+                    .cancel(keep, move |_| match old.is_empty() {
+                        true => {
+                            let mut name_text = name_text;
+                            name_text.set(file_name(&current.peek()));
+                        }
+                        false => rename_to(kept.clone()),
+                    })
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_privilege_changes_read_and_write_and_keeps_execute() {
+        assert_eq!(with_privilege(0o755, 6, Privilege::ReadOnly), 0o555);
+        assert_eq!(with_privilege(0o644, 0, Privilege::NoAccess), 0o640);
+        assert_eq!(with_privilege(0o600, 3, Privilege::ReadWrite), 0o660);
+    }
 
     #[test]
     fn privilege_reads_the_read_and_write_bits_of_each_triplet() {
