@@ -42,6 +42,13 @@ const PRIVILEGES: [Privilege; 4] = [
     Privilege::NoAccess,
 ];
 
+/// Finder's symbols for the owner, the group and everyone in Sharing & Permissions (icons-specs-for-sessions.md).
+const ACCOUNT_SYMBOLS: [Symbol; 3] = [
+    Symbol::PersonCropCircle,
+    Symbol::Person2Fill,
+    Symbol::Person2Fill,
+];
+
 /// `mode` with the read and write bits of the triplet `shift` bits up set to `privilege`; execute bits stay.
 pub fn with_privilege(mode: u32, shift: u32, privilege: Privilege) -> u32 {
     let bits = match privilege {
@@ -475,32 +482,36 @@ impl Component for InfoWindow {
                         DisclosureGroup::new(tr!("info-sharing"))
                             .child(Text::new(summary).font(SUBHEADLINE))
                             .child(VStack::new().width(Size::fill()).spacing(6.0).children(
-                                accounts.into_iter().zip(chosen).map(|(account, state)| {
-                                    let label = account.first().cloned().unwrap_or_default();
-                                    let popup = PRIVILEGES
-                                        .iter()
-                                        .fold(
-                                            PopUpButton::new(label.clone(), state),
-                                            |popup, listed| popup.item(privilege_name(*listed)),
-                                        )
-                                        .disabled(!*unlocked.read());
-                                    HStack::new()
-                                        .width(Size::fill())
-                                        .spacing(8.0)
-                                        .cross_align(Alignment::Center)
-                                        .child(
-                                            rect()
-                                                .width(Size::px(110.0))
-                                                .cross_align(Alignment::Start)
-                                                .child(
-                                                    Text::new(label)
-                                                        .font(SUBHEADLINE)
-                                                        .line_limit(1),
-                                                ),
-                                        )
-                                        .child(popup)
-                                        .into_element()
-                                }),
+                                accounts.into_iter().zip(chosen).zip(ACCOUNT_SYMBOLS).map(
+                                    |((account, state), symbol)| {
+                                        let label = account.first().cloned().unwrap_or_default();
+                                        let popup = PRIVILEGES
+                                            .iter()
+                                            .fold(
+                                                PopUpButton::new(label.clone(), state),
+                                                |popup, listed| popup.item(privilege_name(*listed)),
+                                            )
+                                            .disabled(!*unlocked.read());
+                                        HStack::new()
+                                            .width(Size::fill())
+                                            .spacing(8.0)
+                                            .cross_align(Alignment::Center)
+                                            .child(
+                                                HStack::new()
+                                                    .width(Size::px(110.0))
+                                                    .spacing(4.0)
+                                                    .cross_align(Alignment::Center)
+                                                    .child(Image::system(symbol).size(14.0))
+                                                    .child(
+                                                        Text::new(label)
+                                                            .font(SUBHEADLINE)
+                                                            .line_limit(1),
+                                                    ),
+                                            )
+                                            .child(popup)
+                                            .into_element()
+                                    },
+                                ),
                             ))
                             .child(
                                 IconButton::new(
