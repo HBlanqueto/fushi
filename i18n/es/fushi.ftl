@@ -371,6 +371,7 @@ date-range-months = { $first_day } de { $first_month }{ "\u2009–\u2009" }{ $la
 date-range-years = { $first_day } de { $first_month } de { $first_year }{ "\u2009–\u2009" }{ $last_day } de { $last_month } de { $last_year }
 # Column view preview.
 kind-and-size = { $kind } - { $size }
+calculating-size = Calculando tamaño
 hide-preview = Ocultar vista previa
 preview-information = Información
 preview-created = Creación

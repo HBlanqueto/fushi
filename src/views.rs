@@ -965,7 +965,7 @@ fn background_menu(
             MenuItem::submenu(tr!("clean-up-by"), orders).with_enabled(free),
         ]);
     }
-    menu.push(SHOW_VIEW_OPTIONS.item(false));
+    menu.push(SHOW_VIEW_OPTIONS.item(true));
     bare(menu)
 }
 
@@ -1370,6 +1370,13 @@ impl Component for Preview {
                 .join(", ")
             }
         };
+        // Finder writes «Calculando tamaño» under several items until their folders are counted.
+        let second_line = match (&items[..], counted) {
+            ([_, _, ..], None) if items.iter().any(|item| item.is_dir) => {
+                tr!("calculating-size").to_string()
+            }
+            _ => tr!("kind-and-size", kind = kind, size = size).to_string(),
+        };
         let name = match &items[..] {
             [item] => item.display.clone(),
             _ => tr!("items-count", count = items.len()).to_string(),
@@ -1446,7 +1453,7 @@ impl Component for Preview {
                     .height(Size::px(24.0))
                     .padding(below(2.0, 0.0))
                     .child(
-                        Text::new(tr!("kind-and-size", kind = kind, size = size))
+                        Text::new(second_line)
                             .font(SUBHEADLINE)
                             .line_limit(1)
                             .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
