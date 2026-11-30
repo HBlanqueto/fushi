@@ -52,7 +52,9 @@ The picture box gives up height when the pane is short. The rest of the content 
 | 378 | 213 × 230 | 213 × 213 |
 | 298 | 213 × 192 | 192 × 192 |
 
-The content narrows to 213 pt when it scrolls, beside the scroller. Fushi models the box as `clamp(height − 148, 192, 302)`, which gives all three rows.
+A text file's box, measured on 2026-11-30 in a 1000 pt wide window: 259 at 438, 278 at 478, 297 at 518 and 302 from 578. The box takes 19 pt of every 40 pt of scroll area: `clamp(height × 19 / 40 + 51, 192, 302)`, which also gives the three rows above. At 518 (a 640 pt window) a text file's content then fits exactly, with the tag field 5 pt above the Quick Actions band; shorter, it scrolls under the band.
+
+The content narrows to 213 pt when it scrolls, beside the scroller. With nothing to scroll the pane shows no scroller.
 
 ## Text
 
@@ -71,7 +73,7 @@ Everything is left-aligned except the row values, which are right-aligned.
 - **Folder size.** The kind line ends with the folder's total, «Carpeta - 3.1 MB». A 3 MB folder showed its size at once. The owner's screenshot shows «Carpeta - 1.58 GB» for a larger folder.
 - **Dates.** The list view's formatter ([list-view.md](list-view.md) "Width-adaptive format"), with the level picked per field: medium where it fits, short where it does not. In a 230 pt pane the 140 pt Last opened field holds the medium date for items dated 3, 5, 8, 40 and 200 days back and in 2025 («15 ene 2025, 12:00 pm»). The owner's pane showed a scroller, which narrows the content to 213 pt and that field to about 121 pt; there it wrote the short «27/11/26, 10:55 am». Today and yesterday stay relative at both levels, «hoy, 10:17 am». In the 203 pt preview column, a 149 pt field is medium and a 113 pt field is short.
 - **Last opened** is Spotlight's `kMDItemLastUsedDate` (`mdls -raw -name kMDItemLastUsedDate`), not the file's access time. Every lab item showed the `mdls` value, 16:17 UTC, as «hoy, 10:17 am». In the owner's screenshot a folder reads «27/11/26, 10:55 am» in Finder, while a reader of the access time shows «hoy» after merely listing it.
-- For an item nothing opened, Spotlight gives the modification date: documento.pdf, modified on 2025-01-15, reads «15 ene 2025, 12:00 pm» in all three rows. On a volume Spotlight does not serve (a `-nobrowse` disk image, an external disk here), `MDItemCreate` and `NSMetadataItem` return nothing; what Finder then shows was not measured, because its pane would not open in that window.
+- Some items nothing opened have a `kMDItemLastUsedDate` equal to their modification date: documento.pdf, modified on 2025-01-15, reads «15 ene 2025, 12:00 pm» in all three rows. Others have none (`mdls` prints `(null)`, as for new text files on an indexed external disk), and then Finder leaves the Last opened row out (measured 2026-11-30). Fushi shows the row only when the platform gives a date: Spotlight's on macOS, the recently-used list on Linux.
 - **Several items' dates** are spans, with no time and no relative words, a thin space (U+2009) on each side of the dash: one day «30 nov 2026»; one month «29 – 30 de nov de 2026»; one year «28 de oct – 30 de nov 2026»; two years «15 de ene de 2025 – 30 de nov de 2026».
 
 ## Selections

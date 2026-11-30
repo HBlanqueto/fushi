@@ -69,6 +69,8 @@ pub const PREVIEW_PANE_WIDTH: f32 = 250.0;
 const PREVIEW_PANE_CONTENT: f32 = 230.0;
 const PANE_PICTURE: f32 = 302.0;
 const PREVIEW_INSET: f32 = 10.0;
+// Finder ends the pane's content 4 pt above the Quick Actions band once it scrolls to its end.
+const PREVIEW_FOOT: f32 = 4.0;
 const QUICK_ACTIONS_HEIGHT: f32 = 70.0;
 const INFO_ROW_HEIGHT: f32 = 22.0;
 // Finder starts a date's field 6 pt after its title, and writes the medium date where it fits with the
@@ -354,7 +356,8 @@ impl Component for PreviewPane {
                         rect()
                             .position(Position::new_absolute().left(0.0).bottom(0.0))
                             .width(Size::fill())
-                            .layer(Layer::Relative(1))
+                            // Freya counts layers from the tree's depth; BK's scroll thumbs stand at 999 over the content.
+                            .layer(Layer::Relative(999))
                             .child(Divider::new())
                     })),
             )
@@ -1296,17 +1299,14 @@ impl Component for Preview {
         // Finder counts folders and reads Last Opened without holding up the pane: «--» until they land.
         // shortcut: a count runs on after the selection moves on; add a stop flag if big folders show the cost.
         let found = use_published(None, {
-            let shown: Vec<(PathBuf, Option<SystemTime>)> = items
-                .iter()
-                .map(|item| (item.path.clone(), item.modified))
-                .collect();
+            let shown = paths.clone();
             move |publisher| {
                 std::thread::spawn(move || {
-                    let bytes = shown.iter().map(|(path, _)| info::measure(path).0).sum();
-                    // Spotlight itself gives an item nothing opened its modification date.
+                    let bytes = shown.iter().map(|path| info::measure(path).0).sum();
+                    // Finder leaves Last Opened out for an item Spotlight has no last-used date for.
                     let opened = shown
                         .iter()
-                        .filter_map(|(path, modified)| platform::last_opened(path).or(*modified))
+                        .filter_map(|path| platform::last_opened(path))
                         .collect::<Vec<_>>();
                     publisher.send(Some((bytes, opened)));
                 });
@@ -1372,8 +1372,9 @@ impl Component for Preview {
             [item] => item.display.clone(),
             _ => tr!("items-count", count = items.len()).to_string(),
         };
-        // Finder's picture box gives up height in a short pane, down to 192 pt (at 578, 378 and 298 pt).
-        let picture = (self.viewport - 148.0).clamp(192.0, self.tallest);
+        // Finder's picture box gives up 19 pt of every 40 pt the pane loses, down to 192 pt (measured at panes of
+        // 298, 378, 438, 478, 518 and 578 pt).
+        let picture = (self.viewport * 19.0 / 40.0 + 51.0).clamp(192.0, self.tallest);
         let image = match &items[..] {
             [item] => match picture_file.as_ref() {
                 // shortcut: a square frame centres square pictures only; size it from the picture's own
@@ -1410,7 +1411,12 @@ impl Component for Preview {
         let below = |top: f32, bottom: f32| Gaps::new(top, 0.0, bottom, 0.0);
         VStack::new()
             .width(Size::px(width + 2.0 * PREVIEW_INSET))
-            .padding(PREVIEW_INSET)
+            .padding(Gaps::new(
+                PREVIEW_INSET,
+                PREVIEW_INSET,
+                PREVIEW_FOOT,
+                PREVIEW_INSET,
+            ))
             .spacing(0.0)
             .child(
                 rect()
