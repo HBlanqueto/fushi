@@ -301,22 +301,35 @@ Dolphin uses Qt's `QMimeDatabase`, which reads the same database
   `md-5` and `png` crates, and ships its own thumbnailer for `.exe` files
   ([C-thumbnailer], [C-thumbnail-cacher], [C-thumbnailer-file]).
 
-**Fushi.**
+**Fushi.** `platform::thumbnail` on Linux (`src/platform/linux.rs`), with the
+pure rules in `src/platform/thumbnail.rs`, tested on every OS.
 
 1. Look in the cache first, in the flavor at or above the pixels the grid needs
-   at the window's scale. Done: `platform::icon` on Linux returns a file's cached
-   thumbnail when its `Thumb::MTime` equals the file's mtime
-   (`src/platform/thumbnail.rs`), before the theme icon.
-2. Images: decode with Skia (`SkImage::from_encoded`, already used in
-   `crates/bk/src/symbol.rs`), scale down, encode PNG with `Thumb::URI` and
-   `Thumb::MTime` in `png_encoder::Options::comments`, which Skia writes as
-   tEXt ([skia-png]).
-3. Other types: run the matching `.thumbnailer` inside `bwrap` when installed.
-   Without `bwrap`, show the type icon. A thumbnailer parses untrusted files,
-   so it never runs unsandboxed.
-4. MD5: written from RFC 1321 in `src/platform/thumbnail.rs` and tested with the
+   at the window's scale. A thumbnail counts only when its `Thumb::URI` and
+   `Thumb::MTime` both match the file (`thumbnail::is_current`).
+2. On a miss, queue the file for one worker thread, so the UI thread never
+   decodes. The views draw the type icon meanwhile; `changed_icons` and the icon
+   wakers redraw them when the thumbnail lands.
+3. The worker skips a file that has a current failure record in any
+   `fail/<app>/` dir, so neither Fushi nor another app's failure is retried
+   until the file changes.
+4. Pictures Skia reads (PNG, JPEG, WebP, GIF, BMP, ICO, SVG): BK's
+   `symbol::fit_png` decodes them and scales them down. `thumbnail::with_keys` writes `Thumb::URI` and
+   `Thumb::MTime` as tEXt chunks right after the header.
+5. Other types, other pictures included: the first `.thumbnailer` for the MIME type in
+   `$XDG_DATA_HOME/thumbnailers`, then `$XDG_DATA_DIRS/thumbnailers` (a file
+   name hides the same name later), whose `TryExec` is installed. It runs in
+   `bwrap` with `--unshare-all` (no network), no environment but `PATH`, a
+   private `/proc`, the system
+   dirs and the program read-only, the file at `/tmp/input.<extension>` and an
+   output dir, and is killed after 30 s. A probe runs `true` in the same
+   sandbox first, so a `bwrap` that cannot build it marks no file as failed. A thumbnailer parses untrusted files, so it never runs unsandboxed:
+   without a working `bwrap` the file keeps its type icon.
+6. Writes follow the spec: a temp file renamed in place, dirs 0700, files 0600.
+   A failure writes a 1×1 PNG with the keys to `fail/fushi-<version>/`.
+7. MD5: written from RFC 1321 in `src/platform/thumbnail.rs` and tested with the
    RFC's own vectors ([rfc1321]).
-5. The URI must match GLib's byte for byte, or GTK apps and Fushi keep two
+8. The URI must match GLib's byte for byte, or GTK apps and Fushi keep two
    thumbnails per file. GLib's file URIs escape `;` ([G-gconvert]), and so does
    `ctappearance::file_uri` since BK's fix.
 
@@ -644,6 +657,27 @@ in-process ([baloo-searchstore]). Fushi cannot use it without KDE's library.
     which reads the password from stdin ([gio-mount]), when `gio` and GVfs are
     installed. The share then appears in the FUSE folder.
   - A Rust SMB or SFTP client is out of scope.
+- **Today.** Go ▸ Connect to Server (⌘K) and the toolbar palette's Connect
+  item are built disabled (`src/menus.rs`, `src/toolbar.rs`), so they open
+  nothing by design.
+
+**v2 design.** Not built: the Linux box has no `/dev/fuse` and no server, so
+nothing of it could be checked.
+
+1. **Enable.** The menu and toolbar items turn on when `gio` is installed and
+   GVfs's daemon answers on the session bus (`org.gtk.vfs.Daemon`).
+2. **Sheet.** Finder's Connect to Server window: a Server Address field
+   (`smb://`, `sftp://`, `dav://`, `davs://`, `ftp://`), the favorite servers
+   with + and −, and Connect. Fushi's settings keep the favorites.
+3. **Mount.** `platform::connect(uri)` runs `gio mount <uri>` off the UI
+   thread with piped stdin. When `gio` asks for the user, domain or password,
+   Fushi shows a credentials sheet and writes each answer as a line.
+4. **Open.** On success, the share is a folder under `$XDG_RUNTIME_DIR/gvfs/`
+   ([gvfsd-fuse]), such as `sftp:host=example.org,user=ana`. Fushi opens it
+   and lists each such folder under Connected servers.
+5. **Eject.** `gio mount -u <uri>`, with the URI rebuilt from the folder name.
+6. **macOS.** The test platform hands the URI to `NSWorkspace`, which shows
+   Finder's own sheet.
 
 ## 12. AirDrop, iCloud and Share
 
@@ -946,7 +980,6 @@ BK's "Who provides what" table ([BK-platform]).
 [std-copy]: https://doc.rust-lang.org/std/fs/fn.copy.html
 [std-metadata]: https://doc.rust-lang.org/std/fs/struct.Metadata.html#method.created
 [std-file]: https://doc.rust-lang.org/std/fs/struct.File.html#method.set_times
-[skia-png]: https://github.com/rust-skia/rust-skia/blob/master/skia-safe/src/encode_/png_encoder.rs
 [xdg-mime]: https://crates.io/crates/xdg-mime
 
 <!-- Apps -->

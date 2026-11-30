@@ -21,8 +21,9 @@ by name and contents, thumbnails as icons on Linux, volumes and the
 row by row, is in the
 [feature catalogue](docs/finder-behavior/feature-catalogue.md).
 
-Nothing has run on a Linux machine yet. The Linux code is type-checked from
-macOS (clippy for `x86_64` and `aarch64` Linux). The first launch follows the
+Fushi has run on Linux only in the box of
+[`docs/testing.md`](docs/testing.md#in-the-linux-box): headless sway, with
+Mesa's lavapipe for Vulkan. The first launch on a Linux desktop follows the
 checklist in [`docs/testing.md`](docs/testing.md#first-launch-on-linux).
 
 ## Build and run on Linux

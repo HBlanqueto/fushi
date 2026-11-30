@@ -1,0 +1,70 @@
+#!/bin/sh
+# Fushi's Linux box: a container on the podman machine with BK's nix shell, a
+# headless sway (pixman), Mesa's lavapipe for Vulkan, and wayvnc on
+# 127.0.0.1:5902. Fushi and BarrierKit are mounted side by side, as the README's
+# way 1 clones them. docs/testing.md, "First launch on Linux", says how to use it.
+set -eu
+export PATH=/opt/podman/bin:$PATH
+NAME=fushi-dev
+SRC=$(cd "$(dirname "$0")/../.." && pwd)
+PROFILE=/root/.nix-profile
+SHELL_REF=git+file:///src/barrierkit
+
+in_box() { podman exec -w /src/fushi "$NAME" "$@"; }
+# BK's dev shell sets the library path, the fonts and Mesa's Vulkan drivers.
+in_shell() { in_box nix develop "$SHELL_REF" -c "$@"; }
+
+up() {
+	podman machine list --format '{{.Running}}' | grep -q true || podman machine start
+	# bwrap mounts a private /proc for each thumbnailer, which SELinux's container label and podman's /proc masks forbid.
+	podman container exists "$NAME" || podman run -d --init --name "$NAME" -p 127.0.0.1:5902:5900 \
+		--security-opt label=disable --security-opt unmask=ALL \
+		-v "$SRC/fushi":/src/fushi -v "$SRC/barrierkit":/src/barrierkit \
+		-v fushi-nix:/nix -v fushi-cache:/cache -w /src/fushi \
+		-e CARGO_TARGET_DIR=/cache/target -e CARGO_HOME=/cache/cargo \
+		-e NIX_CONFIG="experimental-features = nix-command flakes" \
+		-e XDG_RUNTIME_DIR=/run/user/0 -e WAYLAND_DISPLAY=wayland-1 \
+		-e DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus \
+		-e XDG_DATA_DIRS=$PROFILE/share -e XDG_CURRENT_DESKTOP=sway \
+		docker.io/nixos/nix sleep infinity
+	podman start "$NAME" >/dev/null
+	in_box sh -c "command -v sway >/dev/null" || in_box nix profile add \
+		nixpkgs#sway nixpkgs#wayvnc nixpkgs#grim nixpkgs#wtype nixpkgs#dbus nixpkgs#procps \
+		nixpkgs#shared-mime-info nixpkgs#adwaita-icon-theme \
+		nixpkgs#gdk-pixbuf nixpkgs#imagemagick nixpkgs#bubblewrap
+	# The mounts belong to the macOS user; git (and nix's git+file) refuse them otherwise.
+	in_box git config --global --get-all safe.directory | grep -qx '\*' || in_box git config --global --add safe.directory '*'
+	in_box sh -c 'mkdir -p -m700 /run/user/0'
+	in_box test -S /run/user/0/bus || podman exec -d "$NAME" \
+		dbus-daemon --nofork --config-file=$PROFILE/share/dbus-1/session.conf --address=unix:path=/run/user/0/bus
+	in_box pgrep -x sway >/dev/null || podman exec -d -e WLR_BACKENDS=headless -e WLR_RENDERER=pixman \
+		-e WLR_LIBINPUT_NO_DEVICES=1 "$NAME" sh -c 'exec sway >/tmp/sway.log 2>&1'
+	until in_box test -S /run/user/0/wayland-1; do sleep 1; done
+	# Sway gives a tiled window server-side decorations, and BK then hides its title bar and toolbar; a floating
+	# window keeps the client-side ones GNOME and KDE Plasma give it.
+	in_box sh -c 'export SWAYSOCK=$(echo /run/user/0/sway-ipc.*.sock); swaymsg -q output HEADLESS-1 resolution 1440x900 &&
+		swaymsg -q "for_window [app_id=org.malaysia.Fushi] floating enable"'
+	in_box pgrep -x wayvnc >/dev/null || podman exec -d "$NAME" sh -c 'exec wayvnc 0.0.0.0 5900 >/tmp/wayvnc.log 2>&1'
+	echo "vnc://127.0.0.1:5902"
+}
+
+case "${1:-}" in
+up) up ;;
+build) in_shell cargo build --release ;;
+# Fushi runs in the background inside the dev shell; its output goes to /tmp/fushi.log in the box.
+start)
+	shift
+	podman exec -d -w /root "$NAME" sh -c "exec nix develop $SHELL_REF -c /cache/target/release/fushi $* >/tmp/fushi.log 2>&1"
+	;;
+stop) in_box pkill -x fushi || true ;;
+log) in_box cat /tmp/fushi.log ;;
+shot) in_box grim - >"${2:?usage: $0 shot <file.png>}" ;;
+# wtype makes a keyboard for each call; the pause lets the window get its keymap and focus before the keys.
+keys) shift; in_box wtype -s 1000 "$@" ;;
+sh) podman exec -it -w /src/fushi "$NAME" sh ;;
+run) shift; in_box "$@" ;;
+shell) shift; in_shell "$@" ;;
+# The machine also runs malaysia-dev, so only the container stops.
+down) podman stop "$NAME" ;;
+*) echo "usage: $0 up|build|start [args]|stop|log|shot <file.png>|keys <wtype args>|sh|run <cmd...>|shell <cmd...>|down" >&2; exit 2 ;;
+esac

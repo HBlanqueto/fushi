@@ -144,14 +144,16 @@ Keys: Finder's ⌘ is Ctrl on Linux, ⌥ is Alt, and ⌃ is Super.
      copy shows the progress window.
    - [ ] **Open With.** Right-click a file ▸ Open With lists its apps, the
      default first; choosing one opens the file, and it appears in Recents.
-   - [ ] **Thumbnails.** Open a folder of pictures in Nautilus or Dolphin first,
-     so they cache thumbnails; Fushi's icon view then shows them.
+   - [ ] **Thumbnails.** Open a folder of pictures: the icon view shows the type
+     icons, then each picture's thumbnail once Fushi has written it to
+     `~/.cache/thumbnails/`. A PDF or a video gets one when its thumbnailer
+     (`evince-thumbnailer`, `ffmpegthumbnailer`…) and `bwrap` are installed.
    - [ ] **Volumes.** A USB drive appears under Locations and mounts. Its eject
      button and File ▸ Eject (Ctrl+E) unmount it; with a file of it open in
      another app, the busy alert offers Force Eject. An `sshfs` mount in home
      shows as a connected server and ejects.
-   - [ ] **Tags.** Under KDE's Global Menu or Malaysia, tag a file with
-     File ▸ a color dot; the dot shows, the sidebar's Tags row lists it, and
+   - [ ] **Tags.** Tag a file with a color dot of its context menu (or File ▸
+     a color dot under KDE's Global Menu or Malaysia); the dot shows, the sidebar's Tags row lists it, and
      Dolphin shows the same tag (`user.xdg.tags`).
    - [ ] **Tabs.** Ctrl+T opens a tab, Shift+Ctrl+T shows and hides the tab
      bar, a click switches tabs, Ctrl+double-click a folder opens it in a tab.
@@ -171,15 +173,46 @@ Keys: Finder's ⌘ is Ctrl on Linux, ⌥ is Alt, and ⌃ is Super.
 
 **Known gaps:**
 
-- No menu bar on GNOME; on KDE only in a Global Menu widget. The tag dots are
-  only in the File menu, so GNOME cannot tag. Outside Malaysia the glass and
-  the scroll edge are a flat fill.
+- No menu bar on GNOME; on KDE only in a Global Menu widget. GNOME tags
+  through the item's context menu. Outside Malaysia the glass and the scroll
+  edge are a flat fill.
 - Tabs have no overview, no dragging, and new windows forget Show Tab Bar.
   ⌃⇥ is Super+Tab, which the desktop takes.
-- Fushi shows the thumbnails other apps cached; it makes none itself.
+- Types other than pictures get thumbnails only through an installed
+  `.thumbnailer`, and only with `bwrap`, which sandboxes it.
 - Content search needs LocalSearch (GNOME); KDE searches names only.
 - No Connect to Server, Network or Bonjour computers: they need GVfs.
 - A Cut in Nautilus pastes in Fushi as a copy.
 - FileManager1 goes to the file manager that runs first, and the D-Bus start
   opens a window: the windowless start is not on yet.
-- None of this has run on Linux: the code is only type-checked from macOS.
+- Only the Linux box below has run Fushi so far. There, menus have no visible
+  fill outside Malaysia and sway cuts them at the window's edge; a tag is
+  written but no dot shows beside the name.
+
+### In the Linux box
+
+**Goal:** walk the list above from a Mac, before a Linux machine is at hand.
+**Input:** the podman machine (`/opt/podman/bin/podman`) and the Fushi and
+BarrierKit checkouts side by side. **Output:** a grim capture per row.
+
+1. `./scripts/linux-box.sh up` makes the `fushi-dev` container: nixos/nix,
+   headless sway with the pixman renderer at 1440×900, a session bus, and
+   wayvnc at `vnc://127.0.0.1:5902`. Both checkouts are mounted under `/src`;
+   `/nix` and the cargo target dir are the volumes `fushi-nix` and
+   `fushi-cache`.
+2. `./scripts/linux-box.sh build` builds in BK's nix shell. The first build
+   compiles Skia from source; later ones reuse it.
+3. `./scripts/linux-box.sh start [folder]` runs Fushi in the background;
+   `log` prints its output and `stop` ends it.
+4. `./scripts/linux-box.sh shot <file.png>` captures the screen with grim;
+   `keys <wtype args>` types into the focused window, such as
+   `keys -M ctrl -k 2 -m ctrl` for Ctrl+2.
+5. `./scripts/linux-box.sh down` stops the container; the machine keeps
+   running for its other containers.
+
+The box draws with Mesa's lavapipe (Vulkan on the CPU). It has no system bus
+(no UDisks2, so no volumes), no menu bar (sway shows none), no
+`limitless_*` protocols and no FUSE. Sway floats Fushi's windows: it gives a
+tiled window server-side decorations, and BK then hides the title bar and the
+toolbar. `fushi-dev` runs without SELinux labels and podman's `/proc` masks, so
+that `bwrap` can sandbox thumbnailers in it.

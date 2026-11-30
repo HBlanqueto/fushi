@@ -1,4 +1,8 @@
+use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+
+use crate::platform::{desktop_entry, xdg};
 
 // The Thumbnail Managing Standard 0.9.0's flavors and the pixels each holds (docs/linux-integration.md §4).
 const FLAVORS: [(&str, u32); 4] = [
@@ -7,31 +11,45 @@ const FLAVORS: [(&str, u32); 4] = [
     ("x-large", 512),
     ("xx-large", 1024),
 ];
+const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-/// The files that may hold `uri`'s thumbnail under the cache dir, from the flavor that covers `pixels` up.
-pub fn candidates(cache: &Path, uri: &str, pixels: u32) -> Vec<PathBuf> {
-    let name: String = md5(uri.as_bytes())
+/// The flavor dir and its pixels for a request of `pixels`: the smallest that covers it, else the largest.
+pub fn flavor(pixels: u32) -> (&'static str, u32) {
+    FLAVORS
+        .into_iter()
+        .find(|(_, size)| *size >= pixels)
+        .unwrap_or(FLAVORS[FLAVORS.len() - 1])
+}
+
+/// The file name the spec gives `uri`'s thumbnail in every flavor and in `fail/`: the MD5 of the URI.
+pub fn name(uri: &str) -> String {
+    let hex: String = md5(uri.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    let first = FLAVORS
+    format!("{hex}.png")
+}
+
+/// The files that may hold `uri`'s thumbnail under the cache dir, from the flavor that covers `pixels` up.
+pub fn candidates(cache: &Path, uri: &str, pixels: u32) -> Vec<PathBuf> {
+    let name = name(uri);
+    let first = flavor(pixels).1;
+    FLAVORS
         .iter()
-        .position(|(_, size)| *size >= pixels)
-        .unwrap_or(FLAVORS.len() - 1);
-    FLAVORS[first..]
-        .iter()
-        .map(|(flavor, _)| {
-            cache
-                .join("thumbnails")
-                .join(flavor)
-                .join(format!("{name}.png"))
-        })
+        .filter(|(_, size)| *size >= first)
+        .map(|(flavor, _)| cache.join("thumbnails").join(flavor).join(&name))
         .collect()
+}
+
+/// Whether a cached thumbnail, or a failure record, stands for `uri` as last modified at `mtime` (seconds since
+/// the epoch): the spec's `Thumb::URI` and `Thumb::MTime` must both match, else it is stale.
+pub fn is_current(png: &[u8], uri: &str, mtime: &str) -> bool {
+    text(png, "Thumb::URI") == Some(uri) && text(png, "Thumb::MTime") == Some(mtime)
 }
 
 /// The text of the PNG `tEXt` chunk `key`, where the spec keeps `Thumb::URI` and `Thumb::MTime`.
 pub fn text<'a>(png: &'a [u8], key: &str) -> Option<&'a str> {
-    let mut rest = png.strip_prefix(b"\x89PNG\r\n\x1a\n")?;
+    let mut rest = png.strip_prefix(SIGNATURE)?;
     while rest.len() >= 12 {
         let length = u32::from_be_bytes(rest[..4].try_into().ok()?) as usize;
         let data = rest.get(8..8 + length)?;
@@ -45,6 +63,99 @@ pub fn text<'a>(png: &'a [u8], key: &str) -> Option<&'a str> {
         rest = rest.get(12 + length..)?;
     }
     None
+}
+
+/// `png` with `Thumb::URI` and `Thumb::MTime` as `tEXt` chunks right after its header; None if it is no PNG.
+pub fn with_keys(png: &[u8], uri: &str, mtime: &str) -> Option<Vec<u8>> {
+    // The signature and the IHDR chunk, which must come first (PNG spec, 5.6).
+    let header = SIGNATURE.len() + 25;
+    if png.get(12..16) != Some(b"IHDR") || !png.starts_with(SIGNATURE) || png.len() < header {
+        return None;
+    }
+    Some(
+        [
+            &png[..header],
+            &chunk(b"tEXt", &[b"Thumb::URI\0", uri.as_bytes()].concat()),
+            &chunk(b"tEXt", &[b"Thumb::MTime\0", mtime.as_bytes()].concat()),
+            &png[header..],
+        ]
+        .concat(),
+    )
+}
+
+/// The spec's failure record for `uri`: a 1×1 transparent PNG with its keys, kept under `fail/<app>/`.
+pub fn failure(uri: &str, mtime: &str) -> Vec<u8> {
+    let mut pixel = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    // One scanline: filter type 0, then one RGBA pixel.
+    let _ = pixel.write_all(&[0; 5]);
+    let png = [
+        SIGNATURE,
+        &chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]),
+        &chunk(b"IDAT", &pixel.finish().unwrap_or_default()),
+        &chunk(b"IEND", &[]),
+    ]
+    .concat();
+    with_keys(&png, uri, mtime).unwrap_or(png)
+}
+
+fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut crc = crc32fast::Hasher::new();
+    crc.update(kind);
+    crc.update(data);
+    [
+        &(data.len() as u32).to_be_bytes()[..],
+        kind,
+        data,
+        &crc.finalize().to_be_bytes(),
+    ]
+    .concat()
+}
+
+/// A `.thumbnailer` file's `[Thumbnailer Entry]`: the command and the MIME types it reads (Thumbnail Managing
+/// Standard, "Thumbnailers").
+pub struct Thumbnailer {
+    pub try_exec: Option<String>,
+    pub exec: Vec<String>,
+    pub mime_types: Vec<String>,
+}
+
+impl Thumbnailer {
+    pub fn parse(contents: &str) -> Option<Self> {
+        let groups = xdg::key_file(contents);
+        let entry = xdg::group(&groups, "Thumbnailer Entry")?;
+        let exec = desktop_entry::split(&xdg::unescape(entry.get("Exec")?))?;
+        (!exec.is_empty()).then(|| Self {
+            try_exec: entry.get("TryExec").map(xdg::unescape),
+            exec,
+            mime_types: xdg::list(entry.get("MimeType").unwrap_or_default(), ';'),
+        })
+    }
+
+    /// `Exec` with its codes filled: `%s` the size, `%u` the URI, `%i` the file, `%o` the PNG to write, `%%` a `%`.
+    pub fn arguments(&self, size: u32, uri: &str, input: &Path, output: &Path) -> Vec<OsString> {
+        self.exec
+            .iter()
+            .map(|arg| {
+                let mut filled = OsString::new();
+                let mut chars = arg.chars();
+                while let Some(char) = chars.next() {
+                    if char != '%' {
+                        filled.push(char.encode_utf8(&mut [0; 4]));
+                        continue;
+                    }
+                    match chars.next() {
+                        Some('s') => filled.push(size.to_string()),
+                        Some('u') => filled.push(uri),
+                        Some('i') => filled.push(input),
+                        Some('o') => filled.push(output),
+                        Some('%') => filled.push("%"),
+                        _ => {}
+                    }
+                }
+                filled
+            })
+            .collect()
+    }
 }
 
 // RFC 1321, section 3: the spec names a thumbnail by the MD5 of its URI.
@@ -128,25 +239,76 @@ mod tests {
         assert_eq!(files[0], Path::new("/c/thumbnails/large").join(&name));
         assert_eq!(files[2], Path::new("/c/thumbnails/xx-large").join(&name));
         assert_eq!(candidates(Path::new("/c"), "x", 4096).len(), 1);
+        assert_eq!(flavor(1), ("normal", 128));
+        assert_eq!(flavor(129), ("large", 256));
+        assert_eq!(flavor(5000), ("xx-large", 1024));
     }
 
     #[test]
     fn text_reads_a_text_chunk_and_skips_the_others() {
-        let chunk = |kind: &[u8], data: &[u8]| {
-            let mut bytes = (data.len() as u32).to_be_bytes().to_vec();
-            bytes.extend_from_slice(kind);
-            bytes.extend_from_slice(data);
-            bytes.extend_from_slice(&[0; 4]);
-            bytes
-        };
-        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
-        png.extend(chunk(b"IHDR", &[0; 13]));
-        png.extend(chunk(b"tEXt", b"Thumb::URI\0file:///a"));
-        png.extend(chunk(b"tEXt", b"Thumb::MTime\x001700000000"));
-        png.extend(chunk(b"IEND", &[]));
+        let png = [
+            SIGNATURE,
+            &chunk(b"IHDR", &[0; 13]),
+            &chunk(b"tEXt", b"Thumb::URI\0file:///a"),
+            &chunk(b"tEXt", b"Thumb::MTime\x001700000000"),
+            &chunk(b"IEND", &[]),
+        ]
+        .concat();
         assert_eq!(text(&png, "Thumb::MTime"), Some("1700000000"));
         assert_eq!(text(&png, "Thumb::URI"), Some("file:///a"));
         assert_eq!(text(&png, "Thumb::Size"), None);
         assert_eq!(text(b"not a png", "Thumb::URI"), None);
+    }
+
+    #[test]
+    fn a_chunk_ends_with_the_crc_of_its_kind_and_data() {
+        // The IEND chunk is the same in every PNG (PNG spec, 11.2.5).
+        assert_eq!(chunk(b"IEND", &[]), b"\0\0\0\0IEND\xae\x42\x60\x82");
+    }
+
+    #[test]
+    fn the_cache_is_current_only_for_the_same_uri_and_mtime() {
+        let png = [SIGNATURE, &chunk(b"IHDR", &[0; 13]), &chunk(b"IEND", &[])].concat();
+        let keyed = with_keys(&png, "file:///a", "17").unwrap();
+        assert_eq!(&keyed[12..16], b"IHDR");
+        assert!(is_current(&keyed, "file:///a", "17"));
+        assert!(!is_current(&keyed, "file:///a", "18"));
+        assert!(!is_current(&keyed, "file:///b", "17"));
+        assert!(!is_current(&png, "file:///a", "17"));
+        assert_eq!(with_keys(b"not a png", "file:///a", "17"), None);
+        let failed = failure("file:///a", "17");
+        assert_eq!(&failed[12..16], b"IHDR");
+        assert!(is_current(&failed, "file:///a", "17"));
+    }
+
+    #[test]
+    fn a_thumbnailer_entry_fills_its_field_codes() {
+        let entry = Thumbnailer::parse(
+            "[Thumbnailer Entry]\nTryExec=gdk-pixbuf-thumbnailer\n\
+             Exec=gdk-pixbuf-thumbnailer -s %s --input=%i \"%u\" %o 100%%\nMimeType=image/png;image/jpeg;\n",
+        )
+        .unwrap();
+        assert_eq!(entry.try_exec.as_deref(), Some("gdk-pixbuf-thumbnailer"));
+        assert_eq!(entry.mime_types, ["image/png", "image/jpeg"]);
+        let arguments = entry.arguments(
+            256,
+            "file:///a%20b.png",
+            Path::new("/a b.png"),
+            Path::new("/t/o.png"),
+        );
+        assert_eq!(
+            arguments,
+            [
+                "gdk-pixbuf-thumbnailer",
+                "-s",
+                "256",
+                "--input=/a b.png",
+                "file:///a%20b.png",
+                "/t/o.png",
+                "100%"
+            ]
+        );
+        assert!(Thumbnailer::parse("[Desktop Entry]\nExec=x %o\n").is_none());
+        assert!(Thumbnailer::parse("[Thumbnailer Entry]\nExec=\n").is_none());
     }
 }

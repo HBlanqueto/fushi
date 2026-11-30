@@ -1,15 +1,15 @@
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
-use std::io::{self, Read, Seek};
+use std::io::{self, Read, Seek, Write};
 use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak, mpsc};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::folder_style::Adornment;
 use crate::localize::tr;
@@ -19,14 +19,14 @@ use crate::platform::icon_theme::Icons;
 pub use crate::platform::inotify::Watcher;
 use crate::platform::mime::{self, Database};
 use crate::platform::{
-    App, ShowRequest, Volume, file_manager1, inotify, mimeapps, search as walk, thumbnail, udisks,
-    xdg,
+    App, ShowRequest, Volume, file_manager1, inotify, mimeapps, search as walk, udisks, xdg,
 };
 use i18n_embed::LanguageLoader;
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-// As modules they would clash with `recents()` and `volumes()` below.
+// As modules they would clash with `recents()`, `volumes()` and `thumbnail()` below.
 use crate::platform::recents as xbel;
+use crate::platform::thumbnail as thumbnails;
 use crate::platform::volumes as mounts;
 
 fn home() -> PathBuf {
@@ -225,12 +225,20 @@ pub fn icon_revision() -> u64 {
     ICON_REVISION.load(Ordering::Relaxed)
 }
 
-/// Linux reads the thumbnails other apps cached at once, so no icon changes later.
-pub fn add_icon_waker(_waker: std::sync::Weak<bk::platform::WakeHandle>) {}
+type IconKey = (PathBuf, u32);
 
-/// The icons that changed since the last call: none on Linux (a theme change bumps `icon_revision`).
+// The thumbnails made since the views last asked, and how to wake each view still open.
+static MADE: Mutex<Vec<IconKey>> = Mutex::new(Vec::new());
+static ICON_WAKERS: Mutex<Vec<Weak<bk::platform::WakeHandle>>> = Mutex::new(Vec::new());
+
+/// Wakes a view each time an icon changes until it drops the handle: thumbnails are made off the UI thread.
+pub fn add_icon_waker(waker: Weak<bk::platform::WakeHandle>) {
+    lock(&ICON_WAKERS).push(waker);
+}
+
+/// The icons that changed since the last call, by file and size in pixels (a theme change bumps `icon_revision`).
 pub fn changed_icons() -> Vec<(PathBuf, u32)> {
-    Vec::new()
+    std::mem::take(&mut *lock(&MADE))
 }
 
 /// The user dirs, home and `/` with their Icon Naming spec names, as Nautilus maps them.
@@ -283,29 +291,236 @@ fn icon_names(path: &Path) -> Vec<String> {
     MIME.icon_names(&mime_type(path)).into()
 }
 
-/// The thumbnail another app cached for `path` per the Thumbnail Managing Standard, when it is as new as the file.
-/// The thumbnail cached for `path`, `size` pixels or the next size up; none while no thumbnailer made one.
-pub fn thumbnail(path: &Path, size: u32) -> Option<Vec<u8>> {
-    let modified = fs::metadata(path).ok()?.modified().ok()?;
-    let seconds = modified
-        .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_secs()
-        .to_string();
-    let cache = env::var_os("XDG_CACHE_HOME")
+fn cache_home() -> PathBuf {
+    env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home().join(".cache"));
+        .unwrap_or_else(|| home().join(".cache"))
+}
+
+fn modified_seconds(path: &Path) -> Option<String> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    Some(modified.duration_since(UNIX_EPOCH).ok()?.as_secs().to_string())
+}
+
+// Each file, size and mtime asked for this run, so a thumbnail is made once until its file changes.
+static ASKED: LazyLock<Mutex<HashSet<(PathBuf, u32, String)>>> = LazyLock::new(Mutex::default);
+
+/// `path`'s thumbnail when the cache holds a current one (Thumbnail Managing Standard, docs/linux-integration.md
+/// §4); else None, and the worker makes it for the views to pick up through `changed_icons`.
+pub fn thumbnail(path: &Path, size: u32) -> Option<Vec<u8>> {
+    let mtime = modified_seconds(path)?;
+    let cache = cache_home();
     let uri = bk::portal::file_uri(path);
-    thumbnail::candidates(&cache, &uri, size)
+    let found = thumbnails::candidates(&cache, &uri, size)
         .into_iter()
         .find_map(|file| {
             let png = fs::read(file).ok()?;
-            (thumbnail::text(&png, "Thumb::MTime") == Some(seconds.as_str())).then_some(png)
-        })
+            thumbnails::is_current(&png, &uri, &mtime).then_some(png)
+        });
+    // The spec forbids thumbnails of thumbnails.
+    if found.is_none()
+        && !path.starts_with(cache.join("thumbnails"))
+        && lock(&ASKED).insert((path.to_path_buf(), size, mtime))
+    {
+        let _ = THUMBNAILER.send((path.to_path_buf(), size));
+    }
+    found
 }
 
-/// The PNG or SVG bytes of the icon for `path`, `size` pixels square: a file's cached thumbnail, as Finder previews
+// shortcut: one worker, in the order the views ask; add workers if folders of large photos fill slowly.
+static THUMBNAILER: LazyLock<mpsc::Sender<IconKey>> = LazyLock::new(|| {
+    let (sender, asked) = mpsc::channel::<IconKey>();
+    std::thread::spawn(move || {
+        for (path, size) in asked {
+            if make_thumbnail(&path, size) {
+                lock(&MADE).push((path, size));
+                lock(&ICON_WAKERS)
+                    .retain(|waker| waker.upgrade().inspect(|waker| waker.wake()).is_some());
+            }
+        }
+    });
+    sender
+});
+
+// The `.thumbnailer` entries of the data dirs, the user's first; a file name hides the same name in later dirs.
+static THUMBNAILERS: LazyLock<Vec<thumbnails::Thumbnailer>> = LazyLock::new(|| {
+    let mut names = HashSet::new();
+    std::iter::once(data_home(&home()))
+        .chain(data_dirs())
+        .filter_map(|dir| fs::read_dir(dir.join("thumbnailers")).ok())
+        .flatten()
+        .flatten()
+        .filter(|file| names.insert(file.file_name()))
+        .filter_map(|file| thumbnails::Thumbnailer::parse(&read_text(&file.path())?))
+        .collect()
+});
+
+// The types BK's Skia decodes (`symbol::fit_png`); other pictures go to their thumbnailer.
+const PICTURES: [&str; 7] = [
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "image/bmp",
+    "image/vnd.microsoft.icon",
+    "image/svg+xml",
+];
+// The spec's per-app failure dir: `fail/<program>-<version>/`.
+const FAIL_DIR: &str = concat!("fushi-", env!("CARGO_PKG_VERSION"));
+
+/// Writes `path`'s thumbnail for `size` into the cache: a picture decoded here, any other type through its
+/// `.thumbnailer`. A file that fails gets a failure record and is not tried again until it changes. True when the
+/// cache holds the thumbnail.
+fn make_thumbnail(path: &Path, size: u32) -> bool {
+    let Some(mtime) = modified_seconds(path) else {
+        return false;
+    };
+    let mime = mime_type(path);
+    let picture = PICTURES.contains(&mime.as_str());
+    let thumbnailer = THUMBNAILERS.iter().find(|entry| {
+        SANDBOX.is_some()
+            && entry.mime_types.contains(&mime)
+            && entry.try_exec.as_deref().is_none_or(installed)
+    });
+    if !picture && thumbnailer.is_none() {
+        return false;
+    }
+    let uri = bk::portal::file_uri(path);
+    let cache = cache_home().join("thumbnails");
+    let name = thumbnails::name(&uri);
+    let (flavor, pixels) = thumbnails::flavor(size);
+    let current =
+        |file: PathBuf| fs::read(file).is_ok_and(|png| thumbnails::is_current(&png, &uri, &mtime));
+    // Another size of the same flavor may have made it already.
+    if current(cache.join(flavor).join(&name)) {
+        return true;
+    }
+    let failed = fs::read_dir(cache.join("fail"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|app| current(app.path().join(&name)));
+    if failed {
+        return false;
+    }
+    let made = picture
+        .then(|| bk::symbol::fit_png(&fs::read(path).ok()?, pixels))
+        .flatten()
+        .or_else(|| run_thumbnailer(thumbnailer?, path, pixels))
+        .and_then(|png| thumbnails::with_keys(&png, &uri, &mtime));
+    match made {
+        Some(png) => save(&cache.join(flavor), &name, &png).is_ok(),
+        None => {
+            let _ = save(
+                &cache.join("fail").join(FAIL_DIR),
+                &name,
+                &thumbnails::failure(&uri, &mtime),
+            );
+            false
+        }
+    }
+}
+
+// A thumbnailer parses untrusted files, so it runs only in bubblewrap, with no network and no home: it sees the
+// system dirs, the file and the dir it writes to (docs/linux-integration.md §4). Without a working bwrap, files
+// that need one keep their type icons.
+// The probe runs `true` in the same sandbox, so a bwrap that cannot build it marks no file as failed.
+static SANDBOX: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+    let bwrap = program_path("bwrap")?;
+    let probe = program_path("true")?;
+    sandbox(&bwrap, &probe)
+        .arg("--")
+        .arg(&probe)
+        .status()
+        .ok()?
+        .success()
+        .then_some(bwrap)
+});
+const SYSTEM_DIRS: [&str; 7] = ["/usr", "/etc", "/bin", "/sbin", "/lib", "/lib64", "/nix/store"];
+
+fn sandbox(bwrap: &Path, program: &Path) -> Command {
+    let mut command = Command::new(bwrap);
+    command.args(SYSTEM_DIRS.iter().flat_map(|dir| ["--ro-bind-try", dir, dir]));
+    // A program outside them, as a Nix profile link, is bound at its own path, not resolved: a link into a
+    // multi-call binary runs by its name.
+    if !SYSTEM_DIRS.iter().any(|dir| program.starts_with(dir)) {
+        command.arg("--ro-bind").args([program, program]);
+    }
+    // Only PATH passes in: the app's environment may hold secrets, and a nix shell's LD_LIBRARY_PATH breaks loaders.
+    command
+        .args(["--clearenv", "--setenv", "PATH"])
+        .arg(env::var_os("PATH").unwrap_or_default())
+        .args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
+        .args(["--unshare-all", "--die-with-parent", "--new-session"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
+}
+// A thumbnailer that hangs is killed, so the queue moves on.
+const THUMBNAILER_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn run_thumbnailer(entry: &thumbnails::Thumbnailer, path: &Path, pixels: u32) -> Option<Vec<u8>> {
+    let bwrap = SANDBOX.as_ref()?;
+    let program = program_path(entry.exec.first()?)?;
+    let work = env::temp_dir().join(format!("fushi-thumbnail-{}", std::process::id()));
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&work)
+        .ok()?;
+    // Some thumbnailers read the type from the extension.
+    let input = match path.extension() {
+        Some(extension) => PathBuf::from("/tmp/input").with_extension(extension),
+        None => PathBuf::from("/tmp/input"),
+    };
+    let output = Path::new("/tmp/out/thumbnail.png");
+    let arguments = entry.arguments(pixels, &bk::portal::file_uri(&input), &input, output);
+    let mut child = sandbox(bwrap, &program)
+        .arg("--ro-bind")
+        .args([path, input.as_path()])
+        .arg("--bind")
+        .args([work.as_path(), output.parent()?])
+        .arg("--")
+        .arg(&program)
+        .args(arguments.get(1..)?)
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + THUMBNAILER_TIMEOUT;
+    let succeeded = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    let png = succeeded
+        .then(|| fs::read(work.join("thumbnail.png")).ok())
+        .flatten();
+    let _ = fs::remove_dir_all(&work);
+    png
+}
+
+// The spec's 0700 dirs and 0600 files, written then renamed so a reader never sees half a PNG.
+fn save(dir: &Path, name: &str, png: &[u8]) -> io::Result<()> {
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let partial = dir.join(format!("{name}.fushi-{}", std::process::id()));
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&partial)?
+        .write_all(png)?;
+    fs::rename(partial, dir.join(name))
+}
+
+/// The PNG or SVG bytes of the icon for `path`, `size` pixels square: a file's thumbnail, as Finder previews
 /// its icons; else the theme icon of a special folder by name, a `.desktop` launcher by its `Icon` (as Finder draws
 /// an app bundle) or any other file by its MIME type.
 pub fn icon(path: &Path, size: u32) -> Option<Vec<u8>> {
@@ -504,15 +719,21 @@ fn levels() -> Vec<mimeapps::Level> {
 }
 
 fn installed(program: &str) -> bool {
+    program_path(program).is_some()
+}
+
+/// Where `program` runs from: itself when it holds a `/`, else the first executable of that name in `PATH`.
+fn program_path(program: &str) -> Option<PathBuf> {
     let executable = |path: &Path| {
         path.metadata()
             .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
     };
     if program.contains('/') {
-        return executable(Path::new(program));
+        return executable(Path::new(program)).then(|| PathBuf::from(program));
     }
-    env::var_os("PATH")
-        .is_some_and(|paths| env::split_paths(&paths).any(|dir| executable(&dir.join(program))))
+    env::split_paths(&env::var_os("PATH")?)
+        .map(|dir| dir.join(program))
+        .find(|path| executable(path))
 }
 
 // shortcut: Terminal=true apps are left out until the Terminal Intent spec (draft) settles which terminal runs them.
