@@ -2130,7 +2130,32 @@ fn step_title(undo: bool, step: &Step) -> String {
 }
 
 fn copy_stem(stem: &str, n: u32) -> String {
-    tr!("copy-name", name = stem, number = n)
+    let template = tr!("copy-name", name = "\0", number = 1);
+    tr!(
+        "copy-name",
+        name = original_stem(stem, &template),
+        number = n
+    )
+}
+
+/// `stem` without the copy name around it, as Finder duplicates «Copia de nota» as «Copia de nota 2», never
+/// «Copia de Copia de nota»; `template` is the copy name of a NUL.
+fn original_stem<'a>(stem: &'a str, template: &str) -> &'a str {
+    let Some((prefix, suffix)) = template.split_once('\0') else {
+        return stem;
+    };
+    let unnumbered = stem
+        .rsplit_once(' ')
+        .filter(|(_, n)| !n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit()))
+        .map_or(stem, |(rest, _)| rest);
+    [unnumbered, stem]
+        .into_iter()
+        .find_map(|name| {
+            name.strip_prefix(prefix)?
+                .strip_suffix(suffix)
+                .filter(|base| !base.is_empty())
+        })
+        .unwrap_or(stem)
 }
 
 fn alias_stem(stem: &str, n: u32) -> String {
@@ -2383,8 +2408,11 @@ fn conflict_message(from: &Path, target: &Path, moving: bool, merge: bool) -> St
         let merge = if merge { "yes" } else { "no" };
         return tr!("conflict-folder", name = name, age = age, merge = merge);
     }
+    // Finder names the extension apart only when the name it shows hides it (PE63 against PE64).
+    let shown_whole = platform::display_name(from) == name;
     let (stem, extension) = match (age, ops::split_extension(&name, is_dir)) {
         ("same", _) | (_, (_, "")) => (name.as_str(), "none"),
+        _ if shown_whole => (name.as_str(), "none"),
         (_, split) => split,
     };
     let moving = if moving { "yes" } else { "no" };
@@ -3414,6 +3442,17 @@ fn recent_folder_items(folders: &[PathBuf]) -> Vec<MenuItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn original_stem_drops_a_copy_name_in_either_language() {
+        let spanish = "Copia de \0";
+        assert_eq!(original_stem("Copia de nota", spanish), "nota");
+        assert_eq!(original_stem("Copia de nota 2", spanish), "nota");
+        assert_eq!(original_stem("nota", spanish), "nota");
+        assert_eq!(original_stem("Copia de ", spanish), "Copia de ");
+        assert_eq!(original_stem("nota copy 3", "\0 copy"), "nota");
+        assert_eq!(original_stem("Alias de nota", spanish), "Alias de nota");
+    }
 
     fn transfer(folder: &Path, moving: bool) -> Transfer {
         Transfer {
