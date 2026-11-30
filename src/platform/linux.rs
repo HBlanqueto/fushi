@@ -949,6 +949,9 @@ pub fn bookmarks_file() -> PathBuf {
     config_home(&home()).join("gtk-3.0").join("bookmarks")
 }
 
+/// What a name cannot hold: the path separator and NUL; a colon is an ordinary character on Linux.
+pub const FORBIDDEN_IN_NAMES: &[char] = &['/', '\0'];
+
 /// GTK records the app that used a file; Fushi records itself, as `gtk_recent_manager_add_item` would.
 const RECENTS_APP: (&str, &str) = ("Fushi", "fushi %u");
 

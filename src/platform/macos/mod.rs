@@ -445,6 +445,10 @@ pub fn bookmarks_file() -> PathBuf {
         .join("Library/Application Support/org.malaysia.Fushi/bookmarks")
 }
 
+/// What a name cannot hold: Finder refuses a colon (RN31), which the disk stores as the slash Finder shows, and the
+/// separator and NUL.
+pub const FORBIDDEN_IN_NAMES: &[char] = &['/', ':', '\0'];
+
 /// The volumes in `/Volumes`; the boot volume is the link to `/` there and does not eject.
 pub fn volumes() -> Vec<Volume> {
     use std::os::unix::fs::MetadataExt;

@@ -328,7 +328,7 @@ pub enum Refusal {
 pub fn refusal(name: &str) -> Option<Refusal> {
     if name.starts_with('.') {
         Some(Refusal::Dot)
-    } else if name.contains(['/', '\0']) {
+    } else if name.contains(platform::FORBIDDEN_IN_NAMES) {
         Some(Refusal::Unusable)
     } else {
         None
@@ -521,6 +521,11 @@ mod tests {
     fn refusal_matches_finder_rules() {
         assert_eq!(refusal(".env"), Some(Refusal::Dot));
         assert_eq!(refusal("a/b"), Some(Refusal::Unusable));
+        // A colon is refused where the platform refuses it (macOS, as Finder), and is a plain character on Linux.
+        assert_eq!(
+            refusal("fx:dos.txt").is_some(),
+            platform::FORBIDDEN_IN_NAMES.contains(&':')
+        );
         assert_eq!(refusal("nota.txt"), None);
     }
 
