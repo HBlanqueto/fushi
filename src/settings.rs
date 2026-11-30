@@ -268,13 +268,17 @@ impl Preferences {
     /// The tags that tint folders, by name: each tag with a color, while folders are tinted.
     pub fn folder_tints(&self) -> Vec<(String, TagColor)> {
         match self.tint_folders {
-            true => self
-                .tags
-                .iter()
-                .filter_map(|tag| Some((tag.name.clone(), tag.color?)))
-                .collect(),
+            true => self.tag_colors(),
             false => Vec::new(),
         }
+    }
+
+    /// Every tag with a color, by name, which the views draw as dots.
+    pub fn tag_colors(&self) -> Vec<(String, TagColor)> {
+        self.tags
+            .iter()
+            .filter_map(|tag| Some((tag.name.clone(), tag.color?)))
+            .collect()
     }
 
     /// The name a File-menu color dot applies: the first tag of that color, else the color's own name.

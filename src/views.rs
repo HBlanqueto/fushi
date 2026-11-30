@@ -1032,6 +1032,7 @@ fn icon_view(
                 view.item(item_image(item, icon_size), item.display.clone())
             },
         )
+        .tag_dots(items.iter().map(|item| tags::dots(&item.tags)).collect())
         .selection(selection)
         .primary_action(open)
 }
@@ -1102,6 +1103,7 @@ fn list_view(
                 .map(|item| item_image(item, icon_size))
                 .collect(),
         )
+        .tag_dots(items.iter().map(|item| tags::dots(&item.tags)).collect())
         .cell(SIZE, move |row| {
             HStack::new()
                 .width(Size::fill())
@@ -1129,7 +1131,8 @@ fn column_nodes(items: &[Item], path: &[usize], listing: Listing) -> Vec<TreeNod
         .map(|(index, item)| {
             let node = TreeNode::new(item.display.clone())
                 .icon(item_image(item, icon_size))
-                .expandable(is_folder(item));
+                .expandable(is_folder(item))
+                .tag_dots(tags::dots(&item.tags));
             match path.split_first() {
                 Some((&chosen, rest)) if chosen == index && is_folder(item) => {
                     column_nodes(&listed(&item.path, listing), rest, listing)
@@ -1828,6 +1831,7 @@ mod tests {
             is_dir,
             size,
             modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000 - age)),
+            tags: Vec::new(),
         }
     }
 

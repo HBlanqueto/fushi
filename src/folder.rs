@@ -12,6 +12,8 @@ pub struct Item {
     pub is_dir: bool,
     pub size: u64,
     pub modified: Option<SystemTime>,
+    /// Its tags, read when it was listed.
+    pub tags: Vec<String>,
 }
 
 /// The bytes free for this user on the file system that holds `dir` (POSIX `statvfs`).
@@ -37,6 +39,7 @@ pub fn item(path: &Path) -> Option<Item> {
         is_dir: metadata.is_dir(),
         size: metadata.len(),
         modified: metadata.modified().ok(),
+        tags: crate::tags::tags(path),
         path: path.to_path_buf(),
     })
 }
@@ -73,6 +76,7 @@ pub fn list(dir: &Path, show_hidden: bool) -> io::Result<Vec<Item>> {
                 is_dir: metadata.is_dir(),
                 size: metadata.len(),
                 modified: metadata.modified().ok(),
+                tags: crate::tags::tags(&path),
                 path,
             })
         })

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fs;
 use std::io;
@@ -247,9 +248,62 @@ pub fn set_comment(path: &Path, comment: &str) -> io::Result<()> {
     platform::set_attribute(path, COMMENT, comment.as_bytes())
 }
 
+thread_local! {
+    // The tags that have a color, by name, as Settings ▸ Tags lists them; the window sets them each render.
+    static COLORED: RefCell<Vec<(String, TagColor)>> = const { RefCell::new(Vec::new()) };
+}
+
+// Finder draws at most three dots (measured 2026-11-30).
+const MOST_DOTS: usize = 3;
+
+/// Settings ▸ Tags' tags with a color, by name, which the views draw as dots.
+pub fn set_colored(colored: Vec<(String, TagColor)>) {
+    COLORED.set(colored);
+}
+
+/// Finder's tag dots of an item with `tags`: its last three colored tags, the newest first and on top, each fill and rim.
+pub fn dots(tags: &[String]) -> Vec<(Rgba, Rgba)> {
+    COLORED
+        .with_borrow(|colored| dot_colors(tags, colored))
+        .into_iter()
+        .map(|color| (color.rgba(), color.rim()))
+        .collect()
+}
+
+fn dot_colors(tags: &[String], colored: &[(String, TagColor)]) -> Vec<TagColor> {
+    tags.iter()
+        .rev()
+        .filter_map(|tag| {
+            colored
+                .iter()
+                .find(|(name, _)| name == tag)
+                .map(|(_, color)| *color)
+        })
+        .take(MOST_DOTS)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dots_are_the_last_three_colored_tags_newest_first() {
+        let colored = [
+            ("Rojo", TagColor::Red),
+            ("Azul", TagColor::Blue),
+            ("Verde", TagColor::Green),
+            ("Naranja", TagColor::Orange),
+        ]
+        .map(|(name, color)| (name.to_owned(), color));
+        let tags = ["Rojo", "Trabajo", "Azul", "Verde", "Naranja"].map(str::to_owned);
+        assert_eq!(
+            dot_colors(&tags, &colored),
+            [TagColor::Orange, TagColor::Green, TagColor::Blue]
+        );
+        assert_eq!(dot_colors(&tags[..2], &colored), [TagColor::Red]);
+        assert!(dot_colors(&tags[1..2], &colored).is_empty());
+    }
 
     #[test]
     fn merged_keeps_an_items_own_tags_and_follows_the_shared_field() {
