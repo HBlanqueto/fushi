@@ -34,7 +34,8 @@ up() {
 		nixpkgs#gdk-pixbuf nixpkgs#imagemagick nixpkgs#bubblewrap
 	# The mounts belong to the macOS user; git (and nix's git+file) refuse them otherwise.
 	in_box git config --global --get-all safe.directory | grep -qx '\*' || in_box git config --global --add safe.directory '*'
-	in_box sh -c 'mkdir -p -m700 /run/user/0'
+	# A container that stopped keeps the old sockets of the bus and sway; without sway running they are stale.
+	in_box pgrep -x sway >/dev/null || in_box sh -c 'rm -rf /run/user/0 && mkdir -p -m700 /run/user/0'
 	in_box test -S /run/user/0/bus || podman exec -d "$NAME" \
 		dbus-daemon --nofork --config-file=$PROFILE/share/dbus-1/session.conf --address=unix:path=/run/user/0/bus
 	in_box pgrep -x sway >/dev/null || podman exec -d -e WLR_BACKENDS=headless -e WLR_RENDERER=pixman \

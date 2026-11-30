@@ -185,9 +185,11 @@ Keys: Finder's ⌘ is Ctrl on Linux, ⌥ is Alt, and ⌃ is Super.
 - A Cut in Nautilus pastes in Fushi as a copy.
 - FileManager1 goes to the file manager that runs first, and the D-Bus start
   opens a window: the windowless start is not on yet.
-- Only the Linux box below has run Fushi so far. There, menus have no visible
-  fill outside Malaysia and sway cuts them at the window's edge; a tag is
-  written but no dot shows beside the name.
+- Only the Linux box below has run Fushi so far. There a tag is written but no
+  dot shows beside the name.
+- Outside Malaysia, BK draws menus, popovers and tooltips solid, with an
+  outline and a shadow; sheets and alerts have the solid surface and outline
+  but no shadow yet.
 
 ### In the Linux box
 
