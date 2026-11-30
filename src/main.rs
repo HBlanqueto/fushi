@@ -32,6 +32,7 @@ mod zip;
 use std::sync::OnceLock;
 
 use bk::app::{Instance, Launch, Settings, WindowGroup, launch};
+use bk::platform::PanelBehavior;
 use bk::prelude::*;
 
 use crate::info::{
@@ -134,6 +135,8 @@ fn main() -> Result<(), RunError> {
                 window
                     .size((286, 607))
                     .window_resizability(WindowResizability::ContentSize)
+                    // Finder's panel floats and never takes the keyboard: the browser keeps the menu bar.
+                    .panel(PanelBehavior::UTILITY)
             }),
         )
         .scene(
