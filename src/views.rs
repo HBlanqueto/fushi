@@ -99,6 +99,7 @@ pub fn content(
                 .context_menu(move |targets| menu(targets), on_action)
                 .rename_action(on_start_rename)
                 .draggable(drag_payload(items))
+                .drag_preview(drag_preview(items, icon_size))
                 .drop_destination(accepts_drops(items), drop_action(items, current, drop_into));
             let view = match free {
                 Some(free) => {
@@ -610,6 +611,12 @@ fn drag_payload(items: &[Item]) -> impl Fn(Vec<usize>) -> DragPayload + 'static 
                 .collect(),
         )
     }
+}
+
+// A drag shows the icon each item shows, as Finder drags what it draws.
+fn drag_preview(items: &[Item], size: f32) -> impl Fn(usize) -> Option<Bytes> + 'static {
+    let paths: Vec<PathBuf> = items.iter().map(|item| item.path.clone()).collect();
+    move |index| paths.get(index).and_then(|path| icons::icon(path, size))
 }
 
 // Folders take drops; packages, which open as one item, do not.
