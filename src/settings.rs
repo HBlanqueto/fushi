@@ -296,8 +296,8 @@ fn row(height: f32, x: f32, control: impl IntoElement) -> Rect {
         .child(control)
 }
 
-/// A Finder setting Fushi has no service behind yet (iCloud, a desktop, Bonjour): drawn disabled in Finder's
-/// place and state, storing nothing, until the feature exists.
+/// A Finder setting Fushi has no service behind yet (a Computer view, network browsing, optical media): drawn
+/// disabled in Finder's place and state, storing nothing, until the feature exists.
 fn unavailable(label: impl Into<Cow<'static, str>>, checked: bool) -> Checkbox {
     Checkbox::new(label, use_state(|| checked)).disabled(true)
 }
@@ -429,18 +429,10 @@ impl Component for General {
         }
         .item(tr!("other-folder"))
         .width(Size::px(284.0));
+        // Finder's desktop items, iCloud Desktop & Documents sync and Suggest file names have no Linux side (Fushi draws no
+        // desktop), so they are left out and the next setting moves up.
         pane(377.0, 16.0, 16.0)
-            .child(row(24.0, 30.0, heading(tr!("show-on-desktop"))))
-            .child(row(22.0, 48.0, unavailable(tr!("hard-disks"), false)))
-            .child(row(22.0, 48.0, unavailable(tr!("external-disks"), true)))
-            .child(row(22.0, 48.0, unavailable(tr!("cds-dvds-ipods"), true)))
-            .child(row(
-                39.5,
-                48.0,
-                unavailable(tr!("connected-servers"), false),
-            ))
             .child(row(24.5, 30.0, heading(tr!("new-windows-show"))))
-            // Finder's iCloud Desktop & Documents sync sits here; Linux has no iCloud, so the next setting moves up.
             .child(row(52.8, 48.0, popup))
             .child(row(
                 51.0,
@@ -455,15 +447,6 @@ impl Component for General {
                     229.0,
                     true,
                 ),
-            ))
-            .child(row(
-                57.0,
-                30.0,
-                VStack::new()
-                    .spacing(1.0)
-                    .cross_align(Alignment::Start)
-                    .child(unavailable(tr!("suggest-file-names"), true))
-                    .child(row(39.0, 21.0, hint(tr!("suggest-file-names-hint"), 281.0))),
             ))
             .child(row(24.0, 30.0, heading(tr!("linux-extras"))))
             .child(row(
@@ -1233,15 +1216,12 @@ fn sidebar_pane() -> VStack {
     let rows = [
         group(
             None,
-            vec![
-                item(
-                    tr!("recents").into(),
-                    Symbol::Clock,
-                    "sidebar_recents",
-                    d.sidebar_recents,
-                ),
-                off(tr!("shared").into(), Symbol::Person2, false).into_element(),
-            ],
+            vec![item(
+                tr!("recents").into(),
+                Symbol::Clock,
+                "sidebar_recents",
+                d.sidebar_recents,
+            )],
             32.0,
         ),
         group(
@@ -1260,10 +1240,6 @@ fn sidebar_pane() -> VStack {
         group(
             Some(tr!("locations")),
             vec![
-                off(tr!("icloud-drive").into(), Symbol::ICloud, true).into_element(),
-                off(tr!("cloud-storage").into(), Symbol::ICloud, true)
-                    .mixed(true)
-                    .into_element(),
                 item(
                     platform::display_name(&window::home()).into(),
                     Symbol::House,
@@ -1284,7 +1260,6 @@ fn sidebar_pane() -> VStack {
                     d.sidebar_external_disks,
                 ),
                 off(tr!("cds-dvds-ios").into(), Symbol::OpticalDisc, true).into_element(),
-                off(tr!("airdrop").into(), Symbol::Wifi, false).into_element(),
                 off(tr!("bonjour-computers").into(), Symbol::Bonjour, true).into_element(),
                 item(
                     tr!("connected-servers").into(),
@@ -1345,11 +1320,6 @@ fn advanced_pane() -> VStack {
         .child(row(
             26.0,
             28.0,
-            unavailable(tr!("warn-before-removing-from-icloud"), true),
-        ))
-        .child(row(
-            26.0,
-            28.0,
             checkbox(
                 tr!("warn-before-emptying-trash"),
                 "warn_before_emptying_trash",
@@ -1366,8 +1336,9 @@ fn advanced_pane() -> VStack {
             ),
         ))
         .child(row(26.0, 27.0, heading(tr!("keep-folders-on-top"))))
+        // Finder's «On Desktop» sits under this row; Fushi draws no desktop, so the search heading keeps its 34 gap here.
         .child(row(
-            26.0,
+            34.0,
             50.0,
             checkbox(
                 tr!("in-windows-sorting-by-name"),
@@ -1375,7 +1346,6 @@ fn advanced_pane() -> VStack {
                 d.folders_on_top,
             ),
         ))
-        .child(row(34.0, 50.0, unavailable(tr!("on-desktop"), false)))
         .child(row(24.0, 27.0, heading(tr!("when-performing-search"))))
         .child(row(26.0, 50.0, search))
 }

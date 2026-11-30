@@ -499,26 +499,16 @@ remove-extension = Remove
 add-extension = Add
 dont-add-extension = Don’t Add
 # Finder settings Fushi draws disabled until a service backs them (Localizable.strings, PreferencesWindow.nib, SD11–SD17, TG4, TG_DEFAULT_1–3).
-show-on-desktop = Show these items on the desktop:
-cds-dvds-ipods = CDs, DVDs, and iPods
 open-folders-in-tabs = Open folders in tabs instead of new windows
-suggest-file-names = Suggest file names
-suggest-file-names-hint = Suggested names when renaming, saving, and editing files are based on file content and the names of other files in the folder.
 tag-work = Work
 tag-home-place = Home
 tag-important = Important
 favorite-tags-hint = Drag your favorite tags to the area below to make them available for quick use in Fushi menus.
 favorite-tags = Favorite Tags
 tint-folders = Tint folders based on tags
-shared = Shared
-icloud-drive = iCloud Drive
-cloud-storage = Cloud Storage
 cds-dvds-ios = CDs, DVDs, and iOS Devices
-airdrop = AirDrop
 bonjour-computers = Bonjour computers
 show-all-extensions = Show all filename extensions
-warn-before-removing-from-icloud = Show warning before removing from iCloud Drive
-on-desktop = On Desktop
 # Settings ▸ Tags (Finder TG13, TG13.1, TG15, TG15.1, TG17; the + / − segments' accessibility names).
 delete-tag-question = { $count ->
     [0] Do you want to delete tag “{ $name }”?
