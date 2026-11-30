@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use bk::path_control::PathControl;
 use bk::prelude::*;
@@ -6,25 +6,32 @@ use bk::views::navigation::History;
 use torin::prelude::{Gaps, Position};
 
 use crate::localize::tr;
-use crate::{folder, format, icons, platform, sidebar};
+use crate::location::Location;
+use crate::{folder, format, icons, platform};
 
-pub fn path_bar(current: &Path, mut history: State<History<PathBuf>>) -> Element {
-    let ancestors: Vec<PathBuf> = current
-        .ancestors()
-        .filter(|path| !path.as_os_str().is_empty())
-        .map(Path::to_path_buf)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
+pub fn path_bar(current: &Location, mut history: State<History<Location>>) -> Element {
+    let ancestors: Vec<Location> = match current.as_local() {
+        Some(path) => path
+            .ancestors()
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(|path| Location::Local(path.to_path_buf()))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect(),
+        None => vec![current.clone()],
+    };
     let targets = ancestors.clone();
     let style = finder_path_style(PathControlStyle::tengen());
     let control = ancestors
         .iter()
-        .fold(PathControl::new(tr!("path")), |control, path| {
-            if path == Path::new(sidebar::RECENTS) {
-                return control.item(Symbol::Clock, tr!("recents"));
-            }
+        .fold(PathControl::new(tr!("path")), |control, location| {
+            let Some(path) = location.as_local() else {
+                return match location {
+                    Location::Recent => control.item(Symbol::Clock, tr!("recents")),
+                    _ => control.item(Symbol::Folder, location.display_name()),
+                };
+            };
             let name = platform::display_name(path);
             match icons::icon(path, style.icon_size) {
                 Some(icon) => control.image_item(icon, name),

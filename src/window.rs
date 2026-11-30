@@ -25,6 +25,7 @@ use crate::folder::{self, Item};
 use crate::go_to;
 use crate::info::{self, Info, Inspector, Summary};
 use crate::localize::tr;
+use crate::location::{self, Location};
 use crate::menus::*;
 use crate::ops::{self, Change, Refusal, Rename, Step};
 use crate::places::{Place, PlaceKind};
@@ -92,10 +93,14 @@ impl Component for FinderWindow {
             let first = !FIRST_WINDOW_OPENED.swap(true, Ordering::Relaxed);
             opened
                 .as_ref()
-                .map(|open| open.folder.clone())
-                .or_else(|| launch_argument().filter(|path| first && path.is_dir()))
+                .map(|open| Location::Local(open.folder.clone()))
+                .or_else(|| {
+                    launch_argument()
+                        .filter(|path| first && path.is_dir())
+                        .map(Location::Local)
+                })
                 .or_else(|| preferences.peek().new_window_folder(&places))
-                .unwrap_or_else(|| home.clone())
+                .unwrap_or_else(|| Location::Local(home.clone()))
         });
         let mut history = use_state(|| History::new(start.clone()));
         let place = use_state(|| start.clone());
@@ -140,8 +145,8 @@ impl Component for FinderWindow {
                 .peek()
                 .searches_folder(*previous_in_folder.peek())
         });
-        let scope = match history.peek().current() {
-            folder if in_folder && folder.is_dir() => folder.clone(),
+        let scope = match history.peek().current().as_local() {
+            Some(folder) if in_folder && folder.is_dir() => folder.to_path_buf(),
             _ => home.clone(),
         };
         let found = crate::live::use_search(search.read().clone(), scope);
@@ -162,9 +167,9 @@ impl Component for FinderWindow {
                     .iter()
                     .filter_map(|path| recent_item(path))
                     .collect()
-            } else if let Some(tag) = sidebar::tag_of(&folder) {
+            } else if let Location::Tag(tag) = &folder {
                 let tagged = tagged.read();
-                match tagged.0 == tag {
+                match tagged.0 == *tag {
                     true => tagged
                         .1
                         .iter()
@@ -172,14 +177,17 @@ impl Component for FinderWindow {
                         .collect(),
                     false => Vec::new(),
                 }
-            } else if folder == Path::new(sidebar::RECENTS) {
+            } else if folder == Location::Recent {
                 recents
                     .read()
                     .iter()
                     .filter_map(|path| recent_item(path))
                     .collect()
             } else {
-                folder::list(&folder, *show_hidden.read()).unwrap_or_default()
+                folder
+                    .as_local()
+                    .and_then(|path| folder::list(path, *show_hidden.read()).ok())
+                    .unwrap_or_default()
             };
             let order = *listed_order.read();
             views::sort(&mut items, order);
@@ -255,17 +263,30 @@ impl Component for FinderWindow {
                 selection.set(vec![0]);
             }
         });
-        let current = history.read().current().clone();
+        let location = history.read().current().clone();
+        // File operations work on a path; a virtual place (Recents, a tag) has none.
+        let current = location
+            .as_local()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         let recent_folders = use_app_storage("recent_folders", Vec::<PathBuf>::new());
         // A folder opens with the view it was left in (views::FolderView); only a change made in it is kept.
-        let folder_views = use_app_storage(
+        let old_folder_views = use_app_storage(
             "folder_views",
             BTreeMap::<PathBuf, views::FolderView>::new(),
         );
+        let folder_views = use_app_storage(
+            "folder_views_v2",
+            location::migrated(old_folder_views.peek().clone()),
+        );
         // Free icon positions per folder (Sort By None), by file name; never `.DS_Store` files.
-        let folder_positions = use_app_storage(
+        let old_folder_positions = use_app_storage(
             "folder_positions",
             BTreeMap::<PathBuf, views::Positions>::new(),
+        );
+        let folder_positions = use_app_storage(
+            "folder_positions_v2",
+            location::migrated(old_folder_positions.peek().clone()),
         );
         use_side_effect(move || {
             let folder = history.read().current().clone();
@@ -308,10 +329,10 @@ impl Component for FinderWindow {
             let mut expanded = expanded;
             expanded.set(HashSet::new());
             // Recents and the other places that are not folders stay out of Go ▸ Recent Folders.
-            if current.is_dir() {
+            if let Some(folder) = current.as_local().filter(|folder| folder.is_dir()) {
                 let mut recent = recent_folders.peek().clone();
-                recent.retain(|folder| *folder != current);
-                recent.insert(0, current);
+                recent.retain(|listed| listed != folder);
+                recent.insert(0, folder.to_path_buf());
                 recent.truncate(RECENT_FOLDERS_KEPT);
                 recent_folders.set_if_modified(recent);
             }
@@ -361,7 +382,13 @@ impl Component for FinderWindow {
         };
         // Finder shows at once what other apps change: the folders on screen are watched and listed again.
         let on_screen = use_memo(move || {
-            let mut folders = vec![history.read().current().clone()];
+            let mut folders: Vec<PathBuf> = history
+                .read()
+                .current()
+                .as_local()
+                .map(Path::to_path_buf)
+                .into_iter()
+                .collect();
             folders.extend(expanded.read().iter().cloned());
             let listing = (*sort_order.read(), *show_hidden.read());
             folders.extend(views::column_folders(
@@ -427,10 +454,14 @@ impl Component for FinderWindow {
         use_side_effect(move || {
             revision.read();
             let history = history.read();
-            if history.current() == Path::new(sidebar::RECENTS) {
-                let _ = recents_request.send(());
-            } else if let Some(tag) = sidebar::tag_of(history.current()) {
-                let _ = tagged_request.send((tag_root.clone(), tag.to_owned()));
+            match history.current() {
+                Location::Recent => {
+                    let _ = recents_request.send(());
+                }
+                Location::Tag(tag) => {
+                    let _ = tagged_request.send((tag_root.clone(), tag.clone()));
+                }
+                _ => {}
             }
         });
         // shortcut: the Trash is purged when a window opens or a setting changes; a Fushi left open for days waits for that.
@@ -523,7 +554,7 @@ impl Component for FinderWindow {
             }
         };
         let trash_folder = sidebar::place_of(&places, PlaceKind::Trash);
-        let in_trash = trash_folder.as_ref() == Some(history.read().current());
+        let in_trash = trash_folder.as_deref() == history.read().current().as_local();
 
         let menu_places = places.clone();
         let menu_home = home.clone();
@@ -536,7 +567,7 @@ impl Component for FinderWindow {
             for item in chosen {
                 if item.is_dir && !platform::is_package(&item.path) {
                     let mut history = history;
-                    history.write().push(item.path);
+                    history.write().push(Location::Local(item.path));
                 } else if item
                     .path
                     .extension()
@@ -578,7 +609,7 @@ impl Component for FinderWindow {
             let go = move |path: Option<PathBuf>| {
                 if let Some(path) = path {
                     let mut history = history;
-                    history.write().push(path);
+                    history.write().push(Location::Local(path));
                 }
             };
             let place = |kind| sidebar::place_of(&menu_places, kind);
@@ -654,17 +685,23 @@ impl Component for FinderWindow {
                 _ if id == BACK.id => history.write().back(),
                 _ if id == FORWARD.id => history.write().forward(),
                 _ if id == ENCLOSING_FOLDER.id => {
-                    let parent = history.read().current().parent().map(Path::to_path_buf);
-                    go(parent);
+                    let parent = history.read().current().parent();
+                    if let Some(parent) = parent {
+                        history.write().push(parent);
+                    }
                 }
-                _ if id == RECENTS.id => go(Some(PathBuf::from(sidebar::RECENTS))),
+                _ if id == RECENTS.id => history.write().push(Location::Recent),
                 _ if id == DOCUMENTS.id => go(place(PlaceKind::Documents)),
                 _ if id == DESKTOP.id => go(place(PlaceKind::Desktop)),
                 _ if id == DOWNLOADS.id => go(place(PlaceKind::Downloads)),
                 _ if id == APPLICATIONS.id => go(place(PlaceKind::Applications)),
                 _ if id == UTILITIES.id => go(platform::utilities()),
                 _ if id == EJECT.id => {
-                    let volume = crate::live::volume_of(&volumes.peek(), history.peek().current());
+                    let volume = history
+                        .peek()
+                        .current()
+                        .as_local()
+                        .and_then(|folder| crate::live::volume_of(&volumes.peek(), folder));
                     if let Some(volume) = volume {
                         files.eject(volume, false);
                     }
@@ -785,7 +822,7 @@ impl Component for FinderWindow {
                         .into_iter()
                         .find(|path| platform::is_package(path));
                     if let Some(package) = package {
-                        history.write().push(package);
+                        history.write().push(Location::Local(package));
                     }
                 }
                 _ if id == OPEN_IN_NEW_WINDOW.id => files.open_in_windows(&open_window, false),
@@ -1199,11 +1236,11 @@ impl Component for FinderWindow {
             && !*grouped.read()
             && !searching)
             .then(|| {
-                let folder = current.clone();
+                let folder = location.clone();
                 views::Arrangement {
                     positions: folder_positions
                         .read()
-                        .get(&current)
+                        .get(&location)
                         .cloned()
                         .unwrap_or_default(),
                     snaps: *snaps_to_grid.read(),
@@ -1304,7 +1341,7 @@ impl Component for FinderWindow {
                                     .maybe_child(
                                         path_bar_shown
                                             .read()
-                                            .then(|| bars::path_bar(&current, history)),
+                                            .then(|| bars::path_bar(&location, history)),
                                     )
                                     .maybe_child(status_bar_shown.read().then(|| {
                                         bars::status_bar(
@@ -1327,7 +1364,7 @@ impl Component for FinderWindow {
                                 false => tr!("this-mac").to_string(),
                             }
                         ),
-                        false => sidebar::place_name(&places, &current),
+                        false => sidebar::location_name(&places, &location),
                     },
                     history,
                     *mode.read(),
@@ -1821,7 +1858,7 @@ fn name_and_kind(path: &Path) -> io::Result<(String, bool)> {
 /// The window state that file operations read and change; each operation is one undo step.
 #[derive(Clone, Copy)]
 struct Files {
-    history: State<History<PathBuf>>,
+    history: State<History<Location>>,
     items: Memo<Vec<Item>>,
     selection: State<Vec<usize>>,
     revision: State<u64>,
@@ -1870,7 +1907,12 @@ impl Runner {
 
 impl Files {
     fn current(&self) -> PathBuf {
-        self.history.peek().current().clone()
+        self.history
+            .peek()
+            .current()
+            .as_local()
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
     }
 
     fn selected(&self) -> Vec<PathBuf> {
@@ -2280,7 +2322,7 @@ impl Files {
             self.selection.set(indices);
         } else {
             self.reveal.set(Some(Reveal { paths, kept: None }));
-            self.history.write().push(folder);
+            self.history.write().push(Location::Local(folder));
         }
     }
 

@@ -25,6 +25,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      # cargo fmt --check returns once src/main.rs's `location` attribute is formatted (it fails there today).
+      - run: cargo fmt --check
       - run: cargo clippy -- -D warnings
       - run: cargo test

@@ -18,6 +18,7 @@ use torin::prelude::{Area, Gaps, Position};
 
 use crate::ID;
 use crate::localize::tr;
+use crate::location::Location;
 use crate::places::{Place, PlaceKind};
 use crate::platform::{self, Volume};
 use crate::tags::{self, COLORS, TagColor};
@@ -220,11 +221,13 @@ impl Preferences {
     }
 
     /// The folder ⌘N opens; none when the chosen place or folder is gone.
-    pub fn new_window_folder(&self, places: &[Place]) -> Option<PathBuf> {
+    pub fn new_window_folder(&self, places: &[Place]) -> Option<Location> {
         match NEW_WINDOW_PLACES.get(self.new_windows_show) {
-            Some(None) => Some(PathBuf::from(sidebar::RECENTS)),
-            Some(Some(kind)) => sidebar::place_of(places, *kind),
-            None => Some(self.new_window_folder.clone()).filter(|folder| folder.is_dir()),
+            Some(None) => Some(Location::Recent),
+            Some(Some(kind)) => sidebar::place_of(places, *kind).map(Location::Local),
+            None => Some(self.new_window_folder.clone())
+                .filter(|folder| folder.is_dir())
+                .map(Location::Local),
         }
     }
 
@@ -1455,11 +1458,14 @@ mod tests {
             }
             .new_window_folder(&places)
         };
-        assert_eq!(at(4, ""), Some(PathBuf::from(sidebar::RECENTS)));
-        assert_eq!(at(1, ""), Some(PathBuf::from("/home/ana")));
+        assert_eq!(at(4, ""), Some(Location::Recent));
+        assert_eq!(at(1, ""), Some(Location::Local(PathBuf::from("/home/ana"))));
         assert_eq!(at(2, ""), None);
         assert_eq!(at(CHOSEN_FOLDER, "/no/such/folder"), None);
         let temp = std::env::temp_dir();
-        assert_eq!(at(CHOSEN_FOLDER, &temp.to_string_lossy()), Some(temp));
+        assert_eq!(
+            at(CHOSEN_FOLDER, &temp.to_string_lossy()),
+            Some(Location::Local(temp))
+        );
     }
 }

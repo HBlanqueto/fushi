@@ -126,18 +126,6 @@ impl Location {
         }
     }
 
-    /// The item `name` inside this folder; a virtual place holds no named items.
-    pub fn join(&self, name: &str) -> Option<Location> {
-        match self {
-            Location::Local(path) => Some(Location::Local(path.join(name))),
-            Location::Remote(remote) => Some(Location::Remote(Remote {
-                scheme: remote.scheme,
-                uri: format!("{}/{}", remote.uri, encode(name)),
-            })),
-            Location::Recent | Location::Trash | Location::Tag(_) => None,
-        }
-    }
-
     /// The last component, decoded; none at a root or a virtual place.
     pub fn file_name(&self) -> Option<String> {
         match self {
@@ -160,10 +148,6 @@ impl Location {
             Location::Local(path) => Some(path),
             _ => None,
         }
-    }
-
-    pub fn is_virtual(&self) -> bool {
-        matches!(self, Location::Recent | Location::Trash | Location::Tag(_))
     }
 }
 
@@ -336,25 +320,18 @@ mod tests {
     }
 
     #[test]
-    fn parent_join_and_file_name_follow_the_path() {
+    fn parent_and_file_name_follow_the_path() {
         assert_eq!(local("/a/b").unwrap().parent(), local("/a"));
         assert_eq!(local("/").unwrap().parent(), None);
         let share = remote(Scheme::Smb, "smb://srv/share").unwrap();
         assert_eq!(share.parent(), None);
-        let folder = share.join("a/b c").unwrap();
-        assert_eq!(
-            folder,
-            remote(Scheme::Smb, "smb://srv/share/a%2Fb%20c").unwrap()
-        );
+        let folder = remote(Scheme::Smb, "smb://srv/share/a%2Fb%20c").unwrap();
         assert_eq!(folder.file_name().as_deref(), Some("a/b c"));
         assert_eq!(folder.parent(), Some(share.clone()));
         assert_eq!(share.file_name().as_deref(), Some("share"));
         assert_eq!(remote(Scheme::Sftp, "sftp://h").unwrap().file_name(), None);
         assert_eq!(remote(Scheme::Smb, "smb:///share").unwrap().parent(), None);
-        assert_eq!(local("/x").unwrap().join("y z"), local("/x/y z"));
-        assert_eq!(Location::Recent.join("x"), None);
         assert_eq!(local("/").unwrap().file_name(), None);
-        assert!(Location::Tag("Rojo".into()).is_virtual());
         assert_eq!(Location::Tag("Rojo".into()).display_name(), "Rojo");
         assert_eq!(folder.display_name(), "a/b c");
         assert_eq!(

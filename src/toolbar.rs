@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use bk::app::Action;
 use bk::buttons::MenuButton;
 use bk::menu::{CheckState, MenuItem};
@@ -8,6 +6,7 @@ use bk::views::navigation::History;
 use bk::views::table::Visibility;
 
 use crate::localize::tr;
+use crate::location::Location;
 use crate::menus::*;
 use crate::views::ViewMode;
 
@@ -27,7 +26,7 @@ fn slot_width(style: &ToolGroupStyle, width: f32, count: usize) -> f32 {
 #[allow(clippy::too_many_arguments)]
 pub fn toolbar(
     title: String,
-    mut history: State<History<PathBuf>>,
+    mut history: State<History<Location>>,
     mode: ViewMode,
     has_selection: bool,
     on_action: Callback<String, ()>,
