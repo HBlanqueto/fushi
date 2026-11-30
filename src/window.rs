@@ -720,6 +720,14 @@ impl Component for FinderWindow {
                 let _ = open_with_request.send(path);
             }
         });
+        // File ▸ Print: the desktop's print dialog for each document, started from an effect as the chooser is.
+        let printing = use_state(Vec::<PathBuf>::new);
+        use_side_effect(move || {
+            for path in printing.read().clone() {
+                let title = platform::display_name(&path);
+                spawn(bk::portal::print_file(path, title));
+            }
+        });
         // Open With ▸ Other…: a menu action runs outside the window's tasks, so an effect starts the chooser.
         let choosing_app = use_state(|| None::<PathBuf>);
         let chooser = bk::platform::WindowControls::get();
@@ -1039,6 +1047,16 @@ impl Component for FinderWindow {
                     icons::restyle(&files.selected());
                     let mut revision = files.revision;
                     *revision.write() += 1;
+                }
+                _ if id == PRINT.id => {
+                    let mut printing = printing;
+                    printing.set(
+                        files
+                            .selected()
+                            .into_iter()
+                            .filter(|path| !path.is_dir())
+                            .collect(),
+                    );
                 }
                 _ if id == ADD_TO_SIDEBAR.id => {
                     if let Err(error) = sidebar::add_favorites(&files.selected()) {
@@ -1502,6 +1520,8 @@ impl Component for FinderWindow {
         // Finder's File ▸ Tags… works on any selection.
         use_menu_enabled(EDIT_TAGS.id, !selected_paths.is_empty());
         use_menu_enabled(ADD_TO_SIDEBAR.id, !selected_paths.is_empty());
+        // Finder prints documents; a folder has nothing to print.
+        use_menu_enabled(PRINT.id, selected.iter().any(|item| !item.is_dir));
         use_menu_hidden(CUSTOMIZE_FOLDER.id, !one_folder);
         use_menu_enabled(CUSTOMIZE_FOLDER.id, one_folder && !in_trash);
         for (&color, id) in tags::COLORS.iter().zip(TAG_DOTS) {
