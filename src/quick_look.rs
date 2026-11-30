@@ -4,13 +4,15 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use bk::app::{OpenWindowAction, Publisher, use_dismiss_window, use_published};
+use bk::app::{COPY, OpenWindowAction, Publisher, use_dismiss_window, use_published};
+use bk::buttons::MenuButton;
+use bk::pasteboard::Pasteboard;
 use bk::prelude::*;
 use torin::prelude::Gaps;
 
 use crate::folder::{self, Item};
 use crate::localize::tr;
-use crate::{format, icons, platform};
+use crate::{format, icons, platform, toolbar};
 
 /// The window group of Finder's Quick Look panel.
 pub const ID: &str = "quick-look";
@@ -130,6 +132,36 @@ impl Component for QuickLookPanel {
                 item.as_ref()
                     .map_or_else(String::new, |item| item.display.clone()),
             );
+        // Mail starts from an effect: the menu's callback may run outside the window's tasks.
+        let sharing = use_state(|| None::<Vec<PathBuf>>);
+        use_side_effect(move || {
+            if let Some(paths) = sharing.read().clone() {
+                spawn(async move { bk::portal::compose_email(paths).await });
+            }
+        });
+        // Finder's Share sits left of the open button, for every item (quick-look.md "Title bar").
+        let bar = match &item {
+            Some(item) => {
+                let paths = vec![item.path.clone()];
+                bar.toolbar(ToolbarItem::new(
+                    ToolbarItemPlacement::PrimaryAction,
+                    MenuButton::system_image(
+                        tr!("share"),
+                        Symbol::SquareAndArrowUp,
+                        toolbar::share_items(std::slice::from_ref(item)),
+                    )
+                    .on_activate(Callback::new(move |id: String| {
+                        if id == toolbar::SHARE_MAIL {
+                            let mut sharing = sharing;
+                            sharing.set(Some(paths.clone()));
+                        } else if id == COPY.id {
+                            Pasteboard::general().copy(&paths);
+                        }
+                    })),
+                ))
+            }
+            None => bar,
+        };
         let bar = match (open_label.read().clone(), &item) {
             (Some(label), Some(item)) => {
                 let path = item.path.clone();
