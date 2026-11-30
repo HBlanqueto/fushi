@@ -341,11 +341,15 @@ impl Component for FinderWindow {
         // The other pane lists its folder with the look that folder was left in.
         let other_view = use_memo(move || {
             let folder = other_history.read().current().clone();
+            let other = match focus.read().active {
+                PaneId::A => PaneId::B,
+                PaneId::B => PaneId::A,
+            };
             folder_views
                 .read()
                 .get(&folder)
                 .copied()
-                .unwrap_or(preferences.read().view_defaults)
+                .unwrap_or(preferences.read().default_view(Some(other)))
         });
         let other_items = use_memo(move || {
             revision.read();
@@ -386,11 +390,13 @@ impl Component for FinderWindow {
                 let mut folder_views = folder_views;
                 folder_views.write().clear();
             }
+            // While each Split View pane has its own view, the active pane's folder takes that pane's.
+            let pane = split_view.read().shown.then_some(focus.read().active);
             let view = folder_views
                 .peek()
                 .get(&folder)
                 .copied()
-                .unwrap_or(preferences.view_defaults);
+                .unwrap_or(preferences.default_view(pane));
             let (mut mode, mut sort_order) = (mode, sort_order);
             let (mut icon_size, mut grouped) = (icon_size, grouped);
             mode.set_if_modified(view.mode);
@@ -417,7 +423,8 @@ impl Component for FinderWindow {
             let folder = history.peek().current().clone();
             // Showing the defaults does not give a folder a view of its own.
             let stored = folder_views.peek().get(&folder).copied();
-            if stored.unwrap_or(preferences.peek().view_defaults) != view {
+            let pane = split_view.peek().shown.then_some(focus.peek().active);
+            if stored.unwrap_or(preferences.peek().default_view(pane)) != view {
                 let mut folder_views = folder_views;
                 folder_views.write().insert(folder, view);
             }

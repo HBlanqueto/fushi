@@ -538,7 +538,7 @@ are the ones above.
 
 ### Split View
 
-Setting: Settings ▸ General ▸ Linux Extras ▸ «Habilitar vista dividida», off
+Setting: Settings ▸ Visualización ▸ Extras de Linux ▸ «Habilitar vista dividida», off
 by default. Both items go in View (§4), after Hide Status Bar and its own
 separator. How the view works: [split-view.md](split-view.md).
 

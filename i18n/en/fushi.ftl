@@ -527,6 +527,9 @@ reset-folders-question = { $count ->
    *[other] Remove the views of { $count } folders? They will use these settings.
 }
 reset-button = Reset
+use-pane-views = Use a different view in each pane
+left-pane-view = Left pane:
+right-pane-view = Right pane:
 # Rename that changes an extension (Finder RN12, RN14, RN8; RN13 hint; buttons RN19, RN20, RN30, RN21, RN22).
 extension-change-question = Are you sure you want to change the extension from “{ $old }” to “{ $new }”?
 extension-remove-question = Are you sure you want to remove the extension “{ $extension }”?

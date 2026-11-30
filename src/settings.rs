@@ -24,6 +24,7 @@ use crate::location::Location;
 use crate::menus::SORT_BY_NONE;
 use crate::places::{Place, PlaceKind};
 use crate::platform::{self, Volume};
+use crate::split::PaneId;
 use crate::tags::{self, COLORS, TagColor};
 use crate::views::{self, FolderView, ViewMode};
 use crate::{icons, ops, sidebar, window};
@@ -130,6 +131,10 @@ pub struct Preferences {
     pub view_defaults: FolderView,
     /// «Restablecer todas las carpetas…» bumps it; each window then drops the folders' own views.
     pub folder_views_reset: u64,
+    /// «Usar una vista distinta en cada panel»: while the split shows, each pane opens its folders in its own mode.
+    pub split_pane_views: bool,
+    pub split_left_view: ViewMode,
+    pub split_right_view: ViewMode,
 }
 
 // Finder's defaults on a new account (docs/finder-window.md and Finder Settings).
@@ -178,11 +183,26 @@ impl Default for Preferences {
                 false,
             ),
             folder_views_reset: 0,
+            split_pane_views: false,
+            split_left_view: ViewMode::Icons,
+            split_right_view: ViewMode::List,
         }
     }
 }
 
 impl Preferences {
+    /// The view a folder without one of its own opens with; in `pane` of a shown Split View, in that pane's mode
+    /// when each pane has one (the folder's own view always wins, the owner's decision).
+    pub fn default_view(&self, pane: Option<PaneId>) -> FolderView {
+        let mut view = self.view_defaults;
+        match pane.filter(|_| self.split_pane_views) {
+            Some(PaneId::A) => view.mode = self.split_left_view,
+            Some(PaneId::B) => view.mode = self.split_right_view,
+            None => {}
+        }
+        view
+    }
+
     pub fn shows(&self, kind: PlaceKind) -> bool {
         match kind {
             PlaceKind::Applications => self.sidebar_applications,
@@ -459,8 +479,9 @@ impl Component for General {
         pane(377.0, 16.0, 16.0)
             .child(row(24.5, 30.0, heading(tr!("new-windows-show"))))
             .child(row(52.8, 48.0, popup))
+            // The last setting: its two lines, then the pane's bottom margin (Split View lives in Visualización).
             .child(row(
-                51.0,
+                32.0,
                 30.0,
                 wrapped(
                     checkbox(
@@ -472,20 +493,6 @@ impl Component for General {
                     229.0,
                     true,
                 ),
-            ))
-            .child(row(24.0, 30.0, heading(tr!("linux-extras"))))
-            .child(row(
-                57.0,
-                30.0,
-                VStack::new()
-                    .spacing(1.0)
-                    .cross_align(Alignment::Start)
-                    .child(checkbox(
-                        tr!("enable-split-view"),
-                        "split_view",
-                        defaults.split_view,
-                    ))
-                    .child(row(39.0, 21.0, hint(tr!("enable-split-view-hint"), 281.0))),
             ))
     }
 }
@@ -1394,6 +1401,20 @@ const VIEW_POPUP_WIDTH: f32 = 180.0;
 const VIEW_SLIDER_WIDTH: f32 = 112.0;
 const TEXT_SIZES: [&str; 7] = ["10", "11", "12", "13", "14", "15", "16"];
 
+fn mode_index(mode: ViewMode) -> usize {
+    MODES.iter().position(|&each| each == mode).unwrap_or(0)
+}
+
+/// A pop-up of the four views, in Finder's View menu order.
+fn mode_popup(label: &'static str, selection: State<usize>) -> PopUpButton {
+    mode_titles()
+        .iter()
+        .fold(PopUpButton::new(label, selection), |popup, title| {
+            popup.item(*title)
+        })
+        .width(Size::px(VIEW_POPUP_WIDTH))
+}
+
 fn mode_titles() -> [&'static str; 4] {
     [
         tr!("icons-view"),
@@ -1453,12 +1474,7 @@ impl Component for ViewPane {
         let reset = use_app_storage("folder_views_reset", 0u64);
         let own = use_defaults::<OwnViews>(ID);
         let stored = *defaults.peek();
-        let mode = use_state(|| {
-            MODES
-                .iter()
-                .position(|&mode| mode == stored.mode)
-                .unwrap_or(0)
-        });
+        let mode = use_state(|| mode_index(stored.mode));
         // «Ninguno» is icon view's free arrangement, with the list and column views sorted by name.
         let sort = use_state(|| {
             stored
@@ -1470,6 +1486,19 @@ impl Component for ViewPane {
         let icon_size = use_state(|| stored.icon_size);
         let shown = use_state(|| 0usize);
         let asking = use_state(|| false);
+        let d = Preferences::default();
+        let split = use_app_storage("split_view", d.split_view);
+        let pane_views = use_app_storage("split_pane_views", d.split_pane_views);
+        let left_view = use_app_storage("split_left_view", d.split_left_view);
+        let right_view = use_app_storage("split_right_view", d.split_right_view);
+        let left = use_state(|| mode_index(*left_view.peek()));
+        let right = use_state(|| mode_index(*right_view.peek()));
+        use_side_effect(move || {
+            let (mut left_view, mut right_view) = (left_view, right_view);
+            left_view.set_if_modified(MODES[*left.read()]);
+            right_view.set_if_modified(MODES[*right.read()]);
+        });
+        let each_pane = *split.read() && *pane_views.read();
         use_side_effect(move || {
             let arrangement = sort
                 .read()
@@ -1493,13 +1522,7 @@ impl Component for ViewPane {
             2 => ColumnOptions.into_element(),
             _ => GalleryOptions.into_element(),
         };
-        let open_as = titles
-            .iter()
-            .fold(
-                PopUpButton::new(tr!("open-folders-as"), mode),
-                |popup, title| popup.item(*title),
-            )
-            .width(Size::px(VIEW_POPUP_WIDTH));
+        let open_as = mode_popup(tr!("open-folders-as"), mode);
         let sort_by = views::SORT_MENU
             .iter()
             .fold(
@@ -1533,6 +1556,35 @@ impl Component for ViewPane {
             .child(row(36.0, 20.0, Checkbox::new(tr!("use-groups"), grouped)))
             .child(row(40.0, 20.0, pick))
             .child(options)
+            .child(row(30.0, 20.0, heading(tr!("linux-extras"))))
+            .child(row(
+                57.0,
+                20.0,
+                VStack::new()
+                    .spacing(1.0)
+                    .cross_align(Alignment::Start)
+                    .child(Checkbox::new(tr!("enable-split-view"), split))
+                    .child(row(39.0, 21.0, hint(tr!("enable-split-view-hint"), 333.0))),
+            ))
+            .child(row(
+                28.0,
+                38.0,
+                Checkbox::new(tr!("use-pane-views"), pane_views).disabled(!*split.read()),
+            ))
+            .maybe_child(each_pane.then(|| {
+                labeled(
+                    tr!("left-pane-view"),
+                    true,
+                    mode_popup(tr!("left-pane-view"), left),
+                )
+            }))
+            .maybe_child(each_pane.then(|| {
+                labeled(
+                    tr!("right-pane-view"),
+                    true,
+                    mode_popup(tr!("right-pane-view"), right),
+                )
+            }))
             .child(row(
                 40.0,
                 20.0,
@@ -1678,6 +1730,25 @@ impl Component for GalleryOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pane_opens_a_folder_without_its_own_view_in_its_mode_only_when_each_pane_has_one() {
+        let mut preferences = Preferences::default();
+        assert_eq!(
+            preferences.default_view(Some(PaneId::B)).mode,
+            ViewMode::Icons
+        );
+        preferences.split_pane_views = true;
+        assert_eq!(
+            preferences.default_view(Some(PaneId::A)).mode,
+            ViewMode::Icons
+        );
+        assert_eq!(
+            preferences.default_view(Some(PaneId::B)).mode,
+            ViewMode::List
+        );
+        assert_eq!(preferences.default_view(None).mode, ViewMode::Icons);
+    }
 
     fn volume(path: &str, ejectable: bool, id: &str) -> Volume {
         Volume {

@@ -18,8 +18,11 @@ command that must act on the right pane.
 
 ## Inputs and outputs
 
-- **Input:** Settings ▸ General ▸ Linux Extras ▸ «Enable Split View», the
+- **Input:** Settings ▸ View ▸ Linux Extras ▸ «Enable Split View», the
   `split_view` preference. Off by default.
+- **Input:** Settings ▸ View ▸ Linux Extras ▸ «Use a different view in each
+  pane» with its Left pane and Right pane pop-ups (`split_pane_views`,
+  `split_left_view`, `split_right_view`). Off by default.
 - **Input:** View ▸ Show Split View (F3) and the View ▸ Pane submenu. Both
   exist only while the setting is on (BarrierKit's `use_menu_hidden`).
 - **Output:** two panes under the toolbar, each with its own folder, history,
@@ -36,8 +39,10 @@ command that must act on the right pane.
 2. The other pane keeps only its history, selection and listing
    (`other_history`, `other_selection`, `other_items` in `window.rs`). It
    lists its folder with the look that folder was left in
-   (`folder_views_v2`), or with Settings ▸ View's `view_defaults` when the
-   folder has none.
+   (`folder_views_v2`), or with `Preferences::default_view` when the folder
+   has none: Settings ▸ View's `view_defaults`, in the pane's own mode while
+   each pane has one. A folder's own view wins in either pane (the owner's
+   decision); the active pane's folder follows the same rule.
 3. When the other pane becomes active (a click in it, Control-1 or
    Control-2), the two trade places: the live state takes the other pane's
    folder and history, and the other pane takes the live one's. Each keeps its
