@@ -60,6 +60,8 @@ pub const ADD_TO_SIDEBAR: Action =
 pub const MOVE_TO_TRASH: Action = Action::new("move-to-trash", || tr!("move-to-trash"))
     .shortcut(named(COMMAND, NamedKey::Backspace));
 pub const EJECT: Action = Action::new("eject", || tr!("eject")).shortcut(keys(COMMAND, 'e'));
+/// File ▸ Share…: the toolbar's share menu, under its button (docs/finder-behavior/toolbar-buttons.md §4).
+pub const SHARE: Action = Action::new("share-file", || tr!("share-item"));
 pub const EDIT_TAGS: Action = Action::new("edit-tags", || tr!("edit-tags"));
 /// Finder's button under the tag dots for one folder, where other selections get Tags… (folder-customization.md §1).
 pub const CUSTOMIZE_FOLDER: Action = Action::new("customize-folder", || tr!("customize-folder"));
@@ -366,6 +368,11 @@ pub fn commands() -> Commands {
                 MAKE_ALIAS.item(false),
                 QUICK_LOOK.item(false),
                 alternate(SLIDESHOW, false),
+                separator(),
+                // Finder's Manage Shared File… after it shares through iCloud, which Linux lacks.
+                SHARE
+                    .item(false)
+                    .with_icon(System(Symbol::SquareAndArrowUp)),
                 separator(),
                 SHOW_ORIGINAL.item(false),
                 ADD_TO_SIDEBAR.item(false),

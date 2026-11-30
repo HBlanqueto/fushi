@@ -43,7 +43,7 @@ What Accessibility cannot do: hold a modifier, type into a field, or click a row
 
 - **Click** (enabled with a selection): a menu under the button. A header shows the item's thumbnail, its name and "kind · size". Then AirDrop, Mail, Mensajes, Notas, Freeform, Diario, Recordatorios, a separator, Copiar and Editar extensiones…. Capture: [toolbar-buttons-share-file.png](../reference/finder-behavior/toolbar-buttons-share-file.png). The menu is not in Finder's AX tree.
 - **Linux:** the portals have no share sheet; the Email portal takes attachments ([linux-integration.md §12](../linux-integration.md#12-airdrop-icloud-and-share)).
-- **Fushi:** Correo (BK's `portal::compose_email`, enabled when every selected item is a file), a separator, and Copiar (the items to the clipboard, as ⌘C). AirDrop, Messages, Notes, Freeform, Journal, Reminders and Edit Extensions are Apple services and are left out. The header row is missing.
+- **Fushi:** Correo (BK's `portal::compose_email`, enabled when every selected item is a file), a separator, and Copiar (the items to the clipboard, as ⌘C). AirDrop, Messages, Notes, Freeform, Journal, Reminders and Edit Extensions are Apple services and are left out. The header row is missing. File ▸ «Compartir…» opens the same menu under the toolbar's Share button (BK `menu::pop_up`); Manage Shared File… shares through iCloud and is left out.
 
 ## 5. Edit Tags
 

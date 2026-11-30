@@ -38,6 +38,8 @@ pub struct Chosen {
     pub folder: String,
     /// Where Edit Tags sits, which its popover points at.
     pub tags_anchor: State<Area>,
+    /// Where Share sits, which File ▸ Share… opens its menu under.
+    pub share_anchor: State<Area>,
 }
 
 // The slot that makes a group of `count` items `width` wide, separators included.
@@ -65,6 +67,7 @@ pub fn toolbar(
     let current = history.read().current().clone();
     let has_selection = !chosen.items.is_empty();
     let mut tags_anchor = chosen.tags_anchor;
+    let mut share_anchor = chosen.share_anchor;
     let path_items = crate::bars::path_menu(&current);
     let back_pages = history_menu(history.read().back_list().iter().rev(), -1);
     let forward_pages = history_menu(history.read().forward_list().iter(), 1);
@@ -164,7 +167,10 @@ pub fn toolbar(
                     share_items(&chosen.items),
                 )
                 .on_activate(on_action.clone())
-                .disabled(!has_selection),
+                .disabled(!has_selection)
+                .on_sized(move |event: Event<SizedEventData>| {
+                    share_anchor.set_if_modified(event.area)
+                }),
             )
             .id("share")
             .menu_form(

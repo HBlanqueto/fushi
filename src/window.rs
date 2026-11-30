@@ -105,6 +105,9 @@ impl Component for FinderWindow {
         let customizing = customize::use_customize_folder();
         let editing_tags = edit_tags::use_edit_tags();
         let tags_anchor = use_state(Area::default);
+        let share_anchor = use_state(Area::default);
+        let sharing = use_state(|| false);
+        let share_pressed = pressed_at.clone();
         // A menu-bar action runs outside Freya's scope, where `spawn` panics: the arm records the files, this spawns.
         let mut mailing = use_state(Vec::<PathBuf>::new);
         use_side_effect(move || {
@@ -1056,6 +1059,10 @@ impl Component for FinderWindow {
                         anchor,
                     }));
                 }
+                _ if id == SHARE.id => {
+                    let mut sharing = sharing;
+                    sharing.set(true);
+                }
                 _ if id == toolbar::SHARE_MAIL => {
                     let mut mailing = mailing;
                     mailing.set(files.selected());
@@ -1215,6 +1222,31 @@ impl Component for FinderWindow {
         let menu_handle = handle.clone();
         use_menu_action(move |id| menu_handle(id));
         let on_action = Callback::new(move |id: String| handle(&id));
+        // File ▸ Share… arrives from the menu bar, outside Freya: the menu opens from here, under the toolbar's Share.
+        use_side_effect({
+            let on_action = on_action.clone();
+            move || {
+                let mut sharing = sharing;
+                if !*sharing.read() {
+                    return;
+                }
+                sharing.set(false);
+                let listed = items.peek();
+                let chosen: Vec<Item> = selection
+                    .peek()
+                    .iter()
+                    .filter_map(|&index| listed.get(index).cloned())
+                    .collect();
+                let anchor = match *share_anchor.peek() {
+                    area if area.width() > 0.0 => area,
+                    _ => {
+                        let at = share_pressed.get();
+                        Area::new((at.x as f32, at.y as f32).into(), (1.0, 1.0).into())
+                    }
+                };
+                bk::menu::pop_up(toolbar::share_items(&chosen), anchor, on_action.clone());
+            }
+        });
         let has_selection = !selection.read().is_empty();
         use_menu_enabled(BACK.id, history.read().can_go_back());
         use_menu_enabled(FORWARD.id, history.read().can_go_forward());
@@ -1234,6 +1266,7 @@ impl Component for FinderWindow {
             },
         );
         use_menu_enabled(QUICK_LOOK.id, has_selection);
+        use_menu_enabled(SHARE.id, has_selection);
         use_menu_enabled(SELECT_ALL.id, !items.read().is_empty());
         use_menu_enabled(DESELECT_ALL.id, !selection.read().is_empty());
         use_menu_enabled(
@@ -1906,6 +1939,7 @@ impl Component for FinderWindow {
                         pasteable,
                         folder: platform::display_name(&current),
                         tags_anchor,
+                        share_anchor,
                     },
                     on_action,
                     *toolbar_shown.read(),
