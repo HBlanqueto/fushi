@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -10,18 +11,21 @@ use bk::drag::DRAG;
 use bk::menu::MenuIcon;
 use bk::platform::WindowControls;
 use bk::prelude::*;
-use bk::views::collection::FieldEditor;
+use bk::views::collection::{COLLECTION, FieldEditor};
 use bk::views::feedback::Alert;
-use bk::views::table::Table;
+use bk::views::table::{SortOrder, Table};
 use serde::{Deserialize, Serialize};
 use torin::prelude::{Area, Gaps, Position};
 
 use crate::ID;
+use crate::bars::ICON_SIZES;
 use crate::localize::tr;
 use crate::location::Location;
+use crate::menus::SORT_BY_NONE;
 use crate::places::{Place, PlaceKind};
 use crate::platform::{self, Volume};
 use crate::tags::{self, COLORS, TagColor};
+use crate::views::{self, FolderView, ViewMode};
 use crate::{icons, ops, sidebar, window};
 
 /// The places of Finder's «New Finder windows show:» pop-up that Fushi has, in its order, a separator after the first:
@@ -122,6 +126,10 @@ pub struct Preferences {
     pub search_scope: usize,
     pub open_folders_in_tabs: bool,
     pub split_view: bool,
+    /// Settings ▸ Visualización: the view of every folder that has none of its own.
+    pub view_defaults: FolderView,
+    /// «Restablecer todas las carpetas…» bumps it; each window then drops the folders' own views.
+    pub folder_views_reset: u64,
 }
 
 // Finder's defaults on a new account (docs/finder-window.md and Finder Settings).
@@ -155,6 +163,21 @@ impl Default for Preferences {
             search_scope: THIS_COMPUTER,
             open_folders_in_tabs: true,
             split_view: false,
+            // A new folder opens as icons in a free arrangement; the list and column views sort it by name.
+            view_defaults: FolderView::new(
+                ViewMode::Icons,
+                (
+                    Some(SortOrder {
+                        column: views::NAME,
+                        ascending: true,
+                    }),
+                    None,
+                ),
+                COLLECTION.icon,
+                false,
+                false,
+            ),
+            folder_views_reset: 0,
         }
     }
 }
@@ -344,6 +367,8 @@ impl Component for SettingsView {
             .tab(Symbol::Tag, tr!("tags"), TagsPane.into_element())
             .tab(Symbol::SidebarLeft, tr!("sidebar"), sidebar_pane())
             .tab(Symbol::GearShape2, tr!("advanced"), advanced_pane())
+            // Fushi's own tab, after Finder's four: the view every folder without one of its own opens with.
+            .tab(Symbol::SquareGrid, tr!("view"), ViewPane.into_element())
     }
 }
 
@@ -1348,6 +1373,306 @@ fn advanced_pane() -> VStack {
         ))
         .child(row(24.0, 27.0, heading(tr!("when-performing-search"))))
         .child(row(26.0, 50.0, search))
+}
+
+/// The folders whose view is their own, as the main windows save them.
+#[derive(Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+struct OwnViews {
+    folder_views_v2: BTreeMap<Location, FolderView>,
+}
+
+const MODES: [ViewMode; 4] = [
+    ViewMode::Icons,
+    ViewMode::List,
+    ViewMode::Columns,
+    ViewMode::Gallery,
+];
+const VIEW_LABEL_WIDTH: f32 = 170.0;
+const VIEW_POPUP_WIDTH: f32 = 180.0;
+// Leaves room for «512 × 512» after the icon size slider.
+const VIEW_SLIDER_WIDTH: f32 = 112.0;
+const TEXT_SIZES: [&str; 7] = ["10", "11", "12", "13", "14", "15", "16"];
+
+fn mode_titles() -> [&'static str; 4] {
+    [
+        tr!("icons-view"),
+        tr!("list-view"),
+        tr!("columns-view"),
+        tr!("gallery-view"),
+    ]
+}
+
+/// A Visualización row: its label, then its control, as in Finder's View Options; a disabled row dims its label too.
+fn labeled(label: &'static str, enabled: bool, control: impl IntoElement) -> Rect {
+    row(
+        30.0,
+        20.0,
+        HStack::new()
+            .spacing(8.0)
+            .cross_align(Alignment::Center)
+            .child(
+                rect()
+                    .opacity(if enabled {
+                        1.0
+                    } else {
+                        CheckboxStyle::tengen().disabled_opacity
+                    })
+                    .child(Text::new(label).width(Size::px(VIEW_LABEL_WIDTH))),
+            )
+            .child(control),
+    )
+}
+
+/// «Tamaño del texto», which no view sets yet.
+fn text_sizes(selection: State<usize>) -> PopUpButton {
+    TEXT_SIZES
+        .iter()
+        .fold(
+            PopUpButton::new(tr!("text-size"), selection),
+            |popup, size| popup.item(*size),
+        )
+        .width(Size::px(VIEW_POPUP_WIDTH))
+        .disabled(true)
+}
+
+fn slider(label: &'static str, value: State<f32>, width: f32) -> Slider {
+    Slider::new(label, value).style(move |style: SliderStyle| SliderStyle { width, ..style })
+}
+
+fn row_of(label: &'static str, checked: bool) -> Rect {
+    row(26.0, 20.0, unavailable(label, checked))
+}
+
+#[derive(PartialEq)]
+struct ViewPane;
+
+impl Component for ViewPane {
+    fn render(&self) -> impl IntoElement {
+        let defaults = use_app_storage("view_defaults", Preferences::default().view_defaults);
+        let reset = use_app_storage("folder_views_reset", 0u64);
+        let own = use_defaults::<OwnViews>(ID);
+        let stored = *defaults.peek();
+        let mode = use_state(|| {
+            MODES
+                .iter()
+                .position(|&mode| mode == stored.mode)
+                .unwrap_or(0)
+        });
+        // «Ninguno» is icon view's free arrangement, with the list and column views sorted by name.
+        let sort = use_state(|| {
+            stored
+                .arrangement()
+                .and_then(|order| views::SORT_MENU.iter().position(|(_, item)| *item == order))
+                .map_or(0, |index| index + 1)
+        });
+        let grouped = use_state(|| stored.grouped);
+        let icon_size = use_state(|| stored.icon_size);
+        let shown = use_state(|| 0usize);
+        let asking = use_state(|| false);
+        use_side_effect(move || {
+            let arrangement = sort
+                .read()
+                .checked_sub(1)
+                .map(|index| views::SORT_MENU[index].1);
+            let view = FolderView::new(
+                MODES[*mode.read()],
+                (arrangement.or(Some(views::SORT_MENU[0].1)), arrangement),
+                *icon_size.read(),
+                *grouped.read(),
+                defaults.peek().snaps_to_grid,
+            );
+            let mut defaults = defaults;
+            defaults.set_if_modified(view);
+        });
+        let count = own.read().folder_views_v2.len();
+        let titles = mode_titles();
+        let options = match *shown.read() {
+            0 => IconOptions(icon_size).into_element(),
+            1 => ListOptions.into_element(),
+            2 => ColumnOptions.into_element(),
+            _ => GalleryOptions.into_element(),
+        };
+        let open_as = titles
+            .iter()
+            .fold(
+                PopUpButton::new(tr!("open-folders-as"), mode),
+                |popup, title| popup.item(*title),
+            )
+            .width(Size::px(VIEW_POPUP_WIDTH));
+        let sort_by = views::SORT_MENU
+            .iter()
+            .fold(
+                PopUpButton::new(tr!("sort-by-label"), sort).item(SORT_BY_NONE.title()),
+                |popup, (action, _)| popup.item(action.title()),
+            )
+            .width(Size::px(VIEW_POPUP_WIDTH));
+        let pick = titles.iter().fold(
+            SegmentedControl::new(tr!("view-options-for"), shown),
+            |control, title| control.segment(*title),
+        );
+        let alert = move || {
+            let mut reset = reset;
+            Alert::new(
+                tr!(
+                    "reset-folders-question",
+                    count = own.peek().folder_views_v2.len()
+                ),
+                tr!("cannot-undo"),
+            )
+            .destructive()
+            .confirm(tr!("reset-button"), move |_| {
+                let next = *reset.peek() + 1;
+                reset.set(next);
+            })
+        };
+        let mut ask = asking;
+        pane(394.0, 20.0, 20.0)
+            .child(labeled(tr!("open-folders-as"), true, open_as))
+            .child(labeled(tr!("sort-by-label"), true, sort_by))
+            .child(row(36.0, 20.0, Checkbox::new(tr!("use-groups"), grouped)))
+            .child(row(40.0, 20.0, pick))
+            .child(options)
+            .child(row(
+                40.0,
+                20.0,
+                Text::new(tr!("own-views", count = count)).width(Size::px(354.0)),
+            ))
+            .child(row(
+                24.0,
+                20.0,
+                Button::new(tr!("reset-all-folders"))
+                    .disabled(count == 0)
+                    .on_press(move |_| ask.set(true)),
+            ))
+            .alert(asking, alert)
+    }
+}
+
+#[derive(PartialEq)]
+struct IconOptions(State<f32>);
+
+impl Component for IconOptions {
+    fn render(&self) -> impl IntoElement {
+        let size = self.0;
+        let spacing = use_state(|| 40.0f32);
+        let text = use_state(|| 2usize);
+        let label = use_state(|| 0usize);
+        VStack::new()
+            .spacing(0.0)
+            .cross_align(Alignment::Start)
+            .child(labeled(
+                tr!("icon-size-label"),
+                true,
+                HStack::new()
+                    .spacing(8.0)
+                    .cross_align(Alignment::Center)
+                    .child(
+                        slider(tr!("icon-size-label"), size, VIEW_SLIDER_WIDTH).range(ICON_SIZES),
+                    )
+                    .child(Text::new(tr!(
+                        "icon-size-value",
+                        size = (size.read().round() as u32)
+                    ))),
+            ))
+            .child(labeled(
+                tr!("grid-spacing"),
+                false,
+                slider(tr!("grid-spacing"), spacing, VIEW_POPUP_WIDTH)
+                    .range(0.0..=100.0)
+                    .disabled(true),
+            ))
+            .child(labeled(tr!("text-size"), false, text_sizes(text)))
+            .child(labeled(
+                tr!("label-position"),
+                false,
+                PopUpButton::new(tr!("label-position"), label)
+                    .item(tr!("label-bottom"))
+                    .item(tr!("label-right"))
+                    .width(Size::px(VIEW_POPUP_WIDTH))
+                    .disabled(true),
+            ))
+            .child(row_of(tr!("show-item-info"), false))
+            .child(row_of(tr!("show-icon-preview"), true))
+    }
+}
+
+#[derive(PartialEq)]
+struct ListOptions;
+
+impl Component for ListOptions {
+    fn render(&self) -> impl IntoElement {
+        let icons = use_state(|| 0usize);
+        let text = use_state(|| 3usize);
+        let column =
+            |label: &'static str, checked: bool| row(22.0, 38.0, unavailable(label, checked));
+        VStack::new()
+            .spacing(0.0)
+            .cross_align(Alignment::Start)
+            .child(labeled(
+                tr!("icon-size-label"),
+                false,
+                PopUpButton::new(tr!("icon-size-label"), icons)
+                    .item(tr!("icon-size-small"))
+                    .item(tr!("icon-size-large"))
+                    .width(Size::px(VIEW_POPUP_WIDTH))
+                    .disabled(true),
+            ))
+            .child(labeled(tr!("text-size"), false, text_sizes(text)))
+            .child(row(
+                24.0,
+                20.0,
+                rect()
+                    .opacity(CheckboxStyle::tengen().disabled_opacity)
+                    .child(heading(tr!("show-columns"))),
+            ))
+            .child(column(tr!("date-modified"), true))
+            .child(column(tr!("date-created"), false))
+            .child(column(tr!("size"), true))
+            .child(column(tr!("kind"), true))
+            .child(row(26.0, 38.0, unavailable(tr!("tags"), false)))
+            .child(row_of(tr!("use-relative-dates"), true))
+            .child(row_of(tr!("calculate-all-sizes"), false))
+            .child(row_of(tr!("show-icon-preview"), true))
+    }
+}
+
+#[derive(PartialEq)]
+struct ColumnOptions;
+
+impl Component for ColumnOptions {
+    fn render(&self) -> impl IntoElement {
+        let text = use_state(|| 3usize);
+        VStack::new()
+            .spacing(0.0)
+            .cross_align(Alignment::Start)
+            .child(labeled(tr!("text-size"), false, text_sizes(text)))
+            .child(row_of(tr!("show-icons"), true))
+            .child(row_of(tr!("show-icon-preview"), true))
+            .child(row_of(tr!("show-preview-column"), true))
+    }
+}
+
+#[derive(PartialEq)]
+struct GalleryOptions;
+
+impl Component for GalleryOptions {
+    fn render(&self) -> impl IntoElement {
+        let thumbnails = use_state(|| 48.0f32);
+        VStack::new()
+            .spacing(0.0)
+            .cross_align(Alignment::Start)
+            .child(labeled(
+                tr!("thumbnail-size"),
+                false,
+                slider(tr!("thumbnail-size"), thumbnails, VIEW_POPUP_WIDTH)
+                    .range(32.0..=80.0)
+                    .disabled(true),
+            ))
+            .child(row_of(tr!("show-preview-column"), true))
+            .child(row_of(tr!("show-icon-preview"), true))
+            .child(row_of(tr!("show-filename"), false))
+    }
 }
 
 #[cfg(test)]

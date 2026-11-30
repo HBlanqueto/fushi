@@ -341,7 +341,11 @@ impl Component for FinderWindow {
         // The other pane lists its folder with the look that folder was left in.
         let other_view = use_memo(move || {
             let folder = other_history.read().current().clone();
-            folder_views.read().get(&folder).copied()
+            folder_views
+                .read()
+                .get(&folder)
+                .copied()
+                .unwrap_or(preferences.read().view_defaults)
         });
         let other_items = use_memo(move || {
             revision.read();
@@ -350,10 +354,7 @@ impl Component for FinderWindow {
                 .as_local()
                 .and_then(|path| folder::list(path, *show_hidden.read()).ok())
                 .unwrap_or_default();
-            views::sort(
-                &mut items,
-                other_view.read().and_then(|view| view.sort_order()),
-            );
+            views::sort(&mut items, other_view.read().sort_order());
             items
         });
         use_side_effect(move || {
@@ -372,20 +373,34 @@ impl Component for FinderWindow {
                 reveal.set(Vec::new());
             }
         });
+        // A folder with no view of its own follows Settings ▸ Visualización's, and changes with it.
+        let reset_seen = use_hook(|| {
+            std::rc::Rc::new(std::cell::Cell::new(preferences.peek().folder_views_reset))
+        });
         use_side_effect(move || {
             let folder = history.read().current().clone();
-            if let Some(view) = folder_views.peek().get(&folder).copied() {
-                let (mut mode, mut sort_order) = (mode, sort_order);
-                let (mut icon_size, mut grouped) = (icon_size, grouped);
-                mode.set_if_modified(view.mode);
-                sort_order.set_if_modified(view.sort_order());
-                let mut arrangement = arrangement;
-                arrangement.set_if_modified(view.arrangement());
-                icon_size.set_if_modified(view.icon_size);
-                grouped.set_if_modified(view.grouped);
-                let mut snaps_to_grid = snaps_to_grid;
-                snaps_to_grid.set_if_modified(view.snaps_to_grid);
+            let preferences = preferences.read();
+            // «Restablecer todas las carpetas…» drops every folder's own view.
+            if reset_seen.replace(preferences.folder_views_reset) != preferences.folder_views_reset
+            {
+                let mut folder_views = folder_views;
+                folder_views.write().clear();
             }
+            let view = folder_views
+                .peek()
+                .get(&folder)
+                .copied()
+                .unwrap_or(preferences.view_defaults);
+            let (mut mode, mut sort_order) = (mode, sort_order);
+            let (mut icon_size, mut grouped) = (icon_size, grouped);
+            mode.set_if_modified(view.mode);
+            sort_order.set_if_modified(view.sort_order());
+            let mut arrangement = arrangement;
+            arrangement.set_if_modified(view.arrangement());
+            icon_size.set_if_modified(view.icon_size);
+            grouped.set_if_modified(view.grouped);
+            let mut snaps_to_grid = snaps_to_grid;
+            snaps_to_grid.set_if_modified(view.snaps_to_grid);
         });
         let view_changed = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
         use_side_effect(move || {
@@ -400,7 +415,9 @@ impl Component for FinderWindow {
                 return;
             }
             let folder = history.peek().current().clone();
-            if folder_views.peek().get(&folder) != Some(&view) {
+            // Showing the defaults does not give a folder a view of its own.
+            let stored = folder_views.peek().get(&folder).copied();
+            if stored.unwrap_or(preferences.peek().view_defaults) != view {
                 let mut folder_views = folder_views;
                 folder_views.write().insert(folder, view);
             }
@@ -1577,15 +1594,7 @@ impl Component for FinderWindow {
                     .into_element();
                 let folder = other_history.read().current().clone();
                 let path = folder.as_local().map(Path::to_path_buf).unwrap_or_default();
-                let view = other_view.read().unwrap_or_else(|| {
-                    views::FolderView::new(
-                        *mode.read(),
-                        (*sort_order.read(), *arrangement.read()),
-                        *icon_size.read(),
-                        *grouped.read(),
-                        *snaps_to_grid.read(),
-                    )
-                });
+                let view = *other_view.read();
                 let pane_menu = path_menu.clone();
                 let parked = rect()
                     .width(Size::fill())

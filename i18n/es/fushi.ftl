@@ -487,6 +487,43 @@ when-performing-search = Al realizar una búsqueda:
 search-this-computer = Buscar en esta computadora
 search-current-folder = Buscar en la carpeta actual
 search-previous-scope = Usar alcance de la búsqueda anterior
+# Settings ▸ View, Fushi's own tab: the view every folder without one of its own opens with.
+icons-view = Íconos
+list-view = Lista
+columns-view = Columnas
+gallery-view = Galería
+open-folders-as = Abrir las carpetas como:
+sort-by-label = Ordenar por:
+view-options-for = Vista que se ajusta
+icon-size-label = Tamaño de íconos:
+icon-size-value = { $size } × { $size }
+grid-spacing = Espaciado de cuadrícula:
+text-size = Tamaño del texto:
+label-position = Posición de la etiqueta:
+label-bottom = Abajo
+label-right = Derecha
+show-item-info = Mostrar información del elemento
+show-icon-preview = Mostrar ícono de vista previa
+icon-size-small = Pequeño
+icon-size-large = Grande
+show-columns = Mostrar columnas:
+use-relative-dates = Usar fechas relativas
+calculate-all-sizes = Calcular todos los tamaños
+show-icons = Mostrar íconos
+show-preview-column = Mostrar columna de vista previa
+thumbnail-size = Tamaño de miniaturas:
+show-filename = Mostrar nombre de archivo
+own-views = { $count ->
+    [0] Ninguna carpeta tiene ajustes propios: todas usan estos valores.
+    [one] 1 carpeta tiene ajustes propios y no usa estos valores.
+   *[other] { $count } carpetas tienen ajustes propios y no usan estos valores.
+}
+reset-all-folders = Restablecer todas las carpetas…
+reset-folders-question = { $count ->
+    [one] ¿Quitar los ajustes propios de 1 carpeta? Usará estos valores.
+   *[other] ¿Quitar los ajustes propios de { $count } carpetas? Usarán estos valores.
+}
+reset-button = Restablecer
 # Rename that changes an extension (Finder RN12, RN14, RN8; RN13 hint; buttons RN19, RN20, RN30, RN21, RN22).
 extension-change-question = ¿Quieres cambiar la extensión “{ $old }” por “{ $new }”?
 extension-remove-question = ¿Quieres eliminar la extensión “{ $extension }”?

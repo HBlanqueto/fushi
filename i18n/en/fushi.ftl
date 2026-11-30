@@ -490,6 +490,43 @@ when-performing-search = When performing a search:
 search-this-computer = Search This Computer
 search-current-folder = Search the Current Folder
 search-previous-scope = Use the Previous Search Scope
+# Settings ▸ View, Fushi's own tab: the view every folder without one of its own opens with.
+icons-view = Icons
+list-view = List
+columns-view = Columns
+gallery-view = Gallery
+open-folders-as = Open folders as:
+sort-by-label = Sort by:
+view-options-for = View to set
+icon-size-label = Icon size:
+icon-size-value = { $size } × { $size }
+grid-spacing = Grid spacing:
+text-size = Text size:
+label-position = Label position:
+label-bottom = Bottom
+label-right = Right
+show-item-info = Show item info
+show-icon-preview = Show icon preview
+icon-size-small = Small
+icon-size-large = Large
+show-columns = Show columns:
+use-relative-dates = Use relative dates
+calculate-all-sizes = Calculate all sizes
+show-icons = Show icons
+show-preview-column = Show preview column
+thumbnail-size = Thumbnail size:
+show-filename = Show filename
+own-views = { $count ->
+    [0] No folder has its own view: every folder uses these settings.
+    [one] 1 folder has its own view and doesn’t use these settings.
+   *[other] { $count } folders have their own view and don’t use these settings.
+}
+reset-all-folders = Reset All Folders…
+reset-folders-question = { $count ->
+    [one] Remove the view of 1 folder? It will use these settings.
+   *[other] Remove the views of { $count } folders? They will use these settings.
+}
+reset-button = Reset
 # Rename that changes an extension (Finder RN12, RN14, RN8; RN13 hint; buttons RN19, RN20, RN30, RN21, RN22).
 extension-change-question = Are you sure you want to change the extension from “{ $old }” to “{ $new }”?
 extension-remove-question = Are you sure you want to remove the extension “{ $extension }”?

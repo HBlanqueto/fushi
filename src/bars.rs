@@ -99,7 +99,7 @@ fn finder_path_style(style: PathControlStyle) -> PathControlStyle {
 
 // Finder's icon size slider (docs/finder-window.md, "Status bar").
 const ICON_SLIDER_WIDTH: f32 = 82.0;
-const ICON_SIZES: std::ops::RangeInclusive<f32> = 16.0..=512.0;
+pub const ICON_SIZES: std::ops::RangeInclusive<f32> = 16.0..=512.0;
 
 // The slider shows in icon view only; it edits the icon size the icon view reads.
 // Finder's search scope bar (micro-animations.md §1): "Search:", then This Mac and the window's folder; the chosen one is toggled.
