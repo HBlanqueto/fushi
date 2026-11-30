@@ -768,15 +768,16 @@ impl Component for InfoWindow {
                 let new = ops::split_extension(&typed, false).1.to_owned();
                 let (title, apply, keep) = extension_question(&old, &new);
                 let kept = format!("{typed}{old}");
+                // Finder's default is Keep, on the right, and Use stands left of it (item-flows.md, "Invalid names").
                 Alert::new(title, tr!("extension-change-hint"))
-                    .confirm(apply, move |_| rename_to(typed.clone()))
-                    .cancel(keep, move |_| match old.is_empty() {
+                    .confirm(keep, move |_| match old.is_empty() {
                         true => {
                             let mut name_text = name_text;
                             name_text.set(file_name(&current.peek()));
                         }
                         false => rename_to(kept.clone()),
                     })
+                    .cancel(apply, move |_| rename_to(typed.clone()))
             })
     }
 }

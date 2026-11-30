@@ -2677,13 +2677,14 @@ impl Files {
                 let (title, apply, keep) = extension_question(&old, &new);
                 // Finder's Keep appends the old extension to the typed name; Don't Add renames nothing.
                 let kept = (!old.is_empty()).then(|| (from.clone(), format!("{name}{old}")));
+                // Finder's default is Keep, on the right, and Use stands left of it (item-flows.md, "Invalid names").
                 Alert::new(title, tr!("extension-change-hint"))
-                    .confirm(apply, move |_| self.rename_to(from.clone(), name.clone()))
-                    .cancel(keep, move |_| {
+                    .confirm(keep, move |_| {
                         if let Some((from, kept)) = kept.clone() {
                             self.rename_to(from, kept);
                         }
                     })
+                    .cancel(apply, move |_| self.rename_to(from.clone(), name.clone()))
             }
             Prompt::EjectBusy(volume) => {
                 Alert::new(tr!("disk-in-use", name = volume.name.clone()), "")
