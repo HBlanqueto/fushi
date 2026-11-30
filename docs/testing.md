@@ -108,3 +108,75 @@ bench`):
 `bench tree` is the quickest check of a layout bug: Fushi's AccessKit tree
 gives each control's frame, so a control drawn away from its frame shows at
 once.
+
+## First launch on Linux
+
+**Goal:** tell, on the first run on a Linux machine, which parts of Fushi
+work. **Reader:** the owner. **Input:** a build and install from the
+[README](../README.md#build-and-run-on-linux), a GNOME or KDE Plasma Wayland
+session, and Malaysia for the last rows. **Output:** each box ticked or a note
+of what differed, and the terminal log of the rows that failed. BK's own
+rows (title bar, sheets, portals, input) are in
+[BK's Linux verification](https://github.com/HBlanqueto/barrierkit/blob/main/docs/barrierkit/linux-verification.md).
+
+Keys: Finder's ⌘ is Ctrl on Linux, ⌥ is Alt, and ⌃ is Super.
+
+1. Start Fushi from a terminal and keep its output:
+   `./target/release/fushi 2>&1 | tee ~/fushi-first-run.log`.
+2. Walk the list; note what differs beside each row.
+   - [ ] **Window.** It opens on the folder Settings ▸ General names (home by
+     default), with traffic lights, toolbar, sidebar, path bar and status bar.
+     It resizes, and does not get narrower than the sidebar and content need.
+   - [ ] **Shortcuts.** On GNOME, where no menu bar shows, Ctrl+1 and Ctrl+, act.
+   - [ ] **Sidebar places.** Recents; Favorites from `~/.config/user-dirs.dirs`;
+     Locations: mounted disks and Trash, plus home and the computer once
+     Settings ▸ Sidebar ticks them. Each row opens its folder.
+   - [ ] **The four views.** Ctrl+1 icons, Ctrl+2 list, Ctrl+3 columns, Ctrl+4
+     gallery, also from the toolbar pop-up. Files show the icon theme's icons
+     and their MIME kind.
+   - [ ] **Copy, move, trash.** Ctrl+C then Ctrl+V copies a file into another
+     folder; Ctrl+Alt+V moves it; a drag moves it. Ctrl+Backspace moves it to
+     the Trash; in the Trash, Ctrl+Backspace puts it back and
+     Shift+Ctrl+Backspace empties the Trash. Ctrl+Z undoes each step. A large
+     copy shows the progress window.
+   - [ ] **Open With.** Right-click a file ▸ Open With lists its apps, the
+     default first; choosing one opens the file, and it appears in Recents.
+   - [ ] **Thumbnails.** Open a folder of pictures in Nautilus or Dolphin first,
+     so they cache thumbnails; Fushi's icon view then shows them.
+   - [ ] **Volumes.** A USB drive appears under Locations and mounts. Its eject
+     button and File ▸ Eject (Ctrl+E) unmount it; with a file of it open in
+     another app, the busy alert offers Force Eject. An `sshfs` mount in home
+     shows as a connected server and ejects.
+   - [ ] **Tags.** Under KDE's Global Menu or Malaysia, tag a file with
+     File ▸ a color dot; the dot shows, the sidebar's Tags row lists it, and
+     Dolphin shows the same tag (`user.xdg.tags`).
+   - [ ] **Tabs.** Ctrl+T opens a tab, Shift+Ctrl+T shows and hides the tab
+     bar, a click switches tabs, Ctrl+double-click a folder opens it in a tab.
+   - [ ] **Settings.** Ctrl+, opens it; a sidebar checkbox changes the window at
+     once, and the choice survives a restart
+     (`~/.config/org.malaysia.Fushi/`).
+   - [ ] **FileManager1.** With Fushi running, and Nautilus or Dolphin closed,
+     `busctl --user status org.freedesktop.FileManager1` names `fushi`. Then
+     `touch ~/fushi-test.txt` and
+     `busctl --user call org.freedesktop.FileManager1 /org/freedesktop/FileManager1 org.freedesktop.FileManager1 ShowItems ass 1 "file://$HOME/fushi-test.txt" ""`
+     open home with the file selected. Firefox's Downloads ▸ Show in Folder
+     does the same.
+   - [ ] **Malaysia only.** The sidebar and toolbar glass, the scroll edge
+     effect under the toolbar, Malaysia's menu bar with Finder's menus, and
+     the popover arrow.
+3. Send back the list, the log, and a screenshot of each row that looked wrong.
+
+**Known gaps:**
+
+- No menu bar on GNOME; on KDE only in a Global Menu widget. The tag dots are
+  only in the File menu, so GNOME cannot tag. Outside Malaysia the glass and
+  the scroll edge are a flat fill.
+- Tabs have no overview, no dragging, and new windows forget Show Tab Bar.
+  ⌃⇥ is Super+Tab, which the desktop takes.
+- Fushi shows the thumbnails other apps cached; it makes none itself.
+- Content search needs LocalSearch (GNOME); KDE searches names only.
+- No Connect to Server, Network or Bonjour computers: they need GVfs.
+- A Cut in Nautilus pastes in Fushi as a copy.
+- FileManager1 goes to the file manager that runs first, and the D-Bus start
+  opens a window: the windowless start is not on yet.
+- None of this has run on Linux: the code is only type-checked from macOS.

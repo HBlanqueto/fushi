@@ -21,6 +21,7 @@ use crate::platform::{
     App, ShowRequest, Volume, file_manager1, inotify, mimeapps, search as walk, thumbnail, udisks,
     xdg,
 };
+use i18n_embed::LanguageLoader;
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 // As modules they would clash with `recents()` and `volumes()` below.
