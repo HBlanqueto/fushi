@@ -112,6 +112,9 @@ impl Component for FinderWindow {
         let mode = use_state(|| ViewMode::Icons);
         let selection = use_state(Vec::<usize>::new);
         let column_path = use_state(Vec::<usize>::new);
+        let column_space = use_state(|| None::<Vec<usize>>);
+        // Once here, not in `views::content`, which Split View calls a second time only while it shows.
+        icons::use_icon_updates();
         let expanded = use_state(HashSet::<PathBuf>::new);
         let content_size = use_state(|| (0.0f32, 0.0f32));
         let grouped = use_state(|| false);
@@ -149,6 +152,7 @@ impl Component for FinderWindow {
         let other_reveal = use_state(Vec::<PathBuf>::new);
         let other_sort = use_state(|| None::<SortOrder>);
         let other_column_path = use_state(Vec::<usize>::new);
+        let other_column_space = use_state(|| None::<Vec<usize>>);
         let other_expanded = use_state(HashSet::<PathBuf>::new);
         let (recents, recents_request) = use_worker(Vec::new(), |()| platform::recents());
         let (tagged, tagged_request) = use_worker(
@@ -225,10 +229,20 @@ impl Component for FinderWindow {
                 (*sort_order.read(), *show_hidden.read()),
             )
         });
+        // The browser's path is indexes: a new listing finds the chosen items again by path, as Finder keeps its
+        // columns open while their folders change.
+        let column_chosen = use_state(Vec::<PathBuf>::new);
         use_side_effect(move || {
-            items.read();
+            let path = column_path.read().clone();
+            let listing = (*sort_order.peek(), *show_hidden.peek());
+            let mut column_chosen = column_chosen;
+            column_chosen.set(views::column_items(&items.peek(), &path, listing));
+        });
+        use_side_effect(move || {
+            let listing = (*sort_order.peek(), *show_hidden.peek());
+            let kept = views::column_path_to(&items.read(), &column_chosen.peek(), listing);
             let mut column_path = column_path;
-            column_path.set(Vec::new());
+            column_path.set_if_modified(kept);
         });
         use_side_effect(move || {
             sort_order.read();
@@ -255,10 +269,25 @@ impl Component for FinderWindow {
         // The browser chooses by path; an item of the first column is the window's selection, as the other views'.
         use_side_effect(move || {
             let path = column_path.read().clone();
-            let mut selection = selection;
+            let (mut selection, mut column_space) = (selection, column_space);
+            if column_space
+                .peek()
+                .as_ref()
+                .is_some_and(|space| *space != path)
+            {
+                column_space.set(None);
+            }
             if *mode.peek() == ViewMode::Columns {
                 selection.set(if path.len() == 1 { path } else { Vec::new() });
             }
+        });
+        let column = use_memo(move || {
+            let path = column_path.read().clone();
+            let inside = column_space.read().as_ref() == Some(&path);
+            let listing = (*sort_order.read(), *show_hidden.read());
+            (*mode.read() == ViewMode::Columns)
+                .then(|| views::column_target(&items.read(), &path, inside, listing))
+                .flatten()
         });
         // Finder keeps the selection across views: column view opens on it, and closing list view's
         // folders drops a selection that may sit inside them.
@@ -409,6 +438,7 @@ impl Component for FinderWindow {
             history,
             items,
             selection,
+            column,
             revision,
             undo: use_state(Vec::new),
             redo: use_state(Vec::new),
@@ -447,14 +477,27 @@ impl Component for FinderWindow {
             let other_paths = selected(&other_items.peek(), &other_selection.peek());
             let (mut live, mut other) = (history, other_history);
             let (here, there) = (live.peek().clone(), other.peek().clone());
+            let same_folder = here.current() == there.current();
             live.set(there);
             other.set(here);
-            let (mut reveal, mut other_reveal) = (files.reveal, other_reveal);
-            reveal.set(Some(Reveal {
-                paths: other_paths,
-                kept: None,
-            }));
-            other_reveal.set(live_paths);
+            // Both panes on one folder list nothing new, and a reveal waits for a new listing.
+            if same_folder {
+                let at = |listed: &[Item], paths: &[PathBuf]| -> Vec<usize> {
+                    (0..listed.len())
+                        .filter(|&index| paths.contains(&listed[index].path))
+                        .collect()
+                };
+                let (mut selection, mut other_selection) = (selection, other_selection);
+                selection.set(at(&items.peek(), &other_paths));
+                other_selection.set(at(&other_items.peek(), &live_paths));
+            } else {
+                let (mut reveal, mut other_reveal) = (files.reveal, other_reveal);
+                reveal.set(Some(Reveal {
+                    paths: other_paths,
+                    kept: None,
+                }));
+                other_reveal.set(live_paths);
+            }
         };
         let activate = move |pane: PaneId| {
             let mut focus = focus;
@@ -617,6 +660,7 @@ impl Component for FinderWindow {
         // The inspector follows the selection the user changes, or the folder when nothing is selected.
         use_side_effect(move || {
             selection.read();
+            files.column.read();
             let (selected, current) = (files.selected(), files.current());
             info::inspect(match selected.is_empty() && current.is_dir() {
                 true => vec![current],
@@ -1457,7 +1501,7 @@ impl Component for FinderWindow {
             Callback::new(move |index| files.start_renaming_at(index)),
             *icon_size.read(),
             sort_order,
-            column_path,
+            (column_path, column_space),
             *show_hidden.read(),
             (&current, expanded, *content_size.read()),
             *grouped.read(),
@@ -1557,7 +1601,7 @@ impl Component for FinderWindow {
                         Callback::new(move |_: usize| activate(other)),
                         view.icon_size,
                         other_sort,
-                        other_column_path,
+                        (other_column_path, other_column_space),
                         *show_hidden.read(),
                         (&path, other_expanded, (0.0, 0.0)),
                         view.grouped,
@@ -1666,7 +1710,14 @@ impl Component for FinderWindow {
                     search,
                     *grouped.read(),
                     search_presented,
-                ),
+                )
+                // The mockup names the active pane beside the title while Split View shows.
+                .maybe(split_shown, |bar| {
+                    bar.subtitle(match focus.read().active {
+                        PaneId::A => tr!("left-pane"),
+                        PaneId::B => tr!("right-pane"),
+                    })
+                }),
             );
 
         rect()
@@ -2153,6 +2204,8 @@ struct Files {
     history: State<History<Location>>,
     items: Memo<Vec<Item>>,
     selection: State<Vec<usize>>,
+    /// Column view's folder and chosen item past its first column (`views::column_target`).
+    column: Memo<Option<(PathBuf, Vec<PathBuf>)>>,
     revision: State<u64>,
     undo: State<Vec<Step>>,
     redo: State<Vec<Step>>,
@@ -2199,6 +2252,9 @@ impl Runner {
 
 impl Files {
     fn current(&self) -> PathBuf {
+        if let Some((folder, _)) = &*self.column.peek() {
+            return folder.clone();
+        }
         self.history
             .peek()
             .current()
@@ -2208,6 +2264,9 @@ impl Files {
     }
 
     fn selected(&self) -> Vec<PathBuf> {
+        if let Some((_, chosen)) = &*self.column.peek() {
+            return chosen.clone();
+        }
         let items = self.items.peek();
         self.selection
             .peek()

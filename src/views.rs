@@ -81,7 +81,7 @@ pub fn content(
     on_start_rename: Callback<usize, ()>,
     icon_size: f32,
     sort_order: State<Option<SortOrder>>,
-    column_path: State<Vec<usize>>,
+    (column_path, column_space): (State<Vec<usize>>, State<Option<Vec<usize>>>),
     show_hidden: bool,
     (current, expanded, content_size): (&Path, State<HashSet<PathBuf>>, (f32, f32)),
     grouped: bool,
@@ -90,7 +90,6 @@ pub fn content(
     free: Option<Arrangement>,
     place: MenuPlace,
 ) -> Element {
-    icons::use_icon_updates();
     let menu = {
         let (listed, view) = (items.to_vec(), (mode, grouped, free.is_some()));
         Rc::new(move |targets: Vec<usize>| {
@@ -194,7 +193,7 @@ pub fn content(
                         selection,
                         move |rows| open(rows),
                         (width, height - insets.top - insets.bottom),
-                        (on_action.clone(), place),
+                        (on_action.clone(), place, grouped),
                     ))
                     .into_element()
             })
@@ -202,7 +201,7 @@ pub fn content(
         }
         ViewMode::Columns => {
             let listing = (*sort_order.read(), show_hidden);
-            let shown = items.to_vec();
+            let (shown, listed) = (items.to_vec(), items.to_vec());
             let view = column_view(items, column_path, listing)
                 .primary_action(move |path: Vec<usize>| match path[..] {
                     [index] => open(vec![index]),
@@ -214,12 +213,28 @@ pub fn content(
                         }
                     }
                 })
-                // Item actions read the window's selection, which holds the first column only.
+                // The first column is the window's own items; past it the window acts where the browser points
+                // (`column_target`), and `column_space` keeps the column whose empty space was clicked.
                 .context_menu(
-                    move |path: Vec<usize>| match path[..] {
-                        [] => menu(Vec::new()),
-                        [index] => menu(vec![index]),
-                        _ => Vec::new(),
+                    move |column: Vec<usize>, row: Option<usize>| {
+                        let mut space = column_space;
+                        space.set(row.is_none().then(|| column.clone()));
+                        match (column.is_empty(), row) {
+                            (true, row) => menu(row.into_iter().collect()),
+                            // shortcut: no Open With past the first column, whose apps the window looks up by index.
+                            (false, Some(row)) => {
+                                item_at(&listed, &[&column[..], &[row]].concat(), listing)
+                                    .map_or_else(Vec::new, |item| {
+                                        item_menu(&[&item], place, Vec::new())
+                                    })
+                            }
+                            (false, None) => {
+                                item_at(&listed, &column, listing).map_or_else(Vec::new, |folder| {
+                                    let has_items = !self::listed(&folder.path, listing).is_empty();
+                                    background_menu((mode, grouped, false), has_items, place)
+                                })
+                            }
+                        }
                     },
                     on_action,
                 );
@@ -836,6 +851,8 @@ fn background_menu(
 ) -> Vec<MenuItem> {
     let (icons, write) = (mode == ViewMode::Icons, place.abilities.write);
     let checked = |action: Action, on: bool| action.item_with(true, CheckState::Checkbox(on));
+    // Finder's gallery shows no groups, so its Use Groups is off.
+    let groups = USE_GROUPS.item_with(mode != ViewMode::Gallery, CheckState::Checkbox(grouped));
     let mut menu = vec![NEW_FOLDER.item(write)];
     if write && place.pasteable > 0 {
         let count = place.pasteable;
@@ -862,7 +879,7 @@ fn background_menu(
         alternate(SHOW_INSPECTOR, true),
         MenuItem::Separator,
         MenuItem::submenu(tr!("view"), views),
-        checked(USE_GROUPS, grouped),
+        groups,
         MenuItem::submenu(tr!("sort-by"), sort_checked(icons, free, place)),
     ]);
     if icons && has_items {
@@ -1120,6 +1137,45 @@ fn listed(folder: &Path, (order, show_hidden): Listing) -> Vec<Item> {
 }
 
 /// The folders the column view shows past its first column, for the live-update watch.
+/// The items a browser path chooses, column by column.
+pub fn column_items(items: &[Item], path: &[usize], listing: Listing) -> Vec<PathBuf> {
+    (1..=path.len())
+        .filter_map(|depth| item_at(items, &path[..depth], listing))
+        .map(|item| item.path)
+        .collect()
+}
+
+/// The browser path that chooses `chosen` again in a new listing, as deep as they are still there.
+pub fn column_path_to(items: &[Item], chosen: &[PathBuf], listing: Listing) -> Vec<usize> {
+    let mut path = Vec::new();
+    let mut shown = items.to_vec();
+    for wanted in chosen {
+        let Some(index) = shown.iter().position(|item| item.path == *wanted) else {
+            break;
+        };
+        path.push(index);
+        shown = listed(wanted, listing);
+    }
+    path
+}
+
+/// Where column view acts past its first column, as Finder's: the folder of the column that holds the
+/// chosen item and that item, or, when `inside` (the chosen folder's empty space was clicked), that
+/// folder with nothing chosen. None where the window's own folder and selection stand.
+pub fn column_target(
+    items: &[Item],
+    path: &[usize],
+    inside: bool,
+    listing: Listing,
+) -> Option<(PathBuf, Vec<PathBuf>)> {
+    let chosen = item_at(items, path, listing)?;
+    match inside {
+        true => Some((chosen.path, Vec::new())),
+        false if path.len() > 1 => Some((chosen.path.parent()?.to_path_buf(), vec![chosen.path])),
+        false => None,
+    }
+}
+
 pub fn column_folders(items: &[Item], path: &[usize], listing: Listing) -> Vec<PathBuf> {
     (1..=path.len())
         .filter_map(|depth| item_at(items, &path[..depth], listing))
@@ -1234,14 +1290,32 @@ fn gallery_view(
     mut selection: State<Vec<usize>>,
     open: impl Fn(Vec<usize>) + 'static,
     (width, height): (f32, f32),
-    (on_action, place): (Callback<String, ()>, MenuPlace),
+    (on_action, place, grouped): (Callback<String, ()>, MenuPlace, bool),
 ) -> impl IntoElement {
     let strip = THUMBNAIL + 2.0 * THUMBNAIL_BACKING + GALLERY_SCROLLER;
     let preview = (width.min(height - strip) - 2.0 * GALLERY_INSET).max(THUMBNAIL);
     let open = Rc::new(open);
-    let chosen = selection.read().last().copied();
+    let selected = selection.read().clone();
+    let chosen = selected.last().copied();
+    // Finder's gallery, measured: the preview and a selected thumbnail open the selection's menu, another
+    // thumbnail selects itself and opens its own, the empty area the folder's.
+    // shortcut: no Open With here, which would ask for the apps on each render.
+    let background = background_menu(
+        (ViewMode::Gallery, grouped, false),
+        !items.is_empty(),
+        place,
+    );
+    let chosen_items: Vec<&Item> = selected
+        .iter()
+        .filter_map(|&index| items.get(index))
+        .collect();
+    let selection_menu = item_menu(&chosen_items, place, Vec::new());
     let thumbnails = items.iter().enumerate().map(|(index, item)| {
         let open = open.clone();
+        let menu = match selected.contains(&index) {
+            true => selection_menu.clone(),
+            false => item_menu(&[item], place, Vec::new()),
+        };
         rect()
             .width(Size::px(THUMBNAIL + 2.0 * THUMBNAIL_BACKING))
             .height(Size::px(THUMBNAIL + 2.0 * THUMBNAIL_BACKING))
@@ -1251,14 +1325,17 @@ fn gallery_view(
                 thumbnail.background_style(ShapeStyle::Role(Role::SystemFill))
             })
             .on_mouse_down(move |event: Event<MouseEventData>| {
-                let chosen = select(&selection.peek(), index, bk::platform::modifier_flags());
-                selection.set(chosen);
+                let keeps =
+                    event.button == Some(MouseButton::Right) && selection.peek().contains(&index);
+                if !keeps {
+                    let chosen = select(&selection.peek(), index, bk::platform::modifier_flags());
+                    selection.set(chosen);
+                }
                 if EventsCombos::<()>::pressed(event.global_location).is_double() {
                     open(vec![index]);
                 }
             })
-            // shortcut: no Open With here, which would ask for the apps of every thumbnail on each render.
-            .context_menu(item_menu(&[item], place, Vec::new()), on_action.clone())
+            .context_menu(menu, on_action.clone())
             .child(item_image(item, THUMBNAIL))
             .into_element()
     });
@@ -1267,6 +1344,7 @@ fn gallery_view(
     let mut typed = use_state(|| (String::new(), std::time::Instant::now()));
     VStack::new()
         .expanded()
+        .context_menu(background, on_action.clone())
         .a11y_focusable(true)
         .a11y_auto_focus(true)
         // ← and → step through the strip; ⌘↓ opens, as Finder's gallery.
@@ -1306,11 +1384,11 @@ fn gallery_view(
                 .height(Size::flex(1.0))
                 .padding(GALLERY_INSET)
                 .center()
-                .maybe_child(
-                    chosen
-                        .and_then(|index| items.get(index))
-                        .map(|item| item_image(item, preview)),
-                ),
+                .maybe_child(chosen.and_then(|index| items.get(index)).map(|item| {
+                    rect()
+                        .child(item_image(item, preview))
+                        .context_menu(selection_menu.clone(), on_action.clone())
+                })),
         )
         .child(
             ScrollView::new()
@@ -1375,6 +1453,36 @@ mod tests {
         assert_eq!((selected["a"], selected["b"]), ((0.0, 0.0), (1.2, 0.1)));
         let missing = Positions::from([("a".into(), (1.0, 0.0))]);
         assert_eq!(clean_up(&items, &missing, &[0, 1], pitch), None);
+    }
+
+    #[test]
+    fn column_view_acts_in_the_column_its_menu_opened_in() {
+        let root = std::env::temp_dir().join(format!("fushi-columns-{}", std::process::id()));
+        let (folder, file) = (root.join("a"), root.join("a").join("f.txt"));
+        fs::create_dir_all(folder.join("b")).unwrap();
+        fs::write(&file, "x").unwrap();
+        let listing = (None, false);
+        let items = listed(&root, listing);
+        let row = listed(&folder, listing)
+            .iter()
+            .position(|item| item.path == file)
+            .unwrap();
+        // The first column is the window's own; a folder's empty space acts in it; a deeper item beside it.
+        assert_eq!(column_target(&items, &[0], false, listing), None);
+        assert_eq!(
+            column_target(&items, &[0], true, listing),
+            Some((folder.clone(), Vec::new()))
+        );
+        assert_eq!(
+            column_target(&items, &[0, row], false, listing),
+            Some((folder, vec![file]))
+        );
+        // A new item listed before them keeps the same items chosen.
+        let chosen = column_items(&items, &[0, row], listing);
+        fs::create_dir(root.join("0")).unwrap();
+        let relisted = listed(&root, listing);
+        assert_eq!(column_path_to(&relisted, &chosen, listing), vec![1, row]);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     fn place(abilities: Abilities) -> MenuPlace {

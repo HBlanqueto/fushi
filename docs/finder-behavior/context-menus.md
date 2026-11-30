@@ -6,7 +6,7 @@ This file records Finder's context menus on one Mac: the items, their order, sep
 
 ## Reader and scope
 
-The reader is an engineer who builds Fushi's context menus. The scope is the menus a secondary click opens in a Finder window: empty space (icon and list view), single items by kind (file, image, PDF, app, zip, folder, alias), multiple selections, the sidebar and the path bar. Menu geometry (item height, separator height, padding) and every menu bar item are in [docs/finder-menus.md](../finder-menus.md); this file does not repeat them. Rename, duplicate, alias and trash flows are in [item-flows.md](item-flows.md).
+The reader is an engineer who builds Fushi's context menus. The scope is the menus a secondary click opens in a Finder window: empty space (icon and list view), single items by kind (file, image, PDF, app, zip, folder, alias), multiple selections, column view and gallery view, the sidebar and the path bar. Menu geometry (item height, separator height, padding) and every menu bar item are in [docs/finder-menus.md](../finder-menus.md); this file does not repeat them. Rename, duplicate, alias and trash flows are in [item-flows.md](item-flows.md).
 
 ## Inputs and outputs
 
@@ -232,6 +232,33 @@ Source: `mshot fx-menus 0.2.2.8` on the path segment "fx-menus" (a folder) and `
 | 7–9 | Take Photo, Scan Documents, Add Sketch | Tomar foto, Escanear documentos, Agregar dibujo | not in Finder strings | `importFromDevice:` | Inline (not a submenu), each with an icon, all disabled here. |
 | — | separator | | | | |
 | 10 | Services ▸ | Servicios ▸ | AppKit Services | — | Folder services. |
+
+## Column view
+
+Source: a lab window in column view, 2026-11-30. Rows and column lists were read with `ax menu` (`AXShowMenu`). The preview column does not answer `AXShowMenu` (error -25206), so a secondary click was posted at the point, only after `front` raised the lab window and a window-list check found it topmost there; the open menu was read through AX.
+
+| Where | Menu |
+|---|---|
+| A row | The item menu of its kind ([Item menu](#item-menu-one-file), [Differences by item kind](#differences-by-item-kind)); the row becomes selected. |
+| A row of a multiple selection | The [Multiple selection](#multiple-selection) menu. |
+| A column's empty space, under its rows | The empty-space menu of the folder the column lists: New Folder, Paste Item while the clipboard holds files, separator, Get Info, separator, View ▸, Use Groups, Sort By ▸, Show View Options, separator, Import from iPhone. No Clean Up. |
+| An empty folder's column | The same menu, of that folder. |
+| The preview column's picture or name | The previewed item's menu. |
+| The preview column's empty space | Get Info, separator, View ▸, Use Groups, Sort By ▸, Show View Options, Show Preview Options. No New Folder or Paste. |
+| The preview column's metadata values | No menu; the click selects the value's text. |
+
+While the preview column shows, the window's menus gain «Mostrar opciones de vista previa» (Show Preview Options): in the item menu as a group of its own after Tags, in the empty-space menus after Show View Options.
+
+## Gallery view
+
+Source: the same lab window in gallery view (`flow view` in Finder's AppleScript), by posted secondary clicks as in column view.
+
+| Where | Menu |
+|---|---|
+| The large preview | The selection's menu: the item menu of one item, the multiple selection menu of several. |
+| A selected thumbnail | The same. |
+| A thumbnail outside the selection | It becomes the selection, and its item menu opens. |
+| The empty area around the preview | The column view's empty-space menu, with Use Groups disabled. |
 
 ## What could not be measured
 
