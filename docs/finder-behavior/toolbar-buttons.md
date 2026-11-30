@@ -51,6 +51,7 @@ What Accessibility cannot do: hold a modifier, type into a field, or click a row
   - Title, 17 pt from the top: «Asignar etiquetas a “nota.txt”», or «Asignar etiquetas a 3 elementos».
   - A 218 × 27 token field (AX «editor de etiquetas») with the tags the items share.
   - A 226 × 162 list of 19-point rows: the seven favorite tags with their dots, then «Mostrar todo…» with a two-circle icon.
+  - On the capture the visible card is 252 × 238 under a 13-point arrow; the field's bezel spans 242 pt, 24 pt from the top; rows start 63 pt down, each with a 10-point dot 18 pt in and its name 32 pt in. AX frames include the arrow and differ from these.
 - **Behavior** (not measured; Apple's [Tag files](https://support.apple.com/guide/mac-help/tag-files-and-folders-mchlp15236/mac)): a row adds its tag to every item; typing a name and Return adds a new tag; Show All lists every tag.
 - **Fushi:** the same popover (`src/edit_tags.rs`), opened by the button, File ▸ Tags… and the overflow menu. Tags go to `user.xdg.tags` ([linux-integration.md §8](../linux-integration.md#8-tags-and-comments)). The field does not filter the list as the user types.
 

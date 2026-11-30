@@ -10,12 +10,17 @@ use crate::settings::tag_dot;
 use crate::tags::{self, TagColor};
 use crate::{icons, platform};
 
-// Finder's popover, measured: 252 × 251, title 17 in, field 218 × 27, list 226 × 162 of 19-point rows (toolbar-buttons.md §5).
-const SIZE: (f32, f32) = (252.0, 251.0);
-const FIELD_WIDTH: f32 = 218.0;
-const LIST: (f32, f32) = (226.0, 162.0);
+// Finder's card, measured on its capture (toolbar-buttons.md §5): 252 × 238; the title 4 in, the field 242 × 27 at 24,
+// the list of 19-point rows at 63, each row's 18-point icon box 14 in with a 10-point dot, its name at 32.
+const SIZE: (f32, f32) = (252.0, 238.0);
+const FIELD_WIDTH: f32 = 242.0;
+const LIST_TOP: f32 = 12.0;
+const LIST_HEIGHT: f32 = 162.0;
 const ROW_HEIGHT: f32 = 19.0;
-const DOT: f32 = 14.0;
+const ROW_INSET: f32 = 14.0;
+const ICON_BOX: f32 = 18.0;
+const DOT: f32 = 10.0;
+const SHOW_ALL_ICON: f32 = 13.0;
 
 /// Edit Tags for `paths` at `anchor`: the list starts with `favorites`, and Show All lists `all`.
 #[derive(Clone, PartialEq)]
@@ -102,14 +107,14 @@ impl Component for EditTags {
                 .height(Size::px(ROW_HEIGHT))
                 .direction(Direction::Horizontal)
                 .cross_align(Alignment::Center)
-                .padding(Gaps::new(0.0, 0.0, 0.0, 15.0))
-                .spacing(4.0)
-                .child(rect().width(Size::px(18.0)).center().child(dot))
+                .padding(Gaps::new(0.0, 0.0, 0.0, ROW_INSET))
+                .child(rect().width(Size::px(ICON_BOX)).center().child(dot))
                 .child(Text::new(name).line_limit(1))
         };
         let rows = shown.iter().map(|(name, color)| {
             let tag = name.clone();
-            row(tag_dot(*color, DOT).size(DOT).into_element(), name.clone())
+            // The dot fills its 16-unit drawing, so the drawn size is the dot's.
+            row(tag_dot(*color, 16.0).size(DOT).into_element(), name.clone())
                 .on_press(move |_| {
                     if !tokens.peek().contains(&tag) {
                         tokens.write().push(tag.clone());
@@ -119,7 +124,9 @@ impl Component for EditTags {
         });
         let show_all = (!*showing_all.read()).then(|| {
             row(
-                Image::system(Symbol::CircleBadge2).size(DOT).into_element(),
+                Image::system(Symbol::CircleBadge2)
+                    .size(SHOW_ALL_ICON)
+                    .into_element(),
                 tr!("show-all-tags").to_string(),
             )
             .on_press(move |_| showing_all.set(true))
@@ -127,10 +134,10 @@ impl Component for EditTags {
 
         rect()
             .expanded()
-            .padding(Gaps::new(17.0, 0.0, 0.0, 0.0))
+            .padding(Gaps::new(4.0, 0.0, 0.0, 0.0))
             .direction(Direction::Vertical)
             .cross_align(Alignment::Center)
-            .child(Text::new(title).font(FOOTNOTE).line_limit(1))
+            .child(Text::new(title).line_limit(1))
             .child(
                 rect()
                     .margin(Gaps::new(4.0, 0.0, 0.0, 0.0))
@@ -138,14 +145,13 @@ impl Component for EditTags {
             )
             .child(
                 rect()
-                    .margin(Gaps::new(6.0, 0.0, 0.0, 0.0))
-                    .width(Size::px(LIST.0))
-                    .height(Size::px(LIST.1))
+                    .margin(Gaps::new(LIST_TOP, 0.0, 0.0, 0.0))
+                    .width(Size::fill())
+                    .height(Size::px(LIST_HEIGHT))
                     .child(
                         ScrollView::new().expanded().child(
                             rect()
                                 .width(Size::fill())
-                                .padding(Gaps::new(10.0, 0.0, 0.0, 0.0))
                                 .children(rows)
                                 .maybe_child(show_all),
                         ),
