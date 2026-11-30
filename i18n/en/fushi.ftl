@@ -580,7 +580,7 @@ recent-tags = Recent Tags
 warn-before-changing-extension = Show warning before changing extension
 remove-old-trash-items = Remove items from the Trash after 30 days
 when-performing-search = When performing a search:
-search-this-computer = Search This Computer
+search-this-computer = Search This Mac
 search-current-folder = Search the Current Folder
 search-previous-scope = Use the Previous Search Scope
 # Settings ▸ View, Fushi's own tab: the view every folder without one of its own opens with.

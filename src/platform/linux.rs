@@ -1380,6 +1380,12 @@ pub fn utilities() -> Option<PathBuf> {
     None
 }
 
+/// Where «This Computer» search looks: LocalSearch indexes the home folder (linux-integration.md §9), and a walk of
+/// the whole tree would read system folders the user never searches.
+pub fn this_computer() -> PathBuf {
+    crate::window::home()
+}
+
 static COMMENTS: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(Mutex::default);
 
 /// Finder's Kind column: "Folder", else the `comment` of the file's MIME type in the app's language, capitalized

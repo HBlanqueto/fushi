@@ -205,7 +205,7 @@ impl Component for FinderWindow {
         });
         let scope = match history.peek().current().as_local() {
             Some(folder) if in_folder && folder.is_dir() => folder.to_path_buf(),
-            _ => home.clone(),
+            _ => platform::this_computer(),
         };
         let found = crate::live::use_search(search.read().clone(), scope);
         // The shown view's order, Name A to Z as None: switching views lists again only when it differs.

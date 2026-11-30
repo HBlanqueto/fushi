@@ -299,6 +299,11 @@ pub fn utilities() -> Option<PathBuf> {
     Some(PathBuf::from("/Applications/Utilities"))
 }
 
+/// Where Finder's «Esta Mac» search looks: Spotlight indexes every volume, so the whole tree.
+pub fn this_computer() -> PathBuf {
+    PathBuf::from("/")
+}
+
 /// Finder's Kind column: the localized type description, "Carpeta" for a folder.
 pub fn kind(path: &Path, _is_dir: bool) -> String {
     let Some(path) = path.to_str() else {
@@ -531,9 +536,12 @@ pub fn search(
     scope: PathBuf,
     found: impl Fn(Vec<PathBuf>, bool) + Send + 'static,
 ) -> Search {
-    let child = Command::new("mdfind")
-        .arg("-onlyin")
-        .arg(&scope)
+    let mut mdfind = Command::new("mdfind");
+    // `-onlyin /` stops at the boot volume: the whole computer is a query with no scope, over every indexed volume.
+    if scope != this_computer() {
+        mdfind.arg("-onlyin").arg(&scope);
+    }
+    let child = mdfind
         .arg(&query)
         .stdout(std::process::Stdio::piped())
         .spawn();

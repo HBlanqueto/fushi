@@ -44,6 +44,7 @@ use macos as sys;
 
 use std::path::PathBuf;
 
+pub use sys::this_computer;
 pub use sys::{
     FILE_ICONS, FORBIDDEN_IN_NAMES, Search, Watcher, add_icon_waker, attribute, bookmarks_file,
     can_connect, changed_icons, computer_name, connect, copy_attributes, display_name, eject,
