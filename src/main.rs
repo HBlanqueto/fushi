@@ -1,5 +1,6 @@
 mod bars;
 mod batch_rename;
+mod clipboard;
 mod customize;
 mod folder;
 mod folder_style;
@@ -116,6 +117,15 @@ fn main() -> Result<(), RunError> {
                 |_: Inspector| InspectorWindow,
             )
             .options(|window| window.size((265, 600))),
+        )
+        .scene(
+            WindowGroup::for_value(
+                clipboard::ID,
+                localize::tr!("clipboard"),
+                |_: clipboard::Clipboard| clipboard::ClipboardWindow,
+            )
+            // Finder's clipboard window opens 488 × 365 pt (docs/finder-menus.md, Edit #14).
+            .options(|window| window.size((488, 365))),
         )
         .scene(
             WindowGroup::for_value(

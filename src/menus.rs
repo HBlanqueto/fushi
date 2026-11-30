@@ -2,9 +2,10 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use bk::app::{
-    Action, CLOSE_WINDOW, COPY, CUT, CommandGroup, CommandGroupPlacement, Commands,
-    MERGE_ALL_WINDOWS, MOVE_TAB_TO_NEW_WINDOW, NEW_TAB, NEW_WINDOW, PASTE, SELECT_ALL, SETTINGS,
-    SHOW_ALL_TABS, SHOW_NEXT_TAB, SHOW_PREVIOUS_TAB, Shortcut, ShortcutKey, TOGGLE_TAB_BAR,
+    Action, CLOSE_WINDOW, COPY, CUT, CYCLE_THROUGH_WINDOWS, CommandGroup, CommandGroupPlacement,
+    Commands, MERGE_ALL_WINDOWS, MOVE_TAB_TO_NEW_WINDOW, NEW_TAB, NEW_WINDOW, PASTE, SELECT_ALL,
+    SETTINGS, SHOW_ALL_TABS, SHOW_NEXT_TAB, SHOW_PREVIOUS_TAB, Shortcut, ShortcutKey,
+    TOGGLE_TAB_BAR,
 };
 use bk::main_menu::Menu;
 use bk::menu::MenuIcon::System;
@@ -506,6 +507,7 @@ pub fn commands() -> Commands {
         .group(CommandGroup::after(
             WindowArrangement,
             vec![
+                CYCLE_THROUGH_WINDOWS.item(true),
                 separator(),
                 SHOW_PREVIOUS_TAB.item(false),
                 SHOW_NEXT_TAB.item(false),

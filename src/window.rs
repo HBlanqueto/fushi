@@ -25,6 +25,7 @@ use bk::views::table::SortOrder;
 use torin::prelude::{Area, CursorPoint};
 
 use crate::batch_rename;
+use crate::clipboard;
 use crate::customize;
 use crate::folder::{self, Item};
 use crate::go_to;
@@ -135,10 +136,11 @@ impl Component for FinderWindow {
         });
         // Icon view's Sort By is its own, as Finder keeps one per view; a new folder's is None (free).
         let arrangement = use_state(|| None::<SortOrder>);
-        let sidebar_shown = use_state(|| true);
-        let preview_shown = use_state(|| false);
-        let path_bar_shown = use_state(|| true);
-        let status_bar_shown = use_state(|| false);
+        // Finder keeps these four for the next windows and launches (ShowSidebar, ShowPreviewPane, ShowPathbar, ShowStatusBar).
+        let sidebar_shown = use_app_storage("show_sidebar", true);
+        let preview_shown = use_app_storage("show_preview", false);
+        let path_bar_shown = use_app_storage("show_path_bar", true);
+        let status_bar_shown = use_app_storage("show_status_bar", false);
         let toolbar_shown = use_state(|| true);
         let search = use_state(String::new);
         let search_presented = use_state(|| false);
@@ -1020,6 +1022,7 @@ impl Component for FinderWindow {
                     }
                 }
                 _ if id == GET_INFO.id => files.get_info(&open_window),
+                _ if id == SHOW_CLIPBOARD.id => open_window.open_value(clipboard::Clipboard),
                 _ if id == SHOW_PROGRESS_WINDOW.id => match panels::is_open(PROGRESS_ID) {
                     true => dismiss.dismiss_id(PROGRESS_ID),
                     false => open_window.open_value(Progress),
@@ -1149,14 +1152,6 @@ impl Component for FinderWindow {
             ),
         );
         use_submenu_items(RECENT_FOLDERS, recent_folder_items(&recent_folders.read()));
-        use_menu_label(
-            QUICK_LOOK.id,
-            tr!("quick-look-item", name = platform::display_name(&current)),
-        );
-        use_menu_label(
-            SLIDESHOW.id,
-            tr!("slideshow", name = platform::display_name(&current)),
-        );
         let selected: Vec<Item> = {
             let listed = items.read();
             selection
@@ -1165,6 +1160,22 @@ impl Component for FinderWindow {
                 .filter_map(|&index| listed.get(index).cloned())
                 .collect()
         };
+        // Finder names the folder while nothing is selected, and nothing once something is (docs/finder-menus.md, File #23).
+        use_menu_label(
+            QUICK_LOOK.id,
+            match has_selection {
+                true => tr!("quick-look").to_owned(),
+                false => tr!("quick-look-item", name = platform::display_name(&current)),
+            },
+        );
+        use_menu_label(
+            SLIDESHOW.id,
+            match &selected[..] {
+                [] => tr!("slideshow", name = platform::display_name(&current)),
+                [item] => tr!("slideshow", name = item.display.clone()),
+                several => tr!("slideshow-items", count = several.len()),
+            },
+        );
         let first_name = selected
             .first()
             .map_or_else(String::new, |item| item.display.clone());
@@ -1231,6 +1242,7 @@ impl Component for FinderWindow {
             },
         );
         use_menu_enabled(SHOW_PROGRESS_WINDOW.id, true);
+        use_menu_enabled(SHOW_CLIPBOARD.id, true);
         use_menu_label(
             SHOW_PROGRESS_WINDOW.id,
             match panels_open.read().contains(PROGRESS_ID) {
@@ -1603,15 +1615,23 @@ impl Component for FinderWindow {
                 // Finder's status bar meets the path bar with no gap.
                 VStack::new()
                     .spacing(0.0)
-                    .maybe_child(
-                        path_bar_shown
-                            .read()
-                            .then(|| bars::path_bar(&location, history, path_menu.clone())),
-                    )
+                    .maybe_child(path_bar_shown.read().then(|| {
+                        bars::path_bar(
+                            &location,
+                            match &selected[..] {
+                                [item] => Some(item.path.clone()),
+                                _ => None,
+                            },
+                            &volumes.read(),
+                            history,
+                            path_menu.clone(),
+                        )
+                    }))
                     .maybe_child(status_bar_shown.read().then(|| {
                         bars::status_bar(
                             &current,
                             items.read().len(),
+                            selected.len(),
                             (*mode.read() == ViewMode::Icons).then_some(icon_size),
                         )
                     })),
@@ -1675,16 +1695,23 @@ impl Component for FinderWindow {
                         VStack::new()
                             .spacing(0.0)
                             .opacity(0.6)
-                            .maybe_child(
-                                path_bar_shown
-                                    .read()
-                                    .then(|| bars::path_bar(&folder, other_history, pane_menu)),
-                            )
-                            .maybe_child(
-                                status_bar_shown.read().then(|| {
-                                    bars::status_bar(&path, other_items.read().len(), None)
-                                }),
-                            ),
+                            .maybe_child(path_bar_shown.read().then(|| {
+                                bars::path_bar(
+                                    &folder,
+                                    None,
+                                    &volumes.read(),
+                                    other_history,
+                                    pane_menu,
+                                )
+                            }))
+                            .maybe_child(status_bar_shown.read().then(|| {
+                                bars::status_bar(
+                                    &path,
+                                    other_items.read().len(),
+                                    other_selection.read().len(),
+                                    None,
+                                )
+                            })),
                     )
                     .into_element();
                 let (left, right) = match active {

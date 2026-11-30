@@ -68,6 +68,10 @@ remove-and-customize = Remove and Customize
 keep-current-icon = Keep Current Icon
 print = Print
 show-clipboard = Show Clipboard
+clipboard = Clipboard
+clipboard-contents = Clipboard contents: { $kind }
+clipboard-text = text
+clipboard-none = none
 as-columns = as Columns
 as-gallery = as Gallery
 use-groups = Use Groups
@@ -108,6 +112,7 @@ hide-inspector = Hide Inspector
 get-summary-info = Get Summary Info
 duplicate-exactly = Duplicate Exactly
 slideshow = Slideshow “{ $name }”
+slideshow-items = Slideshow { $count } Items
 delete-immediately = Delete Immediately…
 copy-pathname = { $count ->
     [one] Copy “{ $name }” as Pathname
@@ -183,10 +188,12 @@ icon-size = Resize icon
 path = Path
 folder = Folder
 document = Document
-status = { $count ->
+status = { $items }, { $space } available
+status-items = { $count ->
     [one] 1 item
    *[other] { $count } items
-}, { $space } available
+}
+status-selected = { $selected } of { $count } selected
 close-window = Close Window
 quick-look-item = Quick Look “{ $name }”
 view = View

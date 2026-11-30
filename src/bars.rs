@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use bk::menu::{CheckState, MenuIcon, MenuItem};
 use bk::path_control::PathControl;
@@ -8,24 +8,25 @@ use torin::prelude::{Gaps, Position};
 
 use crate::localize::tr;
 use crate::location::Location;
+use crate::platform::Volume;
 use crate::{folder, format, icons, menus, platform};
 
+// Finder's path bar starts at the folder's disk and ends with the one selected item, if any.
 pub fn path_bar(
     current: &Location,
+    selected: Option<PathBuf>,
+    volumes: &[Volume],
     mut history: State<History<Location>>,
     on_menu: Callback<(String, Location), ()>,
 ) -> Element {
-    let ancestors: Vec<Location> = match current.as_local() {
-        Some(path) => path
-            .ancestors()
-            .filter(|path| !path.as_os_str().is_empty())
-            .map(|path| Location::Local(path.to_path_buf()))
-            .collect::<Vec<_>>()
+    let mut ancestors: Vec<Location> = match current.as_local() {
+        Some(path) => from_disk(path, volumes)
             .into_iter()
-            .rev()
+            .map(Location::Local)
             .collect(),
         None => vec![current.clone()],
     };
+    ancestors.extend(selected.map(Location::Local));
     let targets = ancestors.clone();
     let (parts, menu_targets) = (ancestors.clone(), ancestors.clone());
     let style = finder_path_style(PathControlStyle::tengen());
@@ -61,10 +62,10 @@ pub fn path_bar(
                 .child(
                     control
                         .style(finder_path_style)
-                        .primary_action(move |index: usize| {
-                            if let Some(path) = targets.get(index) {
-                                history.write().push(path.clone());
-                            }
+                        .primary_action(move |index: usize| match targets.get(index) {
+                            Some(Location::Local(path)) if !path.is_dir() => platform::open(path),
+                            Some(location) => history.write().push(location.clone()),
+                            None => {}
                         })
                         .context_menu(
                             move |index: usize| {
@@ -82,6 +83,23 @@ pub fn path_bar(
                 ),
         )
         .into_element()
+}
+
+// The folders from the disk `path` lies on down to `path`: the root of the startup disk, or another volume's own folder.
+fn from_disk(path: &Path, volumes: &[Volume]) -> Vec<PathBuf> {
+    let disk = volumes
+        .iter()
+        .filter_map(|volume| volume.path.as_deref())
+        .filter(|root| path.starts_with(root))
+        .max_by_key(|root| root.components().count());
+    let mut folders: Vec<PathBuf> = path
+        .ancestors()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .take_while(|folder| disk.is_none_or(|root| folder.starts_with(root)))
+        .map(Path::to_path_buf)
+        .collect();
+    folders.reverse();
+    folders
 }
 
 // Finder's path bar is small and gray (docs/reference/finder-window-dark.png): 11 pt secondary text, icons and chevrons scaled with it.
@@ -144,13 +162,22 @@ pub fn path_menu(current: &Location) -> Vec<MenuItem> {
         .collect()
 }
 
-pub fn status_bar(current: &Path, count: usize, icon_size: Option<State<f32>>) -> Element {
+pub fn status_bar(
+    current: &Path,
+    count: usize,
+    selected: usize,
+    icon_size: Option<State<f32>>,
+) -> Element {
     let space = folder::available_space(current).map_or_else(String::new, format::byte_count);
+    let items = match selected {
+        0 => tr!("status-items", count = count),
+        _ => tr!("status-selected", selected = selected, count = count),
+    };
     rect()
         .width(Size::fill())
         .height(Size::px(28.0))
         .center()
-        .child(Text::new(tr!("status", count = count, space = space)).font(FOOTNOTE))
+        .child(Text::new(tr!("status", items = items, space = space)).font(FOOTNOTE))
         .maybe_child(icon_size.map(|size| {
             rect()
                 .position(Position::new_absolute().right(SPACE_4))
@@ -167,4 +194,31 @@ pub fn status_bar(current: &Path, count: usize, icon_size: Option<State<f32>>) -
                 )
         }))
         .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn volume(path: &str) -> Volume {
+        Volume {
+            name: String::new(),
+            path: Some(PathBuf::from(path)),
+            ejectable: path != "/",
+            id: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_path_starts_at_the_disk_the_folder_lies_on() {
+        let volumes = [volume("/"), volume("/Volumes/Ext-SSD")];
+        let start = |path: &str| from_disk(Path::new(path), &volumes)[0].clone();
+        assert_eq!(
+            start("/Volumes/Ext-SSD/Dev/src"),
+            PathBuf::from("/Volumes/Ext-SSD")
+        );
+        assert_eq!(start("/Users/humbe"), PathBuf::from("/"));
+        assert_eq!(from_disk(Path::new("/Volumes/Ext-SSD"), &volumes).len(), 1);
+        assert_eq!(from_disk(Path::new("/a/b"), &[]).len(), 3);
+    }
 }

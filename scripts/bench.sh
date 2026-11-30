@@ -89,4 +89,10 @@ language=$(defaults read -g AppleLanguages | sed -n '2s/[^a-z]*\([a-z][a-z]\).*/
 diff -u "$out/reference-menus.txt" "$out/fushi-menus.txt" >"$out/menus-vs-reference.diff" || true
 diff -u "$out/finder-menus.txt" "$out/fushi-menus.txt" >"$out/menus-vs-finder.diff" || true
 echo "menus: $(grep -c '^[-+][^-+]' "$out/menus-vs-reference.diff" || true) lines differ from docs/finder-menus.md, $(grep -c '^[-+][^-+]' "$out/menus-vs-finder.diff" || true) from the live Finder"
+
+# Fushi quits as Cmd-Q would; any status but 0 is a crash at exit, which also leaves a report in ~/Library/Logs/DiagnosticReports.
+"$helper" quit "$fushi"
+status=0
+wait "$fushi" || status=$?
+echo "exit: status $status"
 echo "results in $out"

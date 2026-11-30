@@ -208,6 +208,9 @@ Level 0 = section header or top item. Level 1 = item inside a section. y is the 
 | 2 | Usuarios | Users | (342,831) | 80 × 28 |
 | 3 | humbe | (home) | (422,831) | 64 × 28 |
 
+- The path starts at the folder's disk: «Macintosh HD» for the startup disk, the volume itself for another one («Ext-SSD ▸ Dev ▸ src», with the volume's icon), never «Volumes». With one item selected the item ends the path («… ▸ sweep ▸ note-a.txt»); with several, the folder does (AX, macOS 27.2, 2026-11-30).
+- When the path does not fit, the leading segments shrink to their icon and chevron (29 pt), and a cut name fades out (`AXStaticText` widths at 1000 and 800 pt windows, same date).
+
 ## Status bar (hidden)
 
 AX reports it even while hidden. It sits just below the window bottom edge.
@@ -215,6 +218,8 @@ AX reports it even while hidden. It sits just below the window bottom edge.
 - `AXUnknown` with `AXIdentifier` `statusBar`, (229,859), 678 × 28.
 - `statusBarText`: "10 elementos, 60.44 GB disponible(s)" (10 items, 60.44 GB available), (457,865), 210 × 16. Centered.
 - `AXSlider` "redimensionar ícono" (resize icon), (810,865), 82 × 16, value 44. The thumb (`AXValueIndicator`) is at (835,866), 18 × 14.
+
+With a selection it counts it: «1 de 15 seleccionado, 260.56 GB disponible(s)», «2 de 15 seleccionados, …» (`statusBarText`, macOS 27.2, 2026-11-30; Finder's strings `SB_1ofN_V1` and `SB18`).
 
 When shown, it takes 28 pt at the bottom of the content column, and the window grows by 28 pt (measured 2026-11-30, 1000 × 560 window, Dark). Its top row is a black (0,0,0) line; 27 pt of content colour follow. The path bar sits right on it with no gap: its own top line is two rows, (49,51,48) over (58,61,56), and it is 29 pt with that line. Both lines end at the preview pane's divider.
 

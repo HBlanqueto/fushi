@@ -183,8 +183,8 @@ Menu bar title x=104, width 67. Open menu frame: x=99, y=31, 314×629 pt.
 | 20 | Duplicate | Duplicar | ⌘D | action | Disabled. |
 | 21 | Duplicate Exactly | Duplicar exactamente | ⌥⇧⌘D | alternate (hold ⌥⇧) | Alternate of “Duplicate”. Disabled. |
 | 22 | Make Alias | Crear alias | ⌃⌘A | action | Disabled. |
-| 23 | Quick Look “humbe” | Vista rápida de “humbe” | ⌘Y | action | Uses the window target name when nothing is selected. Title variants (N169.18_V1..): “Quick Look”, “Quick Look “^1””, “Quick Look ^0 Items”. |
-| 24 | Slideshow “humbe” | Presentación de diapositivas “humbe” | ⌥⌘Y | alternate (hold ⌥) | Alternate of “Quick Look “humbe””. Nib title “Slideshow”. Title variants (N169.23_V1..): “Slideshow”, “Slideshow “^1””, “Slideshow ^0 Items”. |
+| 23 | Quick Look “humbe” | Vista rápida de “humbe” | ⌘Y | action | Uses the window target name when nothing is selected; with one or more items selected it reads “Quick Look” (Vista rápida), measured with the File menu open on macOS 27.2, 2026-11-30. Title variants (N169.18_V1..): “Quick Look”, “Quick Look “^1””, “Quick Look ^0 Items”. |
+| 24 | Slideshow “humbe” | Presentación de diapositivas “humbe” | ⌥⌘Y | alternate (hold ⌥) | Alternate of “Quick Look “humbe””. Names the folder, the one selected item, or “de 2 elementos” for several (same measure). Nib title “Slideshow”. Title variants (N169.23_V1..): “Slideshow”, “Slideshow “^1””, “Slideshow ^0 Items”. |
 | 25 | — | — | | separator | |
 | 26 | Share… | Compartir… |  | action | Disabled. Icon: share (square + arrow up). |
 | 27 | Manage Shared File… | Administrar archivo compartido… |  | action | Disabled. Icon: two people. |
@@ -235,7 +235,7 @@ Menu bar title x=170, width 65. Open menu frame: x=165, y=31, 272×353 pt.
 | 11 | Select All | Seleccionar todo | ⌘A | action |  |
 | 12 | Deselect All | No seleccionar nada | ⌥⌘A | alternate (hold ⌥) | Alternate of “Select All”. Disabled. |
 | 13 | — | — | | separator | |
-| 14 | Show Clipboard | Mostrar portapapeles |  | action |  |
+| 14 | Show Clipboard | Mostrar portapapeles |  | action | Opens the “Portapapeles” window, 488 × 365 pt: the clipboard's text, then a 20 pt footer «Contenido del Portapapeles: texto» (CW1; “ninguno” when empty, CW3). |
 | 15 | — | — | | separator | |
 | 16 | Search | Buscar | ⌘F | action | Icon: magnifying glass. |
 | 17 | Search by Name… | Buscar por nombre… | ⌃⇧⌘F | alternate (hold ⌃⇧) | Alternate of “Search”. |

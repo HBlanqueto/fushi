@@ -31,8 +31,8 @@ still differs from Finder. macOS only: the bench drives Finder.
 | `reference-menus.txt` | `docs/finder-menus.md` in the same format, from its es-419 column when the system language is Spanish, else from its English column |
 | `menus-vs-reference.diff`, `menus-vs-finder.diff` | Unified diffs of Fushi's menu bar against the document and against the live Finder |
 
-The command also prints the share of differing pixels and how many menu lines
-differ.
+The command also prints the share of differing pixels, how many menu lines
+differ, and the status Fushi exits with: anything but 0 is a crash at exit.
 
 ## Steps
 
@@ -55,7 +55,8 @@ differ.
    which it closes when it ends, then sets both windows to
    the same size through `AXSize`: Finder at (40, 60), Fushi to its right.
    Both apps title the window with the folder's name, so the helper works on
-   the window of that title (`BENCH_TITLE`) only and fails rather than touch
+   the standard window of that title (`BENCH_TITLE`) only, not Finder's View
+   Options panel, which takes the same title, and fails rather than touch
    another of Finder's windows.
 4. It raises each window (frontmost app, key window) before capturing it, so
    both show the active look, and converts each capture from the display's
@@ -67,6 +68,7 @@ differ.
    back to icon view. Column and gallery views select the first folder and the
    window follows it, so the bench then goes back up with Go ▸ Enclosing
    Folder. Then it narrows both windows to 745 pt and captures them again.
+   Last it asks its Fushi to quit, as ⌘Q would, and prints the exit status.
 6. Read `side-by-side.png` first, then `diff.png` for small offsets. Finder's
    sidebar items and default view settings are the user's, so a
    difference there may be a setting, not a bug.
@@ -82,6 +84,7 @@ bench`):
 | `bench frame PID X Y W H` | Moves and resizes the pid's main window |
 | `bench view PID [N]` | Prints the checked view (0–3), or picks view N from the View menu |
 | `bench title PID`, `bench up PID`, `bench close PID` | Prints the front window's title; presses Go ▸ Enclosing Folder; closes the pinned window |
+| `bench quit PID` | Asks that process, and no other instance of its app, to quit as ⌘Q would |
 | `bench raise PID` | Makes the pid's app frontmost and raises its main window |
 | `bench tree PID` | Prints the main window's Accessibility tree with frames relative to the window |
 | `bench menus PID` | Prints the menu bar as in `fushi-menus.txt` |

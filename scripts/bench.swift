@@ -27,7 +27,11 @@ func mainWindow(_ pid: pid_t) -> AXUIElement {
     let app = AXUIElementCreateApplication(pid)
     let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
     if let title = pinnedTitle {
-        guard let pinned = windows.first(where: { attribute($0, kAXTitleAttribute) as? String == title })
+        // Finder's View Options panel takes the folder's title too; only a standard window is the browser.
+        guard let pinned = windows.first(where: {
+            attribute($0, kAXTitleAttribute) as? String == title
+                && attribute($0, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
+        })
         else { fail("pid \(pid) has no window titled \(title)") }
         return pinned
     }
@@ -90,6 +94,11 @@ func title(_ pid: pid_t) {
 func closeWindow(_ pid: pid_t) {
     guard let button = attribute(mainWindow(pid), kAXCloseButtonAttribute) else { fail("pid \(pid) has no close button") }
     AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
+}
+
+// Asks that one process to quit as Cmd-Q would (applicationShouldTerminate, then exit), never another instance of its app.
+func quit(_ pid: pid_t) {
+    guard let app = NSRunningApplication(processIdentifier: pid), app.terminate() else { fail("pid \(pid) did not take the quit request") }
 }
 
 func up(_ pid: pid_t) {
@@ -291,10 +300,11 @@ case ("raise", 3): activate(pid_t(args[2])!)
 case ("title", 3): title(pid_t(args[2])!)
 case ("up", 3): up(pid_t(args[2])!)
 case ("close", 3): closeWindow(pid_t(args[2])!)
+case ("quit", 3): quit(pid_t(args[2])!)
 case ("view", 3): view(pid_t(args[2])!, nil)
 case ("view", 4): view(pid_t(args[2])!, Int(args[3])!)
 case ("docmenus", 4): docMenus(args[2], args[3])
 case ("compose", 6): compose(args[2], args[3], args[4], args[5])
 case ("clip", 7): clip(args[2], Int(args[3])!, Int(args[4])!, Int(args[5])!, Int(args[6])!)
-default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | title PID | up PID | close PID | view PID [N] | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF | clip MOV Y X0 X1 THRESHOLD")
+default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | title PID | up PID | close PID | quit PID | view PID [N] | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF | clip MOV Y X0 X1 THRESHOLD")
 }

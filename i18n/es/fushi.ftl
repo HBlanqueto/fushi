@@ -68,6 +68,10 @@ remove-and-customize = Eliminar y personalizar
 keep-current-icon = Mantener ícono actual
 print = Imprimir
 show-clipboard = Mostrar portapapeles
+clipboard = Portapapeles
+clipboard-contents = Contenido del Portapapeles: { $kind }
+clipboard-text = texto
+clipboard-none = ninguno
 as-columns = Como columnas
 as-gallery = Como galería
 use-groups = Usar grupos
@@ -108,6 +112,7 @@ hide-inspector = Ocultar inspector
 get-summary-info = Obtener resumen de información
 duplicate-exactly = Duplicar exactamente
 slideshow = Presentación de diapositivas “{ $name }”
+slideshow-items = Presentación de diapositivas de { $count } elementos
 delete-immediately = Eliminar permanentemente…
 copy-pathname = { $count ->
     [one] Copiar “{ $name }” como ruta de acceso
@@ -183,10 +188,15 @@ icon-size = Redimensionar ícono
 path = Ruta
 folder = Carpeta
 document = Documento
-status = { $count ->
+status = { $items }, { $space } disponible(s)
+status-items = { $count ->
     [one] 1 elemento
    *[other] { $count } elementos
-}, { $space } disponible(s)
+}
+status-selected = { $selected ->
+    [one] 1 de { $count } seleccionado
+   *[other] { $selected } de { $count } seleccionados
+}
 close-window = Cerrar ventana
 quick-look-item = Vista rápida de “{ $name }”
 view = Visualización
