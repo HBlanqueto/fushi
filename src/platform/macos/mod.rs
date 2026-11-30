@@ -4,7 +4,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, Weak};
 use std::time::Instant;
 
 use block2::RcBlock;
@@ -100,9 +100,9 @@ type IconKey = (PathBuf, u32);
 // Thumbnails QuickLook made, by file and size in pixels: None while one is made or when a file has none.
 static THUMBNAILS: LazyLock<Mutex<HashMap<IconKey, Option<Vec<u8>>>>> =
     LazyLock::new(Mutex::default);
-// The thumbnails made since the window last asked, and how to wake it.
+// The thumbnails made since the views last asked, and how to wake each view still open.
 static MADE: Mutex<Vec<IconKey>> = Mutex::new(Vec::new());
-static ICON_WAKER: Mutex<Option<bk::platform::WakeHandle>> = Mutex::new(None);
+static ICON_WAKERS: Mutex<Vec<Weak<bk::platform::WakeHandle>>> = Mutex::new(Vec::new());
 // QLThumbnailGenerationRequestRepresentationTypeThumbnail (QLThumbnailGenerationRequest.h).
 const THUMBNAIL_REPRESENTATION: usize = 1 << 2;
 
@@ -150,9 +150,7 @@ fn request_thumbnail(key: IconKey) {
         let png = image.and_then(|image| square_png(&image, key.1));
         lock(&THUMBNAILS).insert(key.clone(), png);
         lock(&MADE).push(key.clone());
-        if let Some(waker) = lock(&ICON_WAKER).as_ref() {
-            waker.wake();
-        }
+        lock(&ICON_WAKERS).retain(|waker| waker.upgrade().inspect(|waker| waker.wake()).is_some());
     });
     // SAFETY: the selectors and argument types are QuickLookThumbnailing's (QLThumbnailGenerationRequest.h,
     // QLThumbnailGenerator.h); the generator copies the block.
@@ -178,9 +176,9 @@ fn request_thumbnail(key: IconKey) {
     }
 }
 
-/// Wakes the window when an icon changes: QuickLook's thumbnails arrive off the UI thread.
-pub fn set_icon_waker(waker: bk::platform::WakeHandle) {
-    *lock(&ICON_WAKER) = Some(waker);
+/// Wakes a view each time an icon changes until it drops the handle: QuickLook's thumbnails arrive off the UI thread.
+pub fn add_icon_waker(waker: Weak<bk::platform::WakeHandle>) {
+    lock(&ICON_WAKERS).push(waker);
 }
 
 /// The icons that changed since the last call, by file and size in pixels.

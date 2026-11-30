@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bk::platform::Timers;
 use bk::prelude::{Bytes, Platform, WritableUtils, use_drop, use_hook, use_state};
@@ -36,14 +37,12 @@ pub fn icon(path: &Path, size: f32) -> Option<Bytes> {
 pub fn use_icon_updates() {
     let arrived = use_state(|| THUMBNAILS_ARRIVED.get());
     let waker = use_hook(move || {
-        // BK runs every wake callback on any wake, as a menu change during a render: an unconditional write here
-        // drew the window again without end.
-        let waker = Timers::get().wakeup(move || {
+        let waker = Arc::new(Timers::get().wakeup(move || {
             forget_changed_icons();
             let mut arrived = arrived;
             arrived.set_if_modified(THUMBNAILS_ARRIVED.get());
-        });
-        platform::set_icon_waker(waker.clone());
+        }));
+        platform::add_icon_waker(Arc::downgrade(&waker));
         waker
     });
     use_drop(move || waker.invalidate());

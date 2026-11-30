@@ -206,7 +206,7 @@ pub fn icon_revision() -> u64 {
 }
 
 /// Linux reads the thumbnails other apps cached at once, so no icon changes later.
-pub fn set_icon_waker(_waker: bk::platform::WakeHandle) {}
+pub fn add_icon_waker(_waker: std::sync::Weak<bk::platform::WakeHandle>) {}
 
 /// The icons that changed since the last call: none on Linux (a theme change bumps `icon_revision`).
 pub fn changed_icons() -> Vec<(PathBuf, u32)> {
