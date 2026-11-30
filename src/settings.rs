@@ -354,8 +354,8 @@ fn row(height: f32, x: f32, control: impl IntoElement) -> Rect {
         .child(control)
 }
 
-/// A Finder setting Fushi has no service behind yet (a Computer view, network browsing, optical media): drawn
-/// disabled in Finder's place and state, storing nothing, until the feature exists.
+/// A Finder setting Fushi has no service behind yet (a desktop, a Computer view, network browsing, optical media):
+/// drawn disabled in Finder's place and state, storing nothing, until the feature exists.
 fn unavailable(label: impl Into<Cow<'static, str>>, checked: bool) -> Checkbox {
     Checkbox::new(label, use_state(|| checked)).disabled(true)
 }
@@ -489,9 +489,18 @@ impl Component for General {
         }
         .item(tr!("other-folder"))
         .width(Size::px(284.0));
-        // Finder's desktop items, iCloud Desktop & Documents sync and Suggest file names have no Linux side (Fushi draws no
-        // desktop), so they are left out and the next setting moves up.
+        // The desktop items wait, disabled, for Fushi's desktop; iCloud Desktop & Documents sync and Suggest file names
+        // have no Linux side, so they are left out and the next setting moves up.
         pane(377.0, 16.0, 16.0)
+            .child(row(24.0, 30.0, heading(tr!("show-on-desktop"))))
+            .child(row(22.0, 48.0, unavailable(tr!("hard-disks"), false)))
+            .child(row(22.0, 48.0, unavailable(tr!("external-disks"), true)))
+            .child(row(22.0, 48.0, unavailable(tr!("cds-dvds-ipods"), true)))
+            .child(row(
+                39.5,
+                48.0,
+                unavailable(tr!("connected-servers"), false),
+            ))
             .child(row(24.5, 30.0, heading(tr!("new-windows-show"))))
             .child(row(52.8, 48.0, popup))
             // The last setting: its two lines, then the pane's bottom margin (Split View lives in Visualización).

@@ -576,6 +576,8 @@ remove-extension = Eliminar
 add-extension = Agregar
 dont-add-extension = No agregar
 # Finder settings Fushi draws disabled until a service backs them (Localizable.strings, PreferencesWindow.nib, SD11–SD17, TG4, TG_DEFAULT_1–3).
+show-on-desktop = Mostrar estos elementos en el escritorio:
+cds-dvds-ipods = Discos CD, discos DVD y iPod
 open-folders-in-tabs = Abrir carpetas en pestañas en vez de en ventanas
 tag-work = Trabajo
 tag-home-place = Casa
