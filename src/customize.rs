@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
+use bk::buttons::MenuButton;
 use bk::choices::IconPicker;
+use bk::menu::{CheckState, MenuItem};
 use bk::popover::Popover;
 use bk::prelude::*;
 use bk::views::feedback::Alert;
@@ -8,6 +10,7 @@ use torin::prelude::{Area, Gaps};
 
 use crate::folder_style::{Adornment, FIGURES};
 use crate::localize::tr;
+use crate::menus::EDIT_TAGS;
 use crate::tags::{self, COLORS, TagColor};
 use crate::{icons, platform};
 
@@ -19,12 +22,21 @@ const DOT: f32 = 26.0;
 const DOT_PITCH: f32 = 34.0;
 const GRID_HEIGHT: f32 = 426.0;
 const BUTTON_WIDTH: f32 = 147.0;
+const MORE: f32 = 28.0;
+const MORE_PLUS: f32 = 20.0;
+// The «+» menu's ids: a tag's name after this prefix, else an action the window performs.
+const TAG: &str = "tag:";
+/// The «+» menu's «Editar todas las etiquetas…», which opens Settings ▸ Tags.
+pub const EDIT_ALL_TAGS: &str = "edit-all-tags";
 
-/// Customize Folder for `folder` at `anchor`; `color_tags` names the tag of each of `tags::COLORS`.
+/// Customize Folder for `folder` at `anchor`; `color_tags` names the tag of each of `tags::COLORS`, `plain_tags` the
+/// tags with no color, and `forward` takes the «+» menu's window actions (`EDIT_TAGS`, `EDIT_ALL_TAGS`).
 #[derive(Clone, PartialEq)]
 pub struct Request {
     pub folder: PathBuf,
     pub color_tags: Vec<String>,
+    pub plain_tags: Vec<String>,
+    pub forward: State<Option<String>>,
     pub anchor: Area,
 }
 
@@ -36,6 +48,8 @@ pub fn use_customize_folder() -> State<Option<Request>> {
         let Some(Request {
             folder,
             color_tags,
+            plain_tags,
+            forward,
             anchor,
         }) = request.read().clone()
         else {
@@ -46,6 +60,8 @@ pub fn use_customize_folder() -> State<Option<Request>> {
             CustomizeFolder {
                 folder: folder.clone(),
                 color_tags: color_tags.clone(),
+                plain_tags: plain_tags.clone(),
+                forward,
             }
             .into_element()
         })
@@ -58,6 +74,8 @@ pub fn use_customize_folder() -> State<Option<Request>> {
 struct CustomizeFolder {
     folder: PathBuf,
     color_tags: Vec<String>,
+    plain_tags: Vec<String>,
+    forward: State<Option<String>>,
 }
 
 impl Component for CustomizeFolder {
@@ -116,17 +134,43 @@ impl Component for CustomizeFolder {
                     .find(|&color| self.color_tags[color as usize] == *tag)
             })
             .collect();
-        let dot = |color: TagColor| {
-            let name = self.color_tags[color as usize].clone();
-            let on = applied.contains(&color);
+        let toggle = {
             let folder = folder.clone();
-            tag_dot(color, on).on_press(move |_| {
-                if tags::toggle(std::slice::from_ref(&folder), &name).is_ok() {
+            move |name: &str| {
+                if tags::toggle(std::slice::from_ref(&folder), name).is_ok() {
+                    let mut folder_tags = folder_tags;
                     folder_tags.set(tags::tags(&folder));
                     icons::restyle(std::slice::from_ref(&folder));
                 }
-            })
+            }
         };
+        let dot = |color: TagColor| {
+            let name = self.color_tags[color as usize].clone();
+            let toggle = toggle.clone();
+            tag_dot(color, applied.contains(&color)).on_press(move |_| toggle(&name))
+        };
+        let (forward, menu_toggle) = (self.forward, toggle.clone());
+        let more = MenuButton::system_image(
+            tr!("folder-more-tags"),
+            Symbol::Plus,
+            more_items(&self.plain_tags, &folder_tags.read()),
+        )
+        // Finder's: a gray disc as big as a dot, with a light plus (folder-customization.md capture 02).
+        .style(|style| MenuButtonStyle {
+            height: MORE,
+            icon_size: MORE_PLUS,
+            shape: Shape::Capsule,
+            icon_only_background: StateValue::new(ShapeStyle::Role(Role::SystemFill)),
+            chevron: StateValue::new(ShapeStyle::Role(Role::Label)),
+            ..style
+        })
+        .on_activate(move |id: String| match id.strip_prefix(TAG) {
+            Some(name) => menu_toggle(name),
+            None => {
+                let mut forward = forward;
+                forward.set(Some(id));
+            }
+        });
         let rest: Vec<TagColor> = COLORS
             .into_iter()
             .filter(|color| !applied.contains(color))
@@ -154,7 +198,7 @@ impl Component for CustomizeFolder {
             .spacing(DOT_PITCH - DOT)
             .child(
                 rect().margin(Gaps::new(0.0, 2.0, 0.0, 0.0)).child(
-                    IconButton::new(Symbol::Tag, tr!("remove-all-tags"))
+                    IconButton::new(Symbol::TagSlash, tr!("remove-all-tags"))
                         .disabled(applied.is_empty())
                         .on_press(remove_tags),
                 ),
@@ -166,7 +210,8 @@ impl Component for CustomizeFolder {
                     .height(Size::px(18.0))
                     .background_style(ShapeStyle::Role(Role::Separator))
             }))
-            .children(rest.into_iter().map(|color| dot(color).into_element()));
+            .children(rest.into_iter().map(|color| dot(color).into_element()))
+            .child(more);
 
         let picker = FIGURES.chunk_by(|a, b| a.1 == b.1).fold(
             IconPicker::new(tr!("folder-symbols"), chosen),
@@ -258,6 +303,23 @@ impl Component for CustomizeFolder {
     }
 }
 
+// Finder's «+» menu: the tags with no color, a separator, «Editar etiquetas…» and «Editar todas las etiquetas…».
+// shortcut: an applied tag shows a check, which Finder's menu was not measured for; check once it is.
+fn more_items(plain: &[String], applied: &[String]) -> Vec<MenuItem> {
+    plain
+        .iter()
+        .map(|name| {
+            MenuItem::action(format!("{TAG}{name}"), name.clone())
+                .with_check(CheckState::Checkbox(applied.contains(name)))
+        })
+        .chain((!plain.is_empty()).then_some(MenuItem::Separator))
+        .chain([
+            MenuItem::action(EDIT_TAGS.id, tr!("edit-folder-tags")),
+            MenuItem::action(EDIT_ALL_TAGS, tr!("edit-all-tags")),
+        ])
+        .collect()
+}
+
 fn figure_index(adornment: Option<&Adornment>) -> Option<usize> {
     match adornment {
         Some(Adornment::Figure(name)) => FIGURES.iter().position(|(figure, _)| figure == name),
@@ -286,8 +348,10 @@ fn tag_dot(color: TagColor, applied: bool) -> Rect {
         .a11y_role(AccessibilityRole::Button)
         .a11y_alt(format!("{} – {help}", color.name()))
         .maybe_child(applied.then(|| {
+            // White in both schemes and semibold, as Finder's (capture 02).
             Image::system(Symbol::Checkmark)
-                .rendering_mode(TemplateRenderingMode::Template)
+                .font_weight(SymbolWeight::Semibold)
+                .color(Rgba::rgb8(255, 255, 255))
                 .size(14.0)
         }))
 }

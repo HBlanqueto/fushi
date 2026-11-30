@@ -103,6 +103,7 @@ impl Component for FinderWindow {
         let pressed_at = use_hook(|| Rc::new(std::cell::Cell::new(CursorPoint::default())));
         let pressing = pressed_at.clone();
         let customizing = customize::use_customize_folder();
+        let customize_forward = use_state(|| None::<String>);
         let editing_tags = edit_tags::use_edit_tags();
         let tags_anchor = use_state(Area::default);
         let share_anchor = use_state(Area::default);
@@ -846,6 +847,7 @@ impl Component for FinderWindow {
         };
         let menu_quick_look = toggle_quick_look.clone();
         let place_opener = open_window.clone();
+        let settings_opener = open_window.clone();
         let handle = std::rc::Rc::new(move |id: &str| {
             let (mut history, mut mode, mut selection) = (history, mode, selection);
             let (mut sidebar_shown, mut path_bar_shown, mut status_bar_shown) =
@@ -1076,6 +1078,14 @@ impl Component for FinderWindow {
                             color_tags: tags::COLORS
                                 .map(|color| preferences.peek().color_tag_name(color))
                                 .to_vec(),
+                            plain_tags: preferences
+                                .peek()
+                                .tags
+                                .iter()
+                                .filter(|tag| tag.color.is_none())
+                                .map(|tag| tag.name.clone())
+                                .collect(),
+                            forward: customize_forward,
                             anchor: Area::new(
                                 (at.x as f32 - 1.0, at.y as f32 - 1.0).into(),
                                 (2.0, 2.0).into(),
@@ -1220,6 +1230,19 @@ impl Component for FinderWindow {
             }
         });
         let menu_handle = handle.clone();
+        // Customize Folder's «+» menu asks its window for these from the popover.
+        let forwarded = handle.clone();
+        use_side_effect(move || {
+            let Some(id) = customize_forward.read().clone() else {
+                return;
+            };
+            let mut customize_forward = customize_forward;
+            customize_forward.set(None);
+            match id == customize::EDIT_ALL_TAGS {
+                true => crate::settings::show_tags(&settings_opener),
+                false => forwarded(&id),
+            }
+        });
         use_menu_action(move |id| menu_handle(id));
         let on_action = Callback::new(move |id: String| handle(&id));
         // File ▸ Share… arrives from the menu bar, outside Freya: the menu opens from here, under the toolbar's Share.

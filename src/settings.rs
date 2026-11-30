@@ -6,7 +6,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bk::app::{Publisher, use_defaults, use_published};
+use bk::app::{
+    OpenWindowAction, Publisher, SETTINGS_WINDOW, set_default, use_defaults, use_published,
+};
 use bk::drag::DRAG;
 use bk::menu::MenuIcon;
 use bk::platform::WindowControls;
@@ -385,6 +387,16 @@ fn hint(text: &'static str, width: f32) -> Text {
             font: FOOTNOTE,
         })
         .width(Size::px(width))
+}
+
+// The Tags tab's place in `SettingsView`.
+const TAGS_TAB: usize = 1;
+
+/// Opens Settings on its Tags tab, as Customize Folder's «Editar todas las etiquetas…» does.
+pub fn show_tags(open_window: &OpenWindowAction) {
+    // Without the saved tab Settings opens on the one shown last, as Finder's.
+    let _ = set_default(crate::ID, "settings_tab", &TAGS_TAB);
+    open_window.open(SETTINGS_WINDOW);
 }
 
 #[derive(PartialEq)]
