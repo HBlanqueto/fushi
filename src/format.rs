@@ -40,11 +40,10 @@ pub fn date_modified(when: SystemTime) -> String {
     date_text(when, true, false)
 }
 
-/// The same formatter at the width a field leaves it, as the preview's dates: the short level
-/// («27/11/26, 10:55 am») under 145 pt, where Finder's 140 pt Last Opened field switches
-/// (docs/finder-behavior/preview-pane.md; list-view.md "Width-adaptive format").
-pub fn date_in(when: SystemTime, room: f32) -> String {
-    date_text(when, true, room < 145.0)
+/// The same formatter's short level, «27/11/26, 10:55 am», which Finder writes where the medium one
+/// does not fit (docs/finder-behavior/preview-pane.md; list-view.md "Width-adaptive format").
+pub fn date_short(when: SystemTime) -> String {
+    date_text(when, true, true)
 }
 
 /// The same date always written out, as Get Info's General rows (docs/finder-behavior/get-info.md).
@@ -102,6 +101,51 @@ fn date_text(when: SystemTime, relative: bool, short: bool) -> String {
     }
 }
 
+/// The span of several items' dates as Finder's preview writes it (preview-pane.md): «30 nov 2026» for
+/// one day, «29 – 30 de nov de 2026», «28 de oct – 30 de nov 2026», «15 de ene de 2025 – 30 de nov de 2026».
+pub fn date_range(first: SystemTime, last: SystemTime) -> String {
+    let (Some(first), Some(last)) = (local(first), local(last)) else {
+        return String::new();
+    };
+    let (a, b) = (first.date, last.date);
+    let month = |month: u32| tr!("month-short", month = month).to_string();
+    if a == b {
+        tr!(
+            "date-day",
+            day = a.day,
+            month = month(a.month),
+            year = a.year.to_string()
+        )
+    } else if (a.year, a.month) == (b.year, b.month) {
+        tr!(
+            "date-range-days",
+            first_day = a.day,
+            last_day = b.day,
+            month = month(a.month),
+            year = a.year.to_string()
+        )
+    } else if a.year == b.year {
+        tr!(
+            "date-range-months",
+            first_day = a.day,
+            first_month = month(a.month),
+            last_day = b.day,
+            last_month = month(b.month),
+            year = a.year.to_string()
+        )
+    } else {
+        tr!(
+            "date-range-years",
+            first_day = a.day,
+            first_month = month(a.month),
+            first_year = a.year.to_string(),
+            last_day = b.day,
+            last_month = month(b.month),
+            last_year = b.year.to_string()
+        )
+    }
+}
+
 /// The 12-hour clock: the hour from 1 to 12, and whether it is after noon.
 fn twelve_hour(hour: u32) -> (u32, bool) {
     ((hour + 11) % 12 + 1, hour >= 12)
@@ -142,10 +186,18 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_field_writes_an_old_date_in_figures() {
+    fn the_short_level_writes_an_old_date_in_figures() {
         let old = UNIX_EPOCH + std::time::Duration::from_secs(86_400 * 400);
-        assert!(date_in(old, 140.0).contains('/'));
-        assert!(!date_in(old, 176.0).contains('/'));
+        assert!(date_short(old).contains('/'));
+        assert!(!date_modified(old).contains('/'));
+    }
+
+    #[test]
+    fn a_span_of_dates_names_each_part_once() {
+        let day = |days: u64| UNIX_EPOCH + std::time::Duration::from_secs(86_400 * days + 43_200);
+        assert!(!date_range(day(400), day(400)).contains('\u{2013}'));
+        assert!(date_range(day(400), day(401)).contains('\u{2013}'));
+        assert!(date_range(day(400), day(800)).matches("197").count() == 2);
     }
 
     #[test]

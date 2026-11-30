@@ -335,6 +335,25 @@ date-at = { $day } { $month ->
        *[12] dic
     } { $year }, { $time }
 date-short = { $padded_day }/{ $padded_month }/{ $year }, { $time }
+# Several items' dates in the preview: Finder's date interval format, with thin spaces around the dash.
+month-short = { $month ->
+        [1] ene
+        [2] feb
+        [3] mar
+        [4] abr
+        [5] may
+        [6] jun
+        [7] jul
+        [8] ago
+        [9] sep
+        [10] oct
+        [11] nov
+       *[12] dic
+    }
+date-day = { $day } { $month } { $year }
+date-range-days = { $first_day }{ "\u2009–\u2009" }{ $last_day } de { $month } de { $year }
+date-range-months = { $first_day } de { $first_month }{ "\u2009–\u2009" }{ $last_day } de { $last_month } { $year }
+date-range-years = { $first_day } de { $first_month } de { $first_year }{ "\u2009–\u2009" }{ $last_day } de { $last_month } de { $last_year }
 # Column view preview.
 kind-and-size = { $kind } - { $size }
 hide-preview = Ocultar vista previa

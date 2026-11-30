@@ -68,8 +68,10 @@ Everything is left-aligned except the row values, which are right-aligned.
 ## Values
 
 - **Folder size.** The kind line ends with the folder's total, «Carpeta - 3.1 MB». A 3 MB folder showed its size at once. The owner's screenshot shows «Carpeta - 1.58 GB» for a larger folder.
-- **Dates.** The list view's formatter ([list-view.md](list-view.md) "Width-adaptive format"), with the level picked per field width. Created (176 pt field) and Modified (155 pt) are medium, «22 nov 2026, 10:56 pm». Last opened (140 pt) is short, «27/11/26, 10:55 am». Today and yesterday stay relative at both levels, «hoy, 10:17 am». In the 203 pt preview column, a 149 pt field is medium and a 113 pt field is short.
+- **Dates.** The list view's formatter ([list-view.md](list-view.md) "Width-adaptive format"), with the level picked per field: medium where it fits, short where it does not. In a 230 pt pane the 140 pt Last opened field holds the medium date for items dated 3, 5, 8, 40 and 200 days back and in 2025 («15 ene 2025, 12:00 pm»). The owner's pane showed a scroller, which narrows the content to 213 pt and that field to about 121 pt; there it wrote the short «27/11/26, 10:55 am». Today and yesterday stay relative at both levels, «hoy, 10:17 am». In the 203 pt preview column, a 149 pt field is medium and a 113 pt field is short.
 - **Last opened** is Spotlight's `kMDItemLastUsedDate` (`mdls -raw -name kMDItemLastUsedDate`), not the file's access time. Every lab item showed the `mdls` value, 16:17 UTC, as «hoy, 10:17 am». In the owner's screenshot a folder reads «27/11/26, 10:55 am» in Finder, while a reader of the access time shows «hoy» after merely listing it.
+- For an item nothing opened, Spotlight gives the modification date: documento.pdf, modified on 2025-01-15, reads «15 ene 2025, 12:00 pm» in all three rows. On a volume Spotlight does not serve (a `-nobrowse` disk image, an external disk here), `MDItemCreate` and `NSMetadataItem` return nothing; what Finder then shows was not measured, because its pane would not open in that window.
+- **Several items' dates** are spans, with no time and no relative words, a thin space (U+2009) on each side of the dash: one day «30 nov 2026»; one month «29 – 30 de nov de 2026»; one year «28 de oct – 30 de nov 2026»; two years «15 de ene de 2025 – 30 de nov de 2026».
 
 ## Selections
 
@@ -77,7 +79,8 @@ Everything is left-aligned except the row values, which are right-aligned.
 |---|---|
 | One item | As above. |
 | An image | Adds «Mostrar más»; the band holds Rotate Left, Markup and More… ([column-view.md](column-view.md) "Quick Actions by file type"). |
-| Three items (2 files, 1 folder) | A stacked icon (`previewPaneIcon`, 232 × 304); name «3 elementos»; «2 documentos, 1 carpeta - 3.1 MB»; each date a range, «29 – 30 de nov de 2026»; Tags. |
+| A text file | Its text in a box filling the picture box: the window background (30,30,30), a 1 pt lighter rim, rounded, an 11 pt monospaced face 6 pt in, a scroller. |
+| Three items (2 files, 1 folder) | A stack (`previewPaneIcon`, 232 × 304): the items' previews in the view's order, the last upright in front, those behind tilted a few degrees; name «3 elementos»; «2 documentos, 1 carpeta - 3.1 MB»; each date a span (Values); Tags. Two documents read «2 documentos - 392 bytes»; images count as documents. |
 | None | An empty scroll area 250 × 648, with no Quick Actions band. |
 
 ## Colours (Dark)
@@ -86,7 +89,8 @@ Everything is left-aligned except the row values, which are right-aligned.
 - In an inactive window it is opaque: pane (37,38,42) beside content (32,32,34), with a (63,64,68) divider.
 - The Quick Actions band is the content colour in both states.
 - Row hairlines: (70,77,78) over the glass.
-- The tag field is inset in the content colour; its placeholder is secondary.
+- The tag field is a borderless strip in the content colour (34,36,33 beside a 37,44,36 pane); its placeholder is faint (89,90,88), the tertiary label.
+- Text: the kind and the row titles are the secondary label, the values the label colour, 11 pt regular; their bolder look is the white.
 
 ## What could not be measured
 

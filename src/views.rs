@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -10,6 +11,7 @@ use bk::buttons::MenuButton;
 use bk::drag::DragPayload;
 use bk::menu::{CheckState, MenuIcon, MenuItem};
 use bk::prelude::*;
+use bk::styles::{StateValue, TokenFieldStyle};
 use bk::token_field::TokenField;
 use bk::views::collection::{
     self as collection, COLLECTION, CollectionView, FieldEditor, select, type_select,
@@ -18,7 +20,7 @@ use bk::views::collection::{
 use bk::views::table::{DisclosureTableRow, SortOrder, Table, TruncationMode};
 use bk::views::tree::{Browser, TreeNode};
 use serde::{Deserialize, Serialize};
-use torin::prelude::{Content, Gaps};
+use torin::prelude::{Content, Gaps, Position};
 
 use crate::folder::{self, Item};
 use crate::localize::tr;
@@ -68,8 +70,16 @@ const PANE_PICTURE: f32 = 302.0;
 const PREVIEW_INSET: f32 = 10.0;
 const QUICK_ACTIONS_HEIGHT: f32 = 70.0;
 const INFO_ROW_HEIGHT: f32 = 22.0;
-// Finder starts a date's field 6 pt after its title.
+// Finder starts a date's field 6 pt after its title, and writes the medium date where it fits with the
+// field's 2 pt on each side, the short one elsewhere (a 140 pt field holds «15 ene 2025, 12:00 pm»).
 const INFO_GAP: f32 = 6.0;
+const FIELD_INSET: f32 = 4.0;
+// Finder's tag field is 33 pt tall; several items' pictures stack at 85 % of the box; a text file's box
+// is round by 6 pt, its text's ink 4 pt under the top and 8 pt in.
+const TAG_FIELD_HEIGHT: f32 = 33.0;
+const STACKED: f32 = 0.85;
+const TEXT_INSET: (f32, f32) = (2.0, 7.0);
+const TEXT_CORNER: f32 = 6.0;
 // Finder's gallery view, measured with medium thumbnails: the preview fills the content 32 pt in;
 // 48 pt thumbnails sit 11 pt apart, the selected one on a backing 3 pt larger on each side, over a
 // 19 pt scroller.
@@ -285,16 +295,23 @@ pub fn preview_pane(
     selection: State<Vec<usize>>,
     on_action: Callback<String, ()>,
 ) -> Element {
-    let item = selection
-        .read()
-        .last()
-        .and_then(|&index| items.get(index).cloned());
-    PreviewPane { item, on_action }.into_element()
+    // Finder stacks several items in the view's order, the last one in front.
+    let mut indices = selection.read().clone();
+    indices.sort_unstable();
+    let chosen = indices
+        .iter()
+        .filter_map(|&index| items.get(index).cloned())
+        .collect();
+    PreviewPane {
+        items: chosen,
+        on_action,
+    }
+    .into_element()
 }
 
 #[derive(PartialEq)]
 struct PreviewPane {
-    item: Option<Item>,
+    items: Vec<Item>,
     on_action: Callback<String, ()>,
 }
 
@@ -312,29 +329,26 @@ impl Component for PreviewPane {
                     .on_sized(move |event: Event<SizedEventData>| {
                         viewport.set_if_modified(event.area.height())
                     })
-                    .child(
-                        ScrollView::new()
-                            .expanded()
-                            .maybe_child(self.item.as_ref().map(|item| {
-                                preview(
-                                    item,
-                                    (PREVIEW_PANE_CONTENT, PANE_PICTURE),
-                                    *viewport.read(),
-                                )
-                            })),
-                    ),
+                    .child(ScrollView::new().expanded().maybe_child(
+                        (!self.items.is_empty()).then(|| {
+                            preview(
+                                &self.items,
+                                (PREVIEW_PANE_CONTENT, PANE_PICTURE),
+                                *viewport.read(),
+                            )
+                        }),
+                    )),
             )
             .maybe_child(
-                self.item
-                    .as_ref()
-                    .map(|item| quick_actions(item, self.on_action.clone())),
+                (!self.items.is_empty())
+                    .then(|| quick_actions(&self.items, self.on_action.clone())),
             )
     }
 }
 
 // Finder's Quick Actions band at the foot of the pane: opaque in the content's color, «Más…» (More…)
 // centered. Fushi has no Quick Actions, so «Más…» opens the item's own actions.
-fn quick_actions(item: &Item, on_action: Callback<String, ()>) -> Element {
+fn quick_actions(items: &[Item], on_action: Callback<String, ()>) -> Element {
     // shortcut: the pane reads no place, so in the Trash its menu shows a folder's entries; pass the window's
     // place when the pane matters there.
     let place = MenuPlace {
@@ -357,7 +371,7 @@ fn quick_actions(item: &Item, on_action: Callback<String, ()>) -> Element {
                     MenuButton::system_image(
                         tr!("preview-more"),
                         Symbol::EllipsisCircle,
-                        item_menu(&[item], place, Vec::new()),
+                        item_menu(&items.iter().collect::<Vec<_>>(), place, Vec::new()),
                     )
                     .on_activate(on_action),
                 )
@@ -1233,13 +1247,14 @@ fn item_at(items: &[Item], path: &[usize], listing: Listing) -> Option<Item> {
     item_at(&listed(&item.path, listing), rest, listing)
 }
 
-/// The preview of `item` in `width`, its picture box at most `tallest` and smaller in a short
-/// `viewport`, as Finder's pane and preview column; keyed by the item, so each counts afresh.
-fn preview(item: &Item, (width, tallest): (f32, f32), viewport: f32) -> Element {
+/// The preview of `items` in `width`, its picture box at most `tallest` and smaller in a short
+/// `viewport`, as Finder's pane and preview column; keyed by the items, so each choice counts afresh.
+fn preview(items: &[Item], (width, tallest): (f32, f32), viewport: f32) -> Element {
+    let paths: Vec<&PathBuf> = items.iter().map(|item| &item.path).collect();
     rect()
-        .key(&item.path)
+        .key(paths)
         .child(Preview {
-            item: item.clone(),
+            items: items.to_vec(),
             width,
             tallest,
             viewport,
@@ -1248,10 +1263,11 @@ fn preview(item: &Item, (width, tallest): (f32, f32), viewport: f32) -> Element 
 }
 
 // Finder's preview (docs/finder-behavior/preview-pane.md): the picture, the name and kind left-aligned
-// under it, Information and Tags.
+// under it, Information and Tags; several items show a stack, their count, kinds and total size, and
+// the span of their dates.
 #[derive(PartialEq)]
 struct Preview {
-    item: Item,
+    items: Vec<Item>,
     width: f32,
     tallest: f32,
     viewport: f32,
@@ -1259,42 +1275,122 @@ struct Preview {
 
 impl Component for Preview {
     fn render(&self) -> impl IntoElement {
-        let (item, width) = (&self.item, self.width);
-        // Finder counts a folder and reads Last Opened without holding up the pane: «--» until they land.
+        let (items, width) = (&self.items, self.width);
+        let paths: Vec<PathBuf> = items.iter().map(|item| item.path.clone()).collect();
+        // Finder counts folders and reads Last Opened without holding up the pane: «--» until they land.
         // shortcut: a count runs on after the selection moves on; add a stop flag if big folders show the cost.
         let found = use_published(None, {
-            let (path, is_dir) = (item.path.clone(), item.is_dir);
+            let shown: Vec<(PathBuf, Option<SystemTime>)> = items
+                .iter()
+                .map(|item| (item.path.clone(), item.modified))
+                .collect();
             move |publisher| {
                 std::thread::spawn(move || {
-                    let size = is_dir.then(|| info::measure(&path).0);
-                    publisher.send(Some((size, platform::last_opened(&path))));
+                    let bytes = shown.iter().map(|(path, _)| info::measure(path).0).sum();
+                    // Spotlight itself gives an item nothing opened its modification date.
+                    let opened = shown
+                        .iter()
+                        .filter_map(|(path, modified)| platform::last_opened(path).or(*modified))
+                        .collect::<Vec<_>>();
+                    publisher.send(Some((bytes, opened)));
                 });
             }
         });
+        let picture_file = use_hook({
+            let item = items.first().filter(|_| items.len() == 1).cloned();
+            move || Rc::new(item.as_ref().and_then(picture_bytes))
+        });
         let tokens = use_state({
-            let path = item.path.clone();
-            move || tags::tags(&path)
+            let paths = paths.clone();
+            move || common_tags(&paths)
         });
         use_side_effect({
-            let path = item.path.clone();
+            let paths = paths.clone();
             move || {
-                let chosen = tokens.read().clone();
-                if chosen != tags::tags(&path) && tags::set_tags(&path, &chosen).is_ok() {
-                    icons::restyle(std::slice::from_ref(&path));
+                let (chosen, before) = (tokens.read().clone(), common_tags(&paths));
+                if chosen != before {
+                    let saved: Vec<PathBuf> = paths
+                        .iter()
+                        .filter(|path| {
+                            let own = merged_tags(&tags::tags(path), &before, &chosen);
+                            tags::set_tags(path, &own).is_ok()
+                        })
+                        .cloned()
+                        .collect();
+                    icons::restyle(&saved);
                 }
             }
         });
-        let (counted, opened) = (*found.read()).unwrap_or_default();
+        let (counted, opened) = match found.read().clone() {
+            Some((bytes, opened)) => (Some(bytes), opened),
+            None => (None, Vec::new()),
+        };
         let size = match counted {
             Some(bytes) => format::byte_count(bytes),
-            None if item.is_dir => tr!("no-size").to_string(),
-            None => format::byte_count(item.size),
+            None if items.iter().any(|item| item.is_dir) => tr!("no-size").to_string(),
+            None => format::byte_count(items.iter().map(|item| item.size).sum()),
         };
-        // Finder's preview shows the kind that fits beside the size: «Texto sin formato - 5 bytes».
-        let kind_size = tr!("kind-and-size", kind = "", size = size.clone());
-        let room = width - bk::menu::measure_text(&kind_size, SUBHEADLINE.size as f32);
+        let kind = match &items[..] {
+            // Finder's preview shows the kind that fits beside the size: «Texto sin formato - 5 bytes».
+            [item] => {
+                let kind_size = tr!("kind-and-size", kind = "", size = size.clone());
+                finder_kind(
+                    item,
+                    width - bk::menu::measure_text(&kind_size, SUBHEADLINE.size as f32),
+                )
+            }
+            _ => {
+                let folders = items.iter().filter(|item| item.is_dir).count();
+                let documents = items.len() - folders;
+                [
+                    (documents > 0).then(|| tr!("documents-count", count = documents)),
+                    (folders > 0).then(|| tr!("folders-count", count = folders)),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(", ")
+            }
+        };
+        let name = match &items[..] {
+            [item] => item.display.clone(),
+            _ => tr!("items-count", count = items.len()).to_string(),
+        };
         // Finder's picture box gives up height in a short pane, down to 192 pt (at 578, 378 and 298 pt).
         let picture = (self.viewport - 148.0).clamp(192.0, self.tallest);
+        let image = match &items[..] {
+            [item] => match picture_file.as_ref() {
+                // shortcut: a square frame centres square pictures only; size it from the picture's own
+                // ratio when wide or tall pictures show it.
+                Some(bytes) => Image::data(bytes.clone())
+                    .frame(width.min(picture), width.min(picture))
+                    .into_element(),
+                None => text_preview(item, (width, picture))
+                    .unwrap_or_else(|| item_image(item, width.min(picture)).into_element()),
+            },
+            _ => stack(items, width.min(picture)),
+        };
+        let created = paths
+            .iter()
+            .filter_map(|path| fs::metadata(path).ok()?.created().ok())
+            .collect();
+        let modified = items.iter().filter_map(|item| item.modified).collect();
+        let measure = |text: &str| bk::menu::measure_text(text, SUBHEADLINE.size as f32);
+        let dates = |title: &'static str, times: Vec<SystemTime>| {
+            let span = times.iter().min().zip(times.iter().max());
+            let text = span.map(|(&first, &last)| match items.len() {
+                1 => {
+                    let room = width - measure(title) - INFO_GAP;
+                    let medium = format::date_modified(first);
+                    match measure(&medium) + FIELD_INSET <= room {
+                        true => medium,
+                        false => format::date_short(first),
+                    }
+                }
+                _ => format::date_range(first, last),
+            });
+            (title, text)
+        };
         let below = |top: f32, bottom: f32| Gaps::new(top, 0.0, bottom, 0.0);
         VStack::new()
             .width(Size::px(width + 2.0 * PREVIEW_INSET))
@@ -1305,7 +1401,7 @@ impl Component for Preview {
                     .width(Size::fill())
                     .height(Size::px(picture))
                     .center()
-                    .child(item_image(item, width.min(picture))),
+                    .child(image),
             )
             .child(
                 rect()
@@ -1313,7 +1409,12 @@ impl Component for Preview {
                     .height(Size::px(48.0))
                     .main_align(Alignment::End)
                     .padding(below(0.0, 2.0))
-                    .child(Text::new(item.display.clone()).font(TITLE_3).line_limit(2)),
+                    .child(
+                        Text::new(name)
+                            .font(TITLE_3)
+                            .line_limit(2)
+                            .text_overflow(TextOverflow::Ellipsis),
+                    ),
             )
             .child(
                 rect()
@@ -1321,17 +1422,17 @@ impl Component for Preview {
                     .height(Size::px(24.0))
                     .padding(below(2.0, 0.0))
                     .child(
-                        Text::new(tr!(
-                            "kind-and-size",
-                            kind = finder_kind(item, room),
-                            size = size
-                        ))
-                        .font(SUBHEADLINE)
-                        .line_limit(1)
-                        .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
+                        Text::new(tr!("kind-and-size", kind = kind, size = size))
+                            .font(SUBHEADLINE)
+                            .line_limit(1)
+                            .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
                     ),
             )
-            .child(information(item, opened, width))
+            .child(information([
+                dates(tr!("preview-created"), created),
+                dates(tr!("preview-modified"), modified),
+                dates(tr!("preview-last-opened"), opened),
+            ]))
             .child(
                 rect()
                     .width(Size::fill())
@@ -1340,18 +1441,133 @@ impl Component for Preview {
                     .padding(below(0.0, 5.0))
                     .child(Text::new(tr!("tags")).font(CALLOUT).bold(true)),
             )
-            .child(TokenField::new(tokens, tr!("info-add-tags")).width(Size::fill()))
+            .child(
+                // Finder's tag field is a borderless strip in the content's colour (the window background
+                // is the role nearest it), its placeholder faint.
+                TokenField::new(tokens, tr!("info-add-tags"))
+                    .width(Size::fill())
+                    .style(|style| TokenFieldStyle {
+                        height: TAG_FIELD_HEIGHT,
+                        background: StateValue::new(ShapeStyle::Role(Role::WindowBackground)),
+                        placeholder: StateValue::new(ShapeStyle::Role(Role::TertiaryLabel)),
+                        border: None,
+                        shadows: Vec::new(),
+                        ..style
+                    }),
+            )
     }
 }
 
-// «Información», then Created, Modified and Last opened: each title on the left and its date on the
-// right, written as wide as the title leaves room for, a hairline between rows.
-fn information(item: &Item, opened: Option<SystemTime>, width: f32) -> Element {
-    let created = fs::metadata(&item.path)
+/// The tags every one of `paths` carries, in the first one's order.
+fn common_tags(paths: &[PathBuf]) -> Vec<String> {
+    let mut tagged = paths.iter().map(|path| tags::tags(path));
+    let first = tagged.next().unwrap_or_default();
+    let rest: Vec<Vec<String>> = tagged.collect();
+    first
+        .into_iter()
+        .filter(|tag| rest.iter().all(|other| other.contains(tag)))
+        .collect()
+}
+
+/// An item's `own` tags after the shared field went from `before` to `chosen`: removed tags go, added ones join.
+fn merged_tags(own: &[String], before: &[String], chosen: &[String]) -> Vec<String> {
+    let kept = own
+        .iter()
+        .filter(|tag| chosen.contains(tag) || !before.contains(tag));
+    let added = chosen.iter().filter(|tag| !own.contains(tag));
+    kept.chain(added).cloned().collect()
+}
+
+// Finder's picture of several items: the last three fanned, the newest upright in front (measured
+// with three; the tilts are read from the capture).
+fn stack(items: &[Item], side: f32) -> Element {
+    const TILTS: [f32; 3] = [-6.0, 5.0, 0.0];
+    let shown = &items[items.len().saturating_sub(TILTS.len())..];
+    let tilts = &TILTS[TILTS.len() - shown.len()..];
+    rect()
+        .width(Size::px(side))
+        .height(Size::px(side))
+        .children(
+            shown
+                .iter()
+                .zip(tilts)
+                .enumerate()
+                .map(|(depth, (item, &tilt))| {
+                    rect()
+                        .position(Position::new_absolute())
+                        // A tilted picture would paint over the upright one; each takes its place in the stack.
+                        .layer(Layer::Relative(depth as i16))
+                        .width(Size::px(side))
+                        .height(Size::px(side))
+                        .center()
+                        .rotate(tilt)
+                        .child(item_image(item, side * STACKED))
+                        .into_element()
+                }),
+        )
+        .into_element()
+}
+
+// Finder previews a picture itself, fitted to the box, not its thumbnail.
+// shortcut: pictures are told by their extension and read whole; read the MIME type and cap the size when large
+// files show the cost.
+fn picture_bytes(item: &Item) -> Option<Vec<u8>> {
+    const PICTURES: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+    let extension = item.path.extension()?.to_str()?.to_ascii_lowercase();
+    PICTURES
+        .contains(&extension.as_str())
+        .then(|| fs::read(&item.path).ok())
+        .flatten()
+}
+
+// Finder previews a plain text file as its text in a dark box, in an 11 pt monospaced face.
+// shortcut: plain text is guessed from the first 2 KB, and only that much shows, unscrolled and with no
+// border; read the MIME type and add a scroller when longer files matter.
+fn text_preview(item: &Item, (width, height): (f32, f32)) -> Option<Element> {
+    let mut head = [0; 2048];
+    let read = fs::File::open(&item.path)
+        .and_then(|mut file| file.read(&mut head))
         .ok()
-        .and_then(|data| data.created().ok());
-    let row = |title: &'static str, when: SystemTime| {
-        let room = width - bk::menu::measure_text(title, SUBHEADLINE.size as f32) - INFO_GAP;
+        .filter(|&read| read > 0 && !item.is_dir)?;
+    let text = match std::str::from_utf8(&head[..read]) {
+        Ok(text) => text,
+        Err(error) if error.error_len().is_none() => {
+            std::str::from_utf8(&head[..error.valid_up_to()]).ok()?
+        }
+        Err(_) => return None,
+    };
+    // Markup, RTF and PDF start so; Finder renders those, so they keep their picture.
+    if text.contains('\0') || text.starts_with(['<', '{', '%']) {
+        return None;
+    }
+    let font = Font {
+        size: 11,
+        line_height: 14,
+        line_pitch: 14,
+        ..MONO
+    };
+    Some(
+        rect()
+            .width(Size::px(width))
+            .height(Size::px(height))
+            .padding(Gaps::new(
+                TEXT_INSET.0,
+                TEXT_INSET.1,
+                TEXT_INSET.1,
+                TEXT_INSET.1,
+            ))
+            .corner_radius(TEXT_CORNER)
+            .overflow(Overflow::Clip)
+            .background_style(ShapeStyle::Role(Role::WindowBackground))
+            .child(Text::new(text.to_owned()).font(font))
+            .into_element(),
+    )
+}
+
+// «Información», then Created, Modified and Last opened with a date: each title on the left and its
+// value on the right, a hairline between rows.
+fn information(rows: [(&'static str, Option<String>); 3]) -> Element {
+    let row = |title: &'static str, value: String| {
         HStack::new()
             .width(Size::fill())
             .height(Size::px(INFO_ROW_HEIGHT))
@@ -1364,20 +1580,12 @@ fn information(item: &Item, opened: Option<SystemTime>, width: f32) -> Element {
                         .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
                 ),
             )
-            .child(
-                Text::new(format::date_in(when, room))
-                    .font(SUBHEADLINE)
-                    .line_limit(1),
-            )
+            .child(Text::new(value).font(SUBHEADLINE).line_limit(1))
             .into_element()
     };
-    let rows = [
-        (tr!("preview-created"), created),
-        (tr!("preview-modified"), item.modified),
-        (tr!("preview-last-opened"), opened),
-    ]
-    .into_iter()
-    .filter_map(|(title, when)| when.map(|when| row(title, when)));
+    let shown = rows
+        .into_iter()
+        .filter_map(|(title, value)| value.map(|value| row(title, value)));
     let mut list = VStack::new()
         .width(Size::fill())
         .spacing(0.0)
@@ -1389,7 +1597,7 @@ fn information(item: &Item, opened: Option<SystemTime>, width: f32) -> Element {
                     .bold(true),
             ),
         );
-    for (index, row) in rows.enumerate() {
+    for (index, row) in shown.enumerate() {
         list = list.maybe_child((index > 0).then(Divider::new)).child(row);
     }
     list.into_element()
@@ -1412,7 +1620,7 @@ fn column_view(items: &[Item], column_path: State<Vec<usize>>, listing: Listing)
                     ScrollView::new()
                         .expanded()
                         .child(preview(
-                            &item,
+                            std::slice::from_ref(&item),
                             (PREVIEW_SIZE, COLUMN_PICTURE),
                             f32::INFINITY,
                         ))
@@ -1620,6 +1828,20 @@ mod tests {
         let relisted = listed(&root, listing);
         assert_eq!(column_path_to(&relisted, &chosen, listing), vec![1, row]);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_shared_tag_field_adds_and_removes_on_every_item_and_keeps_their_own() {
+        let tags = |list: &[&str]| list.iter().map(|tag| tag.to_string()).collect::<Vec<_>>();
+        let (before, chosen) = (tags(&["Rojo"]), tags(&["Azul"]));
+        assert_eq!(
+            merged_tags(&tags(&["Rojo", "Verde"]), &before, &chosen),
+            tags(&["Verde", "Azul"])
+        );
+        assert_eq!(
+            merged_tags(&tags(&["Azul"]), &before, &chosen),
+            tags(&["Azul"])
+        );
     }
 
     fn place(abilities: Abilities) -> MenuPlace {
