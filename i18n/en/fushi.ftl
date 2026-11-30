@@ -432,6 +432,7 @@ paste-items-exactly = { $count ->
    *[other] Paste { $count } Items Exactly
 }
 open-in-new-window = Open in New Window
+remove-from-sidebar = Remove from Sidebar
 compress-items = { $count ->
     [0] Compress
     [one] Compress “{ $name }”

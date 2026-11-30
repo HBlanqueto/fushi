@@ -175,6 +175,22 @@ impl Preferences {
         }
     }
 
+    /// The setting of `shows(kind)`, as Settings ▸ Sidebar saves its box.
+    pub fn sidebar_key(kind: PlaceKind) -> &'static str {
+        match kind {
+            PlaceKind::Applications => "sidebar_applications",
+            PlaceKind::Desktop => "sidebar_desktop",
+            PlaceKind::Documents => "sidebar_documents",
+            PlaceKind::Downloads => "sidebar_downloads",
+            PlaceKind::Movies => "sidebar_movies",
+            PlaceKind::Music => "sidebar_music",
+            PlaceKind::Pictures => "sidebar_pictures",
+            PlaceKind::Home => "sidebar_home",
+            PlaceKind::Computer => "sidebar_computer",
+            PlaceKind::Trash => "sidebar_trash",
+        }
+    }
+
     /// A volume row of the sidebar's Locations: mounts UDisks2 does not manage are servers (sshfs, NFS, SMB), ejectable
     /// disks are external ones, the others internal disks; the startup disk is the Computer place's row.
     pub fn shows_volume(&self, volume: &Volume) -> bool {
@@ -1188,11 +1204,11 @@ fn sidebar_pane() -> VStack {
     let item = |label: Cow<'static, str>, symbol: Symbol, key, default| {
         checkbox(label, key, default).symbol(symbol).into_element()
     };
-    let place = |kind: PlaceKind, key, default| {
+    let place = |kind: PlaceKind, default| {
         item(
             kind.title().into(),
             sidebar::place_symbol(kind),
-            key,
+            Preferences::sidebar_key(kind),
             default,
         )
     };
@@ -1231,25 +1247,13 @@ fn sidebar_pane() -> VStack {
         group(
             Some(tr!("favorites")),
             vec![
-                place(
-                    PlaceKind::Applications,
-                    "sidebar_applications",
-                    d.sidebar_applications,
-                ),
-                place(PlaceKind::Desktop, "sidebar_desktop", d.sidebar_desktop),
-                place(
-                    PlaceKind::Documents,
-                    "sidebar_documents",
-                    d.sidebar_documents,
-                ),
-                place(
-                    PlaceKind::Downloads,
-                    "sidebar_downloads",
-                    d.sidebar_downloads,
-                ),
-                place(PlaceKind::Movies, "sidebar_movies", d.sidebar_movies),
-                place(PlaceKind::Music, "sidebar_music", d.sidebar_music),
-                place(PlaceKind::Pictures, "sidebar_pictures", d.sidebar_pictures),
+                place(PlaceKind::Applications, d.sidebar_applications),
+                place(PlaceKind::Desktop, d.sidebar_desktop),
+                place(PlaceKind::Documents, d.sidebar_documents),
+                place(PlaceKind::Downloads, d.sidebar_downloads),
+                place(PlaceKind::Movies, d.sidebar_movies),
+                place(PlaceKind::Music, d.sidebar_music),
+                place(PlaceKind::Pictures, d.sidebar_pictures),
             ],
             32.0,
         ),
@@ -1263,14 +1267,14 @@ fn sidebar_pane() -> VStack {
                 item(
                     platform::display_name(&window::home()).into(),
                     Symbol::House,
-                    "sidebar_home",
+                    Preferences::sidebar_key(PlaceKind::Home),
                     d.sidebar_home,
                 ),
                 off(computer.into(), Symbol::DesktopComputer, false).into_element(),
                 item(
                     tr!("hard-disks").into(),
                     Symbol::InternalDrive,
-                    "sidebar_computer",
+                    Preferences::sidebar_key(PlaceKind::Computer),
                     d.sidebar_computer,
                 ),
                 item(
@@ -1291,7 +1295,7 @@ fn sidebar_pane() -> VStack {
                 item(
                     tr!("trash").into(),
                     Symbol::Trash,
-                    "sidebar_trash",
+                    Preferences::sidebar_key(PlaceKind::Trash),
                     d.sidebar_trash,
                 ),
             ],

@@ -1,14 +1,19 @@
+use std::io;
 use std::path::{Path, PathBuf};
 
+use bk::app::set_default;
+use bk::menu::MenuItem;
 use bk::prelude::*;
 use bk::sidebar::SidebarSection;
 use torin::prelude::Gaps;
 
+use crate::ID;
 use crate::localize::tr;
 use crate::location::Location;
+use crate::menus::{OPEN_IN_NEW_TAB, REMOVE_FROM_SIDEBAR, bare};
 use crate::places::{Place, PlaceKind};
 use crate::platform;
-use crate::settings::Preferences;
+use crate::settings::{Preferences, TagSidebar};
 
 const FAVORITES: [PlaceKind; 7] = [
     PlaceKind::Applications,
@@ -65,6 +70,7 @@ pub fn sidebar(
     place: State<Location>,
     volumes: &[platform::Volume],
     on_eject: Callback<platform::Volume, ()>,
+    on_menu: Callback<(String, Location), ()>,
 ) -> Sidebar {
     let shown = |kinds: &[PlaceKind]| -> Vec<Place> {
         kinds
@@ -73,11 +79,16 @@ pub fn sidebar(
             .filter_map(|&kind| places.iter().find(|place| place.kind == kind).cloned())
             .collect()
     };
+    let menu = |row: SidebarItem, location: Location, removable: bool| {
+        with_menu(row, location, removable, on_menu.clone())
+    };
     let favorites = shown(&FAVORITES).into_iter().map(|entry| {
-        SidebarItem::new(place_name(places, &entry.path))
+        let location = Location::Local(entry.path.clone());
+        let row = SidebarItem::new(place_name(places, &entry.path))
             .symbol(place_symbol(entry.kind))
-            .tag(place, Location::Local(entry.path))
-            .style(finder_glyph)
+            .tag(place, location.clone())
+            .style(finder_glyph);
+        menu(row, location, true)
     });
     let tags_expanded = use_state(|| false);
     let mounted: Vec<(platform::Volume, PathBuf)> = volumes
@@ -92,10 +103,14 @@ pub fn sidebar(
             (false, true) => Symbol::ExternalDrive,
             (false, false) => Symbol::InternalDrive,
         };
+        let location = Location::Local(path);
         let row = SidebarItem::new(volume.name.clone())
             .symbol(symbol)
-            .tag(place, Location::Local(path))
+            .tag(place, location.clone())
             .style(gray_symbol);
+        // shortcut: Settings ▸ Sidebar hides volumes by kind, so one volume cannot be removed; enable it when the
+        // settings keep hidden volumes by id.
+        let row = menu(row, location, false);
         match volume.ejectable {
             true => row.on_eject(move |_| on_eject.call(volume.clone())),
             false => row,
@@ -105,8 +120,12 @@ pub fn sidebar(
         .sidebar_tags()
         .into_iter()
         .map(|tag| {
-            let row =
-                SidebarItem::new(tag.name.clone()).tag(place, Location::Tag(tag.name.clone()));
+            let location = Location::Tag(tag.name.clone());
+            let row = menu(
+                SidebarItem::new(tag.name.clone()).tag(place, location.clone()),
+                location,
+                true,
+            );
             match tag.color {
                 Some(color) => {
                     let rgba = color.rgba();
@@ -123,7 +142,14 @@ pub fn sidebar(
     let (before_trash, trash) = shown(&LOCATIONS)
         .into_iter()
         .partition::<Vec<_>, _>(|entry| entry.kind != PlaceKind::Trash);
-    let row = |entry: Place| location(place_name(places, &entry.path), entry, place);
+    let row = |entry: Place| {
+        let location = Location::Local(entry.path.clone());
+        menu(
+            gray_row(place_name(places, &entry.path), entry, place),
+            location,
+            true,
+        )
+    };
     let locations = before_trash
         .into_iter()
         .map(row)
@@ -133,7 +159,7 @@ pub fn sidebar(
     Sidebar::new()
         .traffic_lights(true)
         .maybe_child(preferences.sidebar_recents.then(|| {
-            SidebarItem::new(tr!("recents"))
+            let row = SidebarItem::new(tr!("recents"))
                 .symbol(Symbol::Clock)
                 .style(finder_glyph)
                 .tag(place, Location::Recent)
@@ -142,7 +168,8 @@ pub fn sidebar(
                     0.0,
                     SidebarSectionStyle::tengen().margin_bottom,
                     0.0,
-                ))
+                ));
+            menu(row, Location::Recent, true)
         }))
         .child(SidebarSection::new(tr!("favorites")).children(favorites))
         .child(SidebarSection::new(tr!("locations")).children(locations))
@@ -153,8 +180,44 @@ pub fn sidebar(
         }))
 }
 
+// Finder's menu of a sidebar row (docs/finder-behavior/context-menus.md, "Sidebar item"), without the Dock's item.
+fn with_menu(
+    row: SidebarItem,
+    location: Location,
+    removable: bool,
+    on_menu: Callback<(String, Location), ()>,
+) -> SidebarItem {
+    let menu = bare(vec![
+        OPEN_IN_NEW_TAB.item(true),
+        MenuItem::Separator,
+        REMOVE_FROM_SIDEBAR.item(removable),
+    ]);
+    row.context_menu(menu, move |id: String| on_menu.call((id, location.clone())))
+}
+
+/// Remove from Sidebar: unticks the row's box in Settings ▸ Sidebar, or never shows its tag there.
+pub fn remove(places: &[Place], preferences: &Preferences, location: &Location) -> io::Result<()> {
+    match location {
+        Location::Recent => set_default(ID, "sidebar_recents", &false),
+        Location::Tag(name) => {
+            let mut tags = preferences.tags.clone();
+            tags.iter_mut()
+                .filter(|tag| tag.name == *name)
+                .for_each(|tag| tag.sidebar = TagSidebar::Never);
+            set_default(ID, "tags", &tags)
+        }
+        _ => match places
+            .iter()
+            .find(|place| location.as_local() == Some(place.path.as_path()))
+        {
+            Some(place) => set_default(ID, Preferences::sidebar_key(place.kind), &false),
+            None => Ok(()),
+        },
+    }
+}
+
 // Finder tints the Favorites symbols with the accent and leaves the Locations ones gray.
-fn location(name: String, entry: Place, place: State<Location>) -> SidebarItem {
+fn gray_row(name: String, entry: Place, place: State<Location>) -> SidebarItem {
     SidebarItem::new(name)
         .symbol(place_symbol(entry.kind))
         .tag(place, Location::Local(entry.path))

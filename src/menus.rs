@@ -167,6 +167,30 @@ pub const CONNECT_TO_SERVER: Action =
 pub const SHOW_PROGRESS_WINDOW: Action =
     Action::new("show-progress-window", || tr!("show-progress-window"));
 
+// Finder's context menus show no shortcuts. shortcut: the kit's popover menus draw ⌥ alternates as plain
+// items, so they stay out until BK shows them only while ⌥ is held.
+pub fn bare(menu: Vec<MenuItem>) -> Vec<MenuItem> {
+    menu.into_iter()
+        .filter(|item| {
+            !matches!(
+                item,
+                MenuItem::Action {
+                    alternate: true,
+                    ..
+                }
+            )
+        })
+        .map(|mut item| {
+            match &mut item {
+                MenuItem::Action { shortcut, .. } => *shortcut = None,
+                MenuItem::Submenu { items, .. } => *items = bare(std::mem::take(items)),
+                _ => {}
+            }
+            item
+        })
+        .collect()
+}
+
 pub fn labeled(mut item: MenuItem, title: impl Into<Cow<'static, str>>) -> MenuItem {
     if let MenuItem::Action { label, .. } = &mut item {
         *label = title.into();
@@ -256,6 +280,10 @@ pub const ENCLOSING_FOLDER_NEW_WINDOW: Action = Action::new("enclosing-folder-ne
 /// Finder's Open in New Window, the Option alternate of the folder menu's first item (docs/finder-behavior/context-menus.md).
 pub const OPEN_IN_NEW_WINDOW: Action =
     Action::new("open-in-new-window", || tr!("open-in-new-window"));
+
+/// Finder's Remove from Sidebar, in a sidebar row's menu (docs/finder-behavior/context-menus.md).
+pub const REMOVE_FROM_SIDEBAR: Action =
+    Action::new("remove-from-sidebar", || tr!("remove-from-sidebar"));
 
 /// Finder's Show Package Contents, in the item menu of a bundle (docs/finder-behavior/context-menus.md).
 pub const SHOW_PACKAGE_CONTENTS: Action =

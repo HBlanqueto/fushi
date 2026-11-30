@@ -29,7 +29,7 @@ use crate::menus::{
     OPEN_IN_NEW_TAB, OPEN_IN_NEW_WINDOW, OPEN_WITH, PASTE_EXACTLY, QUICK_LOOK, RENAME,
     SHOW_INSPECTOR, SHOW_ORIGINAL, SHOW_PACKAGE_CONTENTS, SHOW_VIEW_OPTIONS, SLIDESHOW,
     SNAP_TO_GRID, SORT_BY_CREATED, SORT_BY_KIND, SORT_BY_MODIFIED, SORT_BY_NAME, SORT_BY_NONE,
-    SORT_BY_SIZE, SORT_BY_TAGS, USE_GROUPS, alternate, labeled, sort_items, tag_dots,
+    SORT_BY_SIZE, SORT_BY_TAGS, USE_GROUPS, alternate, bare, labeled, sort_items, tag_dots,
 };
 use crate::ops::Rename;
 use crate::{format, icons, platform};
@@ -893,30 +893,6 @@ fn sort_checked(icons: bool, free: bool, place: MenuPlace) -> Vec<MenuItem> {
                 _ => false,
             };
             item.with_check(CheckState::Checkbox(on))
-        })
-        .collect()
-}
-
-// Finder's context menus show no shortcuts. shortcut: the kit's popover menus draw ⌥ alternates as plain
-// items, so they stay out until BK shows them only while ⌥ is held.
-fn bare(menu: Vec<MenuItem>) -> Vec<MenuItem> {
-    menu.into_iter()
-        .filter(|item| {
-            !matches!(
-                item,
-                MenuItem::Action {
-                    alternate: true,
-                    ..
-                }
-            )
-        })
-        .map(|mut item| {
-            match &mut item {
-                MenuItem::Action { shortcut, .. } => *shortcut = None,
-                MenuItem::Submenu { items, .. } => *items = bare(std::mem::take(items)),
-                _ => {}
-            }
-            item
         })
         .collect()
 }

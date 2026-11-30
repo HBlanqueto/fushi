@@ -67,7 +67,7 @@ static LAUNCH_ARGUMENT_SHOWN: AtomicBool = AtomicBool::new(false);
 /// window per folder for a second `fushi`, FileManager1 and Open in New Window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Open {
-    pub folder: PathBuf,
+    pub folder: Location,
     pub select: Vec<PathBuf>,
 }
 
@@ -97,7 +97,7 @@ impl Component for FinderWindow {
             let first = !FIRST_WINDOW_OPENED.swap(true, Ordering::Relaxed);
             opened
                 .as_ref()
-                .map(|open| Location::Local(open.folder.clone()))
+                .map(|open| open.folder.clone())
                 .or_else(|| {
                     launch_argument()
                         .filter(|path| first && path.is_dir())
@@ -688,11 +688,12 @@ impl Component for FinderWindow {
                 rows.into_iter().partition(|index| folder(index).is_some());
             let tabbed = preferences.peek().open_folders_in_tabs;
             for path in folders.iter().filter_map(folder) {
-                open_folder(&row_opener, path, tabbed);
+                open_folder(&row_opener, Location::Local(path), tabbed);
             }
             open_rows(rest);
         };
         let menu_quick_look = toggle_quick_look.clone();
+        let place_opener = open_window.clone();
         let handle = std::rc::Rc::new(move |id: &str| {
             let (mut history, mut mode, mut selection) = (history, mode, selection);
             let (mut sidebar_shown, mut path_bar_shown, mut status_bar_shown) =
@@ -967,7 +968,7 @@ impl Component for FinderWindow {
                     let current = files.current();
                     if let Some(parent) = current.parent().filter(|_| current.is_dir()) {
                         open_window.open_value(Open {
-                            folder: parent.to_path_buf(),
+                            folder: Location::Local(parent.to_path_buf()),
                             select: vec![current.clone()],
                         });
                         dismiss.dismiss();
@@ -977,7 +978,7 @@ impl Component for FinderWindow {
                     let current = files.current();
                     if let Some(parent) = current.parent().filter(|_| current.is_dir()) {
                         open_window.open_value(Open {
-                            folder: parent.to_path_buf(),
+                            folder: Location::Local(parent.to_path_buf()),
                             select: vec![current.clone()],
                         });
                     }
@@ -1364,6 +1365,18 @@ impl Component for FinderWindow {
             place,
             &volumes.read(),
             Callback::new(move |volume| files.eject(volume, false)),
+            {
+                let (places, open_window) = (places.clone(), place_opener.clone());
+                Callback::new(move |(id, location): (String, Location)| {
+                    if id == OPEN_IN_NEW_TAB.id {
+                        open_folder(&open_window, location, true);
+                    } else if id == REMOVE_FROM_SIDEBAR.id
+                        && let Err(error) = sidebar::remove(&places, &preferences.peek(), &location)
+                    {
+                        files.notice(tr!("operation-failed"), error.to_string());
+                    }
+                })
+            },
         );
 
         // The item menu's Open With lists the clicked item's apps at once; the menu's ids index the same list.
@@ -1879,7 +1892,7 @@ fn recent_item(path: &Path) -> Option<Item> {
 }
 
 /// Opens `folder` in a tab of this window or in a window of its own.
-fn open_folder(open_window: &OpenWindowAction, folder: PathBuf, tabbed: bool) {
+fn open_folder(open_window: &OpenWindowAction, folder: Location, tabbed: bool) {
     let open = Open {
         folder,
         select: Vec::new(),
@@ -2592,7 +2605,7 @@ impl Files {
                     match opens(&folder) {
                         true => self.select_in(folder, Vec::new()),
                         false => open_window.open_value(Open {
-                            folder,
+                            folder: Location::Local(folder),
                             select: Vec::new(),
                         }),
                     }
@@ -2612,7 +2625,10 @@ impl Files {
                 for (folder, select) in folders {
                     match select.len() == 1 && opens(&select[0]) {
                         true => self.select_in(folder, select),
-                        false => open_window.open_value(Open { folder, select }),
+                        false => open_window.open_value(Open {
+                            folder: Location::Local(folder),
+                            select,
+                        }),
                     }
                 }
             }
@@ -2835,7 +2851,7 @@ impl Files {
     fn open_in_windows(self, open_window: &OpenWindowAction, tabbed: bool) {
         for path in self.selected() {
             match path.is_dir() {
-                true => open_folder(open_window, path, tabbed),
+                true => open_folder(open_window, Location::Local(path), tabbed),
                 false => platform::open(&path),
             }
         }
