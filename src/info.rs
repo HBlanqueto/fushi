@@ -302,6 +302,9 @@ impl Component for InfoWindow {
                 name = platform::display_name(&current.read())
             ))
         });
+        // The item as the window's document gives the title bar its icon, as Finder's (get-info.md, "Window").
+        let document = use_document(|_| Ok(()));
+        use_side_effect(move || document.set_url(Some(current.read().clone())));
         let measured = use_published(None, {
             let path = path.clone();
             move |publisher| {
