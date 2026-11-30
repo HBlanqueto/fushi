@@ -46,14 +46,56 @@ pub fn places(home: &Path) -> Vec<Place> {
 
 /// The PNG of the icon Finder shows for `path`, `size` pixels square: its thumbnail once QuickLook has
 /// made one, as Finder's icon preview, else the artwork for that size, scaled with AppKit's own filter.
+/// A symlink shows its kind's artwork with the alias arrow, as Finder's.
 pub fn icon(path: &Path, size: u32) -> Option<Vec<u8>> {
-    if let Some(png) = thumbnail(path, size) {
+    let scale = *bk::prelude::Platform::get()
+        .current_window()
+        .scale_factor
+        .read();
+    if !path.is_symlink()
+        && f64::from(size) >= thumbnail_minimum(path) * scale
+        && let Some(png) = thumbnail(path, size)
+    {
         return Some(png);
     }
     square_png(
         &NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path.to_str()?)),
         size,
     )
+}
+
+// shortcut: the QLThumbnailMinimumDimension of macOS 27.2's own QuickLook extensions
+// (/System/Library/ExtensionKit/Extensions/*ThumbnailExtension.appex; PDF's QLThumbnailMinimumSize in
+// /System/Library/QuickLook/PDF.qlgenerator), below which Finder draws the kind's artwork; a third-party
+// extension's own minimum is not read, read the extensions' Info.plist if one must be.
+const THUMBNAIL_MINIMUMS: [(&str, f64); 10] = [
+    ("public.image", 0.0),
+    ("public.audiovisual-content", 0.0),
+    ("public.plain-text", 33.0),
+    ("public.rtf", 33.0),
+    ("com.apple.rtfd", 33.0),
+    ("com.apple.property-list", 33.0),
+    ("public.xml", 33.0),
+    ("public.json", 33.0),
+    ("org.oasis-open.opendocument.text", 33.0),
+    ("public.font", 33.0),
+];
+const THUMBNAIL_MINIMUM: f64 = 17.0;
+
+// The smallest size in points at which Finder shows the thumbnail of `path`, by the extension that makes it.
+#[allow(deprecated)]
+fn thumbnail_minimum(path: &Path) -> f64 {
+    let workspace = NSWorkspace::sharedWorkspace();
+    let Some(kind) = path
+        .to_str()
+        .and_then(|path| workspace.typeOfFile_error(&NSString::from_str(path)).ok())
+    else {
+        return THUMBNAIL_MINIMUM;
+    };
+    THUMBNAIL_MINIMUMS
+        .iter()
+        .find(|(conformed, _)| workspace.type_conformsToType(&kind, &NSString::from_str(conformed)))
+        .map_or(THUMBNAIL_MINIMUM, |(_, minimum)| *minimum)
 }
 
 // `image` drawn `size` pixels square, fitted inside with its proportions kept.
@@ -852,6 +894,26 @@ mod tests {
         assert!(has_custom_icon(&folder));
         set_custom_icon(&folder, None).unwrap();
         assert!(!has_custom_icon(&folder));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_thumbnail_starts_at_its_quicklook_extensions_minimum() {
+        let folder = std::env::temp_dir().join(format!("fushi-minimum-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, minimum) in [
+            ("a.txt", 33.0),
+            ("a.sh", 33.0),
+            ("a.json", 33.0),
+            ("a.jpg", 0.0),
+            ("a.svg", 0.0),
+            ("a.mov", 0.0),
+            ("a.pdf", 17.0),
+            ("a.html", 17.0),
+        ] {
+            std::fs::write(folder.join(name), b"").unwrap();
+            assert_eq!(thumbnail_minimum(&folder.join(name)), minimum, "{name}");
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

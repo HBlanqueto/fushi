@@ -214,6 +214,8 @@ Source: AX frames after each slider change. Finder AppleScript has no grid spaci
 
 [icon-view-no-preview.png](../reference/finder-behavior/icon-view-no-preview.png). On: images show their content and text files show a page thumbnail. Off: every file shows its generic type icon (TXT, RTF, PDF, JPG, PNG, ZIP, BIN). Folders and the app do not change. The grid does not change.
 
+On, a thumbnail shows only from the size its QuickLook extension declares as `QLThumbnailMinimumDimension`, in points, and the type icon shows below it, in every view: TextThumbnailExtension and FontThumbnailExtension 33, the Office, Web, Calendar, Contacts and Clippings extensions 17, PDF 17 (`QLThumbnailMinimumSize` of `/System/Library/QuickLook/PDF.qlgenerator`), Image and Audiovisual none (macOS 27.2, `/System/Library/ExtensionKit/Extensions/*ThumbnailExtension.appex/Contents/Info.plist`). QuickLook itself makes a thumbnail at any size. So the list and column views' 16 pt icons of text, CSV and PDF files are type icons with the folded corner, and pictures show their content. A symlink shows its kind's icon with the alias arrow at the bottom left, never its target's thumbnail. Measured on a scratch folder at 16, 64 and 104 pt (2026-11-30).
+
 ## Label wrapping and truncation
 
 Default 104 pt icons, 12 pt text ([icon-view-default-inactive.png](../reference/finder-behavior/icon-view-default-inactive.png); full names from AX).
