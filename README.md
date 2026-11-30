@@ -101,3 +101,7 @@ Fushi builds only with this patch.
   behind each Finder feature, and the files Fushi ships.
 - [`docs/barrierkit-gaps.md`](docs/barrierkit-gaps.md): what Finder needs from
   BK.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
