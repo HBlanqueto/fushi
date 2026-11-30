@@ -44,6 +44,8 @@ pub fn toolbar(
         .title(title)
         .with_sidebar(true)
         .toolbar_removing(ToolbarDefaultItemKind::SidebarToggle)
+        // Finder's browser toolbar: its context menu changes the display mode, kept across launches.
+        .toolbar_id("browser")
         // Finder's Back/Forward leaves last for the «»» menu, as a disabled "Back/Forward" row.
         .toolbar(
             ToolbarItem::new(
@@ -108,6 +110,7 @@ pub fn toolbar(
                     })
                     .child(group_menu(grouped, on_action.clone())),
             )
+            .label(tr!("group"))
             .menu_form(
                 vec![MenuItem::submenu(tr!("group-by"), group_items(grouped))],
                 on_action.clone(),
