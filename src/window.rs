@@ -2237,6 +2237,11 @@ fn step_title(undo: bool, step: &Step) -> String {
     }
 }
 
+/// Compress's archive name, as Finder's: «uno.txt.zip», then «uno 2.txt.zip»; «Archivo.zip», then «Archivo 2.zip».
+fn archive_name(name: &str, whole: bool, n: u32) -> String {
+    format!("{}.zip", ops::renamed(name, whole, n, ops::numbered))
+}
+
 fn copy_stem(stem: &str, n: u32) -> String {
     let template = tr!("copy-name", name = "\0", number = 1);
     tr!(
@@ -3094,6 +3099,8 @@ impl Files {
                 .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
             _ => tr!("archive-name").to_owned(),
         };
+        // «Archivo» and a folder's name have no extension to keep; a file's does, so its number goes before it.
+        let whole = selected.len() > 1 || first.is_dir();
         let (folder, first_name) = (self.current(), platform::display_name(first));
         let title = tr!(
             "compressing-items",
@@ -3105,7 +3112,7 @@ impl Files {
             job.set_total(selected.iter().map(|path| info::measure(path).0).sum());
             let made = ops::create_free(
                 &folder,
-                |n| ops::renamed(&format!("{name}.zip"), false, n, ops::numbered),
+                |n| archive_name(&name, whole, n),
                 |archive| crate::zip::compress(&selected, archive, &|bytes| job.advance(bytes)),
             );
             let (changes, error) = match made {
@@ -3586,6 +3593,14 @@ fn recent_folder_items(folders: &[PathBuf]) -> Vec<MenuItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_name_numbers_before_the_items_extension() {
+        assert_eq!(archive_name("uno.txt", false, 1), "uno.txt.zip");
+        assert_eq!(archive_name("uno.txt", false, 2), "uno 2.txt.zip");
+        assert_eq!(archive_name("Archivo", true, 2), "Archivo 2.zip");
+        assert_eq!(archive_name("Fotos.v2", true, 3), "Fotos.v2 3.zip");
+    }
 
     #[test]
     fn original_stem_drops_a_copy_name_in_either_language() {
