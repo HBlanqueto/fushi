@@ -36,7 +36,8 @@ command that must act on the right pane.
 2. The other pane keeps only its history, selection and listing
    (`other_history`, `other_selection`, `other_items` in `window.rs`). It
    lists its folder with the look that folder was left in
-   (`folder_views_v2`).
+   (`folder_views_v2`), or with Settings ▸ View's `view_defaults` when the
+   folder has none.
 3. When the other pane becomes active (a click in it, Control-1 or
    Control-2), the two trade places: the live state takes the other pane's
    folder and history, and the other pane takes the live one's. Each keeps its
