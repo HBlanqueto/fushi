@@ -4,10 +4,10 @@ use std::fs;
 use std::mem::MaybeUninit;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use bk::app::{
-    COPY, CUT, PASTE, Publisher, use_defaults, use_dismiss_window, use_menu_action, use_published,
+    COPY, CUT, PASTE, Publisher, use_app_storage, use_defaults, use_dismiss_window,
+    use_menu_action, use_published,
 };
 use bk::drag::DragPayload;
 use bk::main_menu::{use_menu_enabled, use_menu_label};
@@ -35,6 +35,31 @@ const PREVIEW_ICON: f32 = 128.0;
 const APP_ICON: f32 = 16.0;
 // More Info's labels are longer than General's; Finder widens their column.
 const MORE_INFO_LABEL_WIDTH: f32 = 100.0;
+
+/// Which sections Info windows open with: a toggle holds for the windows opened after it, across launches, as
+/// Finder's `FXInfoPanesExpanded` (get-info.md, "Expanded state").
+#[derive(Clone, Copy)]
+struct Panes {
+    general: State<bool>,
+    more_info: State<bool>,
+    name: State<bool>,
+    comments: State<bool>,
+    open_with: State<bool>,
+    preview: State<bool>,
+    sharing: State<bool>,
+}
+
+fn use_panes() -> Panes {
+    Panes {
+        general: use_app_storage("info_general", true),
+        more_info: use_app_storage("info_more_info", false),
+        name: use_app_storage("info_name", false),
+        comments: use_app_storage("info_comments", false),
+        open_with: use_app_storage("info_open_with", false),
+        preview: use_app_storage("info_preview", true),
+        sharing: use_app_storage("info_sharing", false),
+    }
+}
 
 /// The value an Info window opens with: one window per item, as Finder's ⌘I (docs/finder-behavior/get-info.md).
 #[derive(Clone, Debug, PartialEq)]
@@ -243,16 +268,12 @@ fn row_in(label_width: f32, label: &'static str, value: String) -> impl IntoElem
         )
 }
 
-/// Get Info's More Info rows for `path`: when an app last opened it, and a picture's pixel size.
-fn more_info(path: &Path, last_opened: Option<SystemTime>) -> Vec<(&'static str, String)> {
-    let last_opened =
-        last_opened.map(|time| (tr!("info-last-opened"), format::date_absolute(time)));
-    let dimensions = fs::read(path)
+/// A picture's pixel size, read off the UI thread for More Info.
+fn dimensions(path: &Path) -> Option<(u32, u32)> {
+    fs::read(path)
         .ok()
         .filter(|_| path.is_file())
         .and_then(|bytes| bk::symbol::pixel_size(&bytes))
-        .map(|(width, height)| (tr!("info-dimensions"), format!("{width} × {height}")));
-    last_opened.into_iter().chain(dimensions).collect()
 }
 
 /// Get Info's Preview section: a text file's text, a picture, a thumbnail, else the 128 pt icon (get-info.md).
@@ -295,6 +316,7 @@ impl Component for InfoWindow {
         let current = use_state(|| self.0.clone());
         let path = current.read().clone();
         let name = platform::display_name(&path);
+        let panes = use_panes();
         let controls = WindowControls::get();
         use_side_effect(move || {
             controls.set_title(tr!(
@@ -401,12 +423,16 @@ impl Component for InfoWindow {
                 false => rename_to(typed),
             }
         };
+        // More Info: Spotlight and the date's words answer on the UI thread (a worker formatting the date never
+        // reported back); only a picture is read off it.
+        let last_opened = use_hook({
+            let path = path.clone();
+            move || platform::last_opened(&path).map(format::date_absolute)
+        });
         let more = use_published(None, {
             let path = path.clone();
             move |publisher| {
-                // Spotlight answers on the UI thread; a picture is read off it.
-                let last_opened = platform::last_opened(&path);
-                std::thread::spawn(move || publisher.send(Some(more_info(&path, last_opened))));
+                std::thread::spawn(move || publisher.send(Some(dimensions(&path))));
             }
         });
         // Open with: the default app, then the others by name, as Finder's pop-up (get-info.md).
@@ -602,38 +628,51 @@ impl Component for InfoWindow {
                     .child(Divider::new())
                     .child(
                         DisclosureGroup::new(tr!("info-general"))
-                            .expanded(true)
+                            .is_expanded(panes.general)
                             .child(general),
                     )
                     .child(Divider::new())
                     .child(
-                        DisclosureGroup::new(tr!("info-more-info")).child(
-                            match more.read().as_ref() {
+                        DisclosureGroup::new(tr!("info-more-info"))
+                            .is_expanded(panes.more_info)
+                            .child(match *more.read() {
                                 None => Text::new(tr!("info-fetching"))
                                     .font(SUBHEADLINE)
                                     .into_element(),
-                                Some(rows) => VStack::new()
+                                // Finder writes «--» (IN_B4) where it knows nothing.
+                                Some(None) if last_opened.is_none() => {
+                                    Text::new("--").font(SUBHEADLINE).into_element()
+                                }
+                                Some(size) => VStack::new()
                                     .spacing(2.0)
                                     .cross_align(Alignment::Start)
-                                    .children(rows.iter().map(|(label, value)| {
-                                        row_in(MORE_INFO_LABEL_WIDTH, label, value.clone())
-                                            .into_element()
+                                    .maybe_child(last_opened.clone().map(|date| {
+                                        row_in(MORE_INFO_LABEL_WIDTH, tr!("info-last-opened"), date)
+                                    }))
+                                    .maybe_child(size.map(|(width, height)| {
+                                        row_in(
+                                            MORE_INFO_LABEL_WIDTH,
+                                            tr!("info-dimensions"),
+                                            format!("{width} × {height}"),
+                                        )
                                     }))
                                     .into_element(),
-                            },
-                        ),
+                            }),
                     )
                     .child(Divider::new())
                     .child(
-                        DisclosureGroup::new(tr!("info-name-extension")).child(
-                            TextField::new(name_text, "")
-                                .width(Size::fill())
-                                .on_submit(Callback::new(submit)),
-                        ),
+                        DisclosureGroup::new(tr!("info-name-extension"))
+                            .is_expanded(panes.name)
+                            .child(
+                                TextField::new(name_text, "")
+                                    .width(Size::fill())
+                                    .on_submit(Callback::new(submit)),
+                            ),
                     )
                     .child(Divider::new())
                     .child(
                         DisclosureGroup::new(tr!("info-comments"))
+                            .is_expanded(panes.comments)
                             .child(TextField::new(comment, "").width(Size::fill())),
                     )
                     .child(Divider::new())
@@ -665,6 +704,7 @@ impl Component for InfoWindow {
                             .separator()
                             .item(tr!("open-with-other"));
                         DisclosureGroup::new(tr!("info-open-with"))
+                            .is_expanded(panes.open_with)
                             .child(
                                 VStack::new()
                                     .width(Size::fill())
@@ -685,12 +725,13 @@ impl Component for InfoWindow {
                     .maybe_child(document.then(|| Divider::new().into_element()))
                     .child(
                         DisclosureGroup::new(tr!("info-preview"))
-                            .expanded(true)
+                            .is_expanded(panes.preview)
                             .child(preview(&path)),
                     )
                     .child(Divider::new())
                     .child(
                         DisclosureGroup::new(tr!("info-sharing"))
+                            .is_expanded(panes.sharing)
                             .child(Text::new(summary).font(SUBHEADLINE))
                             .child(VStack::new().width(Size::fill()).spacing(6.0).children(
                                 accounts.into_iter().zip(chosen).zip(ACCOUNT_SYMBOLS).map(
@@ -854,6 +895,7 @@ impl Component for SummaryWindow {
 
     fn render(&self) -> impl IntoElement {
         let paths = self.0.clone();
+        let panes = use_panes();
         let controls = WindowControls::get();
         use_hook(move || controls.set_title(tr!("info-title-several")));
         let measured = use_published(None, {
@@ -961,12 +1003,13 @@ impl Component for SummaryWindow {
                 .child(Divider::new())
                 .child(
                     DisclosureGroup::new(tr!("info-general"))
-                        .expanded(true)
+                        .is_expanded(panes.general)
                         .child(general),
                 )
                 .child(Divider::new())
                 .child(
                     DisclosureGroup::new(tr!("info-name-extension"))
+                        .is_expanded(panes.name)
                         .child(Text::new(tr!("items-count", count = count))),
                 ),
         )
