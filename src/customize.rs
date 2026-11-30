@@ -23,7 +23,9 @@ const DOT_PITCH: f32 = 34.0;
 const GRID_HEIGHT: f32 = 426.0;
 const BUTTON_WIDTH: f32 = 147.0;
 const MORE: f32 = 28.0;
-const MORE_PLUS: f32 = 20.0;
+const MORE_PLUS: f32 = 17.0;
+// The disc's ink: white at this alpha in Dark lifts Finder's popover from 50 to 85 (capture 02).
+const MORE_DISC: f32 = 0.17;
 // Between a chosen emoji and «Emojis» on Finder's button (capture 03).
 const EMOJI_GAP: f32 = 9.0;
 // The «+» menu's ids: a tag's name after this prefix, else an action the window performs.
@@ -175,12 +177,18 @@ impl Component for CustomizeFolder {
             Symbol::Plus,
             more_items(&self.plain_tags, &folder_tags.read()),
         )
-        // Finder's: a gray disc as big as a dot, with a light plus (folder-customization.md capture 02).
+        // Finder's: a gray disc as big as a dot, with a plus in the label color (folder-customization.md capture 02).
+        // shortcut: Light mirrors Dark's measured disc in black; measure it once Finder can be captured in Light.
         .style(|style| MenuButtonStyle {
             height: MORE,
             icon_size: MORE_PLUS,
             shape: Shape::Capsule,
-            icon_only_background: StateValue::new(ShapeStyle::Role(Role::SystemFill)),
+            icon_only_background: StateValue::new(ShapeStyle::Color(
+                match bk::theme::resolved().scheme.is_dark() {
+                    true => Rgba::rgba8(255, 255, 255, MORE_DISC),
+                    false => Rgba::rgba8(0, 0, 0, MORE_DISC),
+                },
+            )),
             chevron: StateValue::new(ShapeStyle::Role(Role::Label)),
             ..style
         })
