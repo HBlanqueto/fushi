@@ -403,13 +403,13 @@ fn quick_actions(items: &[Item], on_action: Callback<String, ()>) -> Element {
         .into_element()
 }
 
-/// The longest of `kinds` that fits `width`, else the shortest, as Finder shortens a Kind cell.
+/// The longest of `kinds` that fits `width`, else the shortest cut in the middle, as Finder shortens a Kind cell.
 fn fitting_kind(kinds: Vec<String>, width: f32, measure: impl Fn(&str) -> f32) -> String {
     let shortest = kinds.last().cloned().unwrap_or_default();
     kinds
         .into_iter()
         .find(|kind| measure(kind) <= width)
-        .unwrap_or(shortest)
+        .unwrap_or_else(|| bk::menu::truncate_middle(&shortest, width, &measure))
 }
 
 // Finder's Kind at its default width: the system's kind, or one of Finder's shorter forms
@@ -1106,6 +1106,8 @@ fn list_view(
                 )
         })
         .truncation_mode(NAME, TruncationMode::Middle)
+        // Finder's Name column narrows with the window down to 192 pt, then the list scrolls sideways.
+        .column_min_width(NAME, 192.0)
         .prefers_default_focus(true)
         .sort_order(sort_order)
         .selection(selection)
@@ -1985,7 +1987,8 @@ mod tests {
         let width = |kind: &str| kind.chars().count() as f32;
         assert_eq!(fitting_kind(kinds(), 30.0, width), "Plain Text Document");
         assert_eq!(fitting_kind(kinds(), 12.0, width), "Plain Text");
-        assert_eq!(fitting_kind(kinds(), 2.0, width), "Text");
+        assert_eq!(fitting_kind(kinds(), 4.0, width), "Text");
+        assert_eq!(fitting_kind(kinds(), 3.0, width), "T…t");
     }
 
     #[test]
