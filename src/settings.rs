@@ -121,6 +121,7 @@ pub struct Preferences {
     pub folders_on_top: bool,
     pub search_scope: usize,
     pub open_folders_in_tabs: bool,
+    pub split_view: bool,
 }
 
 // Finder's defaults on a new account (docs/finder-window.md and Finder Settings).
@@ -153,6 +154,7 @@ impl Default for Preferences {
             folders_on_top: false,
             search_scope: THIS_COMPUTER,
             open_folders_in_tabs: true,
+            split_view: false,
         }
     }
 }
@@ -446,6 +448,20 @@ impl Component for General {
                     .cross_align(Alignment::Start)
                     .child(unavailable(tr!("suggest-file-names"), true))
                     .child(row(39.0, 21.0, hint(tr!("suggest-file-names-hint"), 281.0))),
+            ))
+            .child(row(24.0, 30.0, heading(tr!("linux-extras"))))
+            .child(row(
+                57.0,
+                30.0,
+                VStack::new()
+                    .spacing(1.0)
+                    .cross_align(Alignment::Start)
+                    .child(checkbox(
+                        tr!("enable-split-view"),
+                        "split_view",
+                        defaults.split_view,
+                    ))
+                    .child(row(39.0, 21.0, hint(tr!("enable-split-view-hint"), 281.0))),
             ))
     }
 }

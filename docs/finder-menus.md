@@ -529,3 +529,28 @@ Menu bar title x=430, width 59. Open menu frame: x=425, y=31, 360×93 pt.
 | 1 | Help search field | (untitled) |  | view | Custom view with the Help search field, 40 pt tall. |
 | 2 | Mac User Guide | Manual de uso de la Mac | ⌘? | action |  |
 | 3 | Tips for Your Mac | Consejos para tu Mac |  | action |  |
+
+## Linux extras
+
+Items Finder does not have, which Fushi adds only while the setting that turns
+the extra on is on (AGENTS.md, owner rule 7). With every extra off, the menus
+are the ones above.
+
+### Split View
+
+Setting: Settings ▸ General ▸ Linux Extras ▸ «Habilitar vista dividida», off
+by default. Both items go in View (§4), after Hide Status Bar and its own
+separator. How the view works: [split-view.md](split-view.md).
+
+| # | English | es-419 | Shortcut | Kind | Notes |
+|---|---|---|---|---|---|
+| 1 | Show Split View / Hide Split View | Mostrar vista dividida / Ocultar vista dividida | F3 | action | Title follows whether the split shows. |
+| 2 | Pane | Panel |  | submenu | Enabled while the split shows. |
+| 2.1 | Copy to Other Pane | Copiar al otro panel | ⌃⇧C | action |  |
+| 2.2 | Move to Other Pane | Mover al otro panel | ⌃⇧M | action |  |
+| 2.3 | Open in Other Pane | Abrir en el otro panel |  | action |  |
+| 2.4 | — |  |  | separator |  |
+| 2.5 | Focus Left Pane | Enfocar panel izquierdo | ⌃1 | action |  |
+| 2.6 | Focus Right Pane | Enfocar panel derecho | ⌃2 | action |  |
+| 2.7 | — |  |  | separator |  |
+| 2.8 | Sync Other Pane | Sincronizar el otro panel | ⌃⇧S | action |  |

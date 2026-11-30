@@ -12,12 +12,15 @@ use bk::app::{
     COPY, MAIN_WINDOW, OpenWindowAction, PASTE, Publisher, REDO, SELECT_ALL, UNDO, use_defaults,
     use_dismiss_window, use_menu_action, use_open_window, use_published,
 };
-use bk::main_menu::{use_menu_checked, use_menu_enabled, use_menu_label, use_submenu_items};
+use bk::main_menu::{
+    use_menu_checked, use_menu_enabled, use_menu_hidden, use_menu_label, use_submenu_items,
+};
 use bk::menu::{MenuIcon, MenuItem};
 use bk::pasteboard::Pasteboard;
 use bk::prelude::*;
 use bk::views::feedback::Alert;
 use bk::views::navigation::History;
+use bk::views::split_panes::SplitPanes;
 use bk::views::table::SortOrder;
 
 use crate::batch_rename;
@@ -33,6 +36,7 @@ use crate::platform::{App, Show, ShowRequest, trash};
 use crate::progress::{self, Job, PROGRESS_ID, Progress};
 use crate::quick_look;
 use crate::settings::Preferences;
+use crate::split::{self, Focus, PaneId, Split};
 use crate::tags;
 use crate::views::ViewMode;
 use crate::{ID, bars, icons, panels, platform, sidebar, toolbar, views};
@@ -129,6 +133,23 @@ impl Component for FinderWindow {
         let search_presented = use_state(|| false);
         let icon_size = use_state(|| CollectionViewStyle::tengen().icon_size);
         let revision = use_state(|| 0u64);
+        // Split View, a Linux extra (docs/split-view.md): the window's state is the active pane's; the other pane keeps
+        // its folder, selection and look here, and the two trade places when the other one becomes active.
+        let split_view = use_app_storage("split", Split::default());
+        let focus = use_state(Focus::default);
+        let other_history = use_state(|| {
+            let right = split_view.peek().right.clone();
+            History::new(
+                right
+                    .filter(|right| right.as_local().is_some_and(Path::is_dir))
+                    .unwrap_or_else(|| start.clone()),
+            )
+        });
+        let other_selection = use_state(Vec::<usize>::new);
+        let other_reveal = use_state(Vec::<PathBuf>::new);
+        let other_sort = use_state(|| None::<SortOrder>);
+        let other_column_path = use_state(Vec::<usize>::new);
+        let other_expanded = use_state(HashSet::<PathBuf>::new);
         let (recents, recents_request) = use_worker(Vec::new(), |()| platform::recents());
         let (tagged, tagged_request) = use_worker(
             (String::new(), Vec::new()),
@@ -288,6 +309,40 @@ impl Component for FinderWindow {
             "folder_positions_v2",
             location::migrated(old_folder_positions.peek().clone()),
         );
+        // The other pane lists its folder with the look that folder was left in.
+        let other_view = use_memo(move || {
+            let folder = other_history.read().current().clone();
+            folder_views.read().get(&folder).copied()
+        });
+        let other_items = use_memo(move || {
+            revision.read();
+            let folder = other_history.read().current().clone();
+            let mut items = folder
+                .as_local()
+                .and_then(|path| folder::list(path, *show_hidden.read()).ok())
+                .unwrap_or_default();
+            views::sort(
+                &mut items,
+                other_view.read().and_then(|view| view.sort_order()),
+            );
+            items
+        });
+        use_side_effect(move || {
+            let listed = other_items.read();
+            let wanted = other_reveal.peek().clone();
+            if !wanted.is_empty() {
+                let (mut selection, mut reveal) = (other_selection, other_reveal);
+                selection.set(
+                    listed
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, item)| wanted.contains(&item.path))
+                        .map(|(index, _)| index)
+                        .collect(),
+                );
+                reveal.set(Vec::new());
+            }
+        });
         use_side_effect(move || {
             let folder = history.read().current().clone();
             if let Some(view) = folder_views.peek().get(&folder).copied() {
@@ -380,6 +435,43 @@ impl Component for FinderWindow {
             }),
             preferences,
         };
+        // The panes trade places: the window's state takes the other pane's folder and selection and gives it its own.
+        let trade = move || {
+            let selected = |listed: &[Item], chosen: &[usize]| -> Vec<PathBuf> {
+                chosen
+                    .iter()
+                    .filter_map(|&index| listed.get(index).map(|item| item.path.clone()))
+                    .collect()
+            };
+            let live_paths = selected(&items.peek(), &selection.peek());
+            let other_paths = selected(&other_items.peek(), &other_selection.peek());
+            let (mut live, mut other) = (history, other_history);
+            let (here, there) = (live.peek().clone(), other.peek().clone());
+            live.set(there);
+            other.set(here);
+            let (mut reveal, mut other_reveal) = (files.reveal, other_reveal);
+            reveal.set(Some(Reveal {
+                paths: other_paths,
+                kept: None,
+            }));
+            other_reveal.set(live_paths);
+        };
+        let activate = move |pane: PaneId| {
+            let mut focus = focus;
+            if focus.write().focus(pane, split_view.peek().shown) {
+                trade();
+            }
+        };
+        use_side_effect(move || {
+            let right = match focus.read().active {
+                PaneId::A => other_history.read().current().clone(),
+                PaneId::B => history.read().current().clone(),
+            };
+            if split_view.peek().right.as_ref() != Some(&right) {
+                let mut split_view = split_view;
+                split_view.write().right = Some(right);
+            }
+        });
         // Finder shows at once what other apps change: the folders on screen are watched and listed again.
         let on_screen = use_memo(move || {
             let mut folders: Vec<PathBuf> = history
@@ -614,6 +706,38 @@ impl Component for FinderWindow {
             };
             let place = |kind| sidebar::place_of(&menu_places, kind);
             match id {
+                _ if id == SPLIT_VIEW.id => {
+                    if preferences.peek().split_view {
+                        let (mut split_view, mut focus) = (split_view, focus);
+                        let swaps = split_view.write().toggled(&mut focus.write());
+                        if swaps {
+                            trade();
+                        }
+                    }
+                }
+                _ if id == PANEL_FOCUS_LEFT.id => activate(PaneId::A),
+                _ if id == PANEL_FOCUS_RIGHT.id => activate(PaneId::B),
+                _ if id == PANEL_COPY.id || id == PANEL_MOVE.id => {
+                    let other = other_history
+                        .peek()
+                        .current()
+                        .as_local()
+                        .map(Path::to_path_buf);
+                    if let Some(folder) = other {
+                        files.transfer_to(files.selected(), folder, id == PANEL_MOVE.id);
+                    }
+                }
+                _ if id == PANEL_OPEN.id => {
+                    if let Some(folder) = files.selected().into_iter().find(|path| path.is_dir()) {
+                        let mut other = other_history;
+                        other.write().push(Location::Local(folder));
+                    }
+                }
+                _ if id == PANEL_SYNC.id => {
+                    let here = history.peek().current().clone();
+                    let mut other = other_history;
+                    other.write().push(here);
+                }
                 _ if id == AS_ICONS.id => mode.set(ViewMode::Icons),
                 _ if id == AS_LIST.id => mode.set(ViewMode::List),
                 _ if id == AS_COLUMNS.id => mode.set(ViewMode::Columns),
@@ -1049,6 +1173,30 @@ impl Component for FinderWindow {
             trash_folder.as_deref().is_some_and(trash::has_items),
         );
         use_menu_enabled(COPY.id, has_selection);
+        // Split View is a Linux extra: its View entries exist only while Settings ▸ General turns it on.
+        let split_enabled = preferences.read().split_view;
+        let split_shown = split_enabled && split_view.read().shown;
+        use_menu_hidden(SPLIT_VIEW.id, !split_enabled);
+        use_menu_hidden(PANEL, !split_enabled);
+        use_menu_label(
+            SPLIT_VIEW.id,
+            match split_shown {
+                true => tr!("hide-split-view"),
+                false => tr!("show-split-view"),
+            },
+        );
+        use_menu_enabled(PANEL, split_shown);
+        let other_folder = other_history
+            .read()
+            .current()
+            .as_local()
+            .is_some_and(Path::is_dir);
+        use_menu_enabled(PANEL_COPY.id, split_shown && has_selection && other_folder);
+        use_menu_enabled(PANEL_MOVE.id, split_shown && writable && other_folder);
+        use_menu_enabled(
+            PANEL_OPEN.id,
+            split_shown && selected.iter().any(|item| item.is_dir),
+        );
         // A dot reads "Remove Tag" once every selected item has its tag (N160.1), else "Add" (TG5).
         files.revision.read();
         let selected_paths: Vec<PathBuf> = selected.iter().map(|item| item.path.clone()).collect();
@@ -1303,6 +1451,122 @@ impl Component for FinderWindow {
         };
 
         let preview_pane = views::preview_pane(&items.read(), selection, on_action.clone());
+        // Finder's path and status bars float over the views, which scroll behind them.
+        let live_pane = rect()
+            .width(Size::fill())
+            .height(Size::fill())
+            .child(content)
+            .safe_area_bar(
+                VerticalEdge::Bottom,
+                VStack::new()
+                    .maybe_child(
+                        path_bar_shown
+                            .read()
+                            .then(|| bars::path_bar(&location, history)),
+                    )
+                    .maybe_child(status_bar_shown.read().then(|| {
+                        bars::status_bar(
+                            &current,
+                            items.read().len(),
+                            (*mode.read() == ViewMode::Icons).then_some(icon_size),
+                        )
+                    })),
+            );
+        let panes = match split_shown {
+            false => live_pane.into_element(),
+            true => {
+                let active = focus.read().active;
+                let other = match active {
+                    PaneId::A => PaneId::B,
+                    PaneId::B => PaneId::A,
+                };
+                // The mockup marks the active pane with an accent line under the toolbar.
+                let live = rect()
+                    .width(Size::fill())
+                    .height(Size::fill())
+                    .child(live_pane)
+                    .safe_area_bar(
+                        VerticalEdge::Top,
+                        rect()
+                            .width(Size::fill())
+                            .height(Size::px(2.0))
+                            .background_style(ShapeStyle::Accent),
+                    )
+                    .into_element();
+                let folder = other_history.read().current().clone();
+                let path = folder.as_local().map(Path::to_path_buf).unwrap_or_default();
+                let view = other_view.read().unwrap_or_else(|| {
+                    views::FolderView::new(
+                        *mode.read(),
+                        (*sort_order.read(), *arrangement.read()),
+                        *icon_size.read(),
+                        *grouped.read(),
+                        *snaps_to_grid.read(),
+                    )
+                });
+                let parked = rect()
+                    .width(Size::fill())
+                    .height(Size::fill())
+                    .on_press(move |_| activate(other))
+                    .child(views::content(
+                        view.mode,
+                        &other_items.read(),
+                        other_selection,
+                        move |_| activate(other),
+                        Callback::new(move |_: String| activate(other)),
+                        None,
+                        Callback::new(move |_: usize| activate(other)),
+                        view.icon_size,
+                        other_sort,
+                        other_column_path,
+                        *show_hidden.read(),
+                        (&path, other_expanded, (0.0, 0.0)),
+                        view.grouped,
+                        Callback::new(|_: Vec<usize>| Vec::new()),
+                        Callback::new(move |(sources, folder)| files.drop_into(sources, folder)),
+                        None,
+                        views::MenuPlace {
+                            abilities: views::Abilities::FOLDER,
+                            pasteable: 0,
+                            sort: None,
+                            snaps: false,
+                        },
+                    ))
+                    // The pane that is not active dims its bars, as Finder's inactive window does.
+                    .safe_area_bar(
+                        VerticalEdge::Bottom,
+                        VStack::new()
+                            .opacity(0.6)
+                            .maybe_child(
+                                path_bar_shown
+                                    .read()
+                                    .then(|| bars::path_bar(&folder, other_history)),
+                            )
+                            .maybe_child(
+                                status_bar_shown.read().then(|| {
+                                    bars::status_bar(&path, other_items.read().len(), None)
+                                }),
+                            ),
+                    )
+                    .into_element();
+                let (left, right) = match active {
+                    PaneId::A => (live, parked),
+                    PaneId::B => (parked, live),
+                };
+                let ratio = split::clamped(split_view.read().ratio);
+                SplitPanes::new(tr!("split-view"), Direction::Horizontal)
+                    .pane(left)
+                    .pane(right)
+                    .ratios(vec![ratio, 1.0 - ratio])
+                    .on_ratios(move |ratios: Vec<f32>| {
+                        if let Some(&left) = ratios.first() {
+                            let mut split_view = split_view;
+                            split_view.write().ratio = split::clamped(left);
+                        }
+                    })
+                    .into_element()
+            }
+        };
         // Finder's toolbar and bottom bars float over the views, which scroll behind them blurred.
         let detail = rect()
             .width(Size::fill())
@@ -1340,29 +1604,7 @@ impl Component for FinderWindow {
                         let mut content_size = content_size;
                         content_size.set_if_modified((event.area.width(), event.area.height()));
                     })
-                    // Finder's path and status bars float over the views, which scroll behind them.
-                    .child(
-                        rect()
-                            .width(Size::fill())
-                            .height(Size::fill())
-                            .child(content)
-                            .safe_area_bar(
-                                VerticalEdge::Bottom,
-                                VStack::new()
-                                    .maybe_child(
-                                        path_bar_shown
-                                            .read()
-                                            .then(|| bars::path_bar(&location, history)),
-                                    )
-                                    .maybe_child(status_bar_shown.read().then(|| {
-                                        bars::status_bar(
-                                            &current,
-                                            items.read().len(),
-                                            (*mode.read() == ViewMode::Icons).then_some(icon_size),
-                                        )
-                                    })),
-                            ),
-                    ),
+                    .child(panes),
             )
             .safe_area_bar(
                 VerticalEdge::Top,
@@ -2474,7 +2716,14 @@ impl Files {
         let Some(sources) = Pasteboard::general().paste::<Vec<PathBuf>>() else {
             return;
         };
-        let folder = self.current();
+        self.transfer_to(sources, self.current(), moving);
+    }
+
+    /// Copies or moves `sources` into `folder` as Paste does, with its conflict alert; one at a time per window.
+    fn transfer_to(self, sources: Vec<PathBuf>, folder: PathBuf, moving: bool) {
+        if sources.is_empty() || *self.pasting.peek() {
+            return;
+        }
         if let Some(source) = sources.iter().find(|source| ops::inside(&folder, source)) {
             return self.notice(
                 tr!("paste-into-itself", name = platform::display_name(source)),

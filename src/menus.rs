@@ -114,6 +114,23 @@ pub const TOGGLE_PATH_BAR: Action =
     Action::new("toggle-path-bar", || tr!("hide-path-bar")).shortcut(keys(OPTION_COMMAND, 'p'));
 pub const TOGGLE_STATUS_BAR: Action =
     Action::new("toggle-status-bar", || tr!("show-status-bar")).shortcut(keys(COMMAND, '/'));
+// Split View, a Linux extra off by default (docs/split-view.md); its keys are the mockup's Control ones, the kit's Super.
+const CONTROL: Modifiers = Modifiers::META;
+const CONTROL_SHIFT: Modifiers = Modifiers::META.union(Modifiers::SHIFT);
+pub const SPLIT_VIEW: Action = Action::new("split-view", || tr!("show-split-view"))
+    .shortcut(named(Modifiers::empty(), NamedKey::F3));
+pub const PANEL: &str = "panel";
+pub const PANEL_COPY: Action =
+    Action::new("panel-copy", || tr!("panel-copy")).shortcut(keys(CONTROL_SHIFT, 'c'));
+pub const PANEL_MOVE: Action =
+    Action::new("panel-move", || tr!("panel-move")).shortcut(keys(CONTROL_SHIFT, 'm'));
+pub const PANEL_OPEN: Action = Action::new("panel-open", || tr!("panel-open"));
+pub const PANEL_FOCUS_LEFT: Action =
+    Action::new("panel-focus-left", || tr!("panel-focus-left")).shortcut(keys(CONTROL, '1'));
+pub const PANEL_FOCUS_RIGHT: Action =
+    Action::new("panel-focus-right", || tr!("panel-focus-right")).shortcut(keys(CONTROL, '2'));
+pub const PANEL_SYNC: Action =
+    Action::new("panel-sync", || tr!("panel-sync")).shortcut(keys(CONTROL_SHIFT, 's'));
 pub const CUSTOMIZE_TOOLBAR: Action = Action::new("customize-toolbar", || tr!("customize-toolbar"));
 pub const SHOW_VIEW_OPTIONS: Action =
     Action::new("show-view-options", || tr!("show-view-options")).shortcut(keys(COMMAND, 'j'));
@@ -377,6 +394,22 @@ pub fn commands() -> Commands {
                 TOGGLE_TOOLBAR.item(true),
                 TOGGLE_PATH_BAR.item(true),
                 TOGGLE_STATUS_BAR.item(true),
+                separator(),
+                SPLIT_VIEW.item(true),
+                MenuItem::submenu(
+                    tr!("panel"),
+                    vec![
+                        PANEL_COPY.item(false),
+                        PANEL_MOVE.item(false),
+                        PANEL_OPEN.item(false),
+                        separator(),
+                        PANEL_FOCUS_LEFT.item(true),
+                        PANEL_FOCUS_RIGHT.item(true),
+                        separator(),
+                        PANEL_SYNC.item(true),
+                    ],
+                )
+                .with_id(PANEL),
                 separator(),
                 CUSTOMIZE_TOOLBAR.item(false),
                 separator(),

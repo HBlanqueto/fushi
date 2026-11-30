@@ -89,6 +89,8 @@ the title carries it (`Fix: sidebar loses its selection`). No trailer: no
      `docs/reference/`.
 7. **The app menu bar is identical to Finder's.** `docs/finder-menus.md` is
    the reference: same menus, items, order, separators and shortcuts.
+   The one exception is a Linux extra that is off by default and documented
+   in its "Linux extras" section: its items exist only while its setting is on.
 
 ## Code (permanent)
 
