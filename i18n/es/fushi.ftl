@@ -503,8 +503,8 @@ tag-important = Importante
 favorite-tags-hint = Arrastra tus etiquetas favoritas al área que hay debajo para que estén disponibles y se puedan utilizar rápidamente en los menús de Fushi.
 favorite-tags = Etiquetas favoritas
 tint-folders = Teñir las carpetas según las etiquetas
-cds-dvds-ios = Discos CD, discos DVD y dispositivos iOS
-bonjour-computers = Computadoras Bonjour
+cds-dvds-ios = Discos CD, discos DVD y dispositivos
+bonjour-computers = Computadoras en la red
 show-all-extensions = Mostrar extensiones de los nombres de archivo
 # Settings ▸ Tags (Finder TG13, TG13.1, TG15, TG15.1, TG17; the + / − segments' accessibility names).
 delete-tag-question = { $count ->
