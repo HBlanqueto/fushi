@@ -12,8 +12,11 @@ time. The rules for every change are in [`AGENTS.md`](AGENTS.md).
 ## Status
 
 Fushi has Finder's window with its four views, sidebar, toolbar, path and
-status bars, menu bar, tabs and Settings; Get Info, Quick Look, file
-operations with undo and a progress window, tags, search, volumes and the
+status bars, menu bar, window tabs and Settings. It copies, pastes, moves,
+duplicates, renames (in place, or several items at once in the Rename window),
+compresses and trashes items, with undo and a progress window, and drags and
+drops them in icon and list views. It has Get Info, Quick Look, tags, search
+by name and contents, thumbnails as icons on Linux, volumes and the
 `org.freedesktop.FileManager1` service. The status of every Finder feature,
 row by row, is in the
 [feature catalogue](docs/finder-behavior/feature-catalogue.md).
