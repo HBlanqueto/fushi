@@ -536,6 +536,10 @@ quick-look-folder = { $size }, { $count ->
 quick-look-modified = Last modified { $date }
 quick-look-open-with = Open with { $app }
 quick-look-open-app = Open { $app }
+quick-look-back = Back
+quick-look-forward = Forward
+quick-look-index-sheet = Display Index Sheet
+quick-look-full-screen = Full Screen
 info-title-several = Multiple Item Info
 items-count = { $count ->
     [one] 1 item

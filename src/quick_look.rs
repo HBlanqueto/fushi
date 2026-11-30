@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use bk::app::{COPY, OpenWindowAction, Publisher, use_dismiss_window, use_published};
 use bk::buttons::MenuButton;
 use bk::pasteboard::Pasteboard;
+use bk::platform::WindowControls;
 use bk::prelude::*;
 use torin::prelude::Gaps;
 
@@ -122,9 +123,42 @@ impl Component for QuickLookPanel {
         let dismiss = use_dismiss_window();
         // QuickLook's thumbnails arrive off the UI thread.
         icons::use_icon_updates();
-        // Finder previews the item selected last first (Apple's Mac User Guide, Quick Look).
-        let item = items.read().last().and_then(|path| folder::item(path));
-        let open_label = use_memo(move || items.read().last().and_then(|path| open_label(path)));
+        // Finder previews the item selected last first (Apple's Mac User Guide, Quick Look); with several, the
+        // arrows and Back/Forward step through them, and the index sheet shows them all.
+        let (at, sheet, zoom) = (
+            use_state(|| usize::MAX),
+            use_state(|| false),
+            use_state(|| 1.0f32),
+        );
+        use_side_effect(move || {
+            let _ = items.read();
+            let (mut at, mut sheet) = (at, sheet);
+            at.set(usize::MAX);
+            sheet.set(false);
+        });
+        let count = items.read().len();
+        let index = (*at.read()).min(count.saturating_sub(1));
+        use_side_effect(move || {
+            let _ = at.read();
+            let mut zoom = zoom;
+            zoom.set(1.0);
+        });
+        let shown = items.read().get(index).cloned();
+        let item = shown.as_deref().and_then(folder::item);
+        let open_label = use_memo(move || {
+            let items = items.read();
+            items
+                .get((*at.read()).min(items.len().saturating_sub(1)))
+                .and_then(|path| open_label(path))
+        });
+        let go = move |by: isize| {
+            let mut at = at;
+            let next = index as isize + by;
+            if count > 1 && (0..count as isize).contains(&next) {
+                at.set(next as usize);
+            }
+        };
+        let controls = WindowControls::get();
         // Finder's 38 pt bar.
         let bar = Titlebar::new()
             .toolbar_style(WindowToolbarStyle::UnifiedCompact)
@@ -132,6 +166,45 @@ impl Component for QuickLookPanel {
                 item.as_ref()
                     .map_or_else(String::new, |item| item.display.clone()),
             );
+        // Back/Forward and the index sheet join the bar for several items; full screen is always there.
+        let bar = match count > 1 {
+            true => bar
+                .toolbar(ToolbarItem::new(
+                    ToolbarItemPlacement::Navigation,
+                    ToolGroup::new()
+                        .child(
+                            IconButton::new(Symbol::ChevronLeft, tr!("quick-look-back"))
+                                .disabled(index == 0 || *sheet.read())
+                                .on_press(move |_| go(-1)),
+                        )
+                        .child(
+                            IconButton::new(Symbol::ChevronRight, tr!("quick-look-forward"))
+                                .disabled(index + 1 >= count || *sheet.read())
+                                .on_press(move |_| go(1)),
+                        ),
+                ))
+                .toolbar(ToolbarItem::new(
+                    ToolbarItemPlacement::PrimaryAction,
+                    IconButton::new(Symbol::SquareGrid, tr!("quick-look-index-sheet")).on_press(
+                        move |_| {
+                            let mut sheet = sheet;
+                            sheet.toggle();
+                        },
+                    ),
+                )),
+            false => bar,
+        };
+        // In the index sheet Finder's bar keeps only Back/Forward and the sheet's button (quick-look.md).
+        let in_sheet = *sheet.read();
+        let item = item.filter(|_| !in_sheet);
+        let bar = match in_sheet {
+            true => bar,
+            false => bar.toolbar(ToolbarItem::new(
+                ToolbarItemPlacement::PrimaryAction,
+                IconButton::new(Symbol::Expand, tr!("quick-look-full-screen"))
+                    .on_press(move |_| controls.toggle_fullscreen()),
+            )),
+        };
         // Mail starts from an effect: the menu's callback may run outside the window's tasks.
         let sharing = use_state(|| None::<Vec<PathBuf>>);
         use_side_effect(move || {
@@ -172,18 +245,39 @@ impl Component for QuickLookPanel {
             }
             _ => bar,
         };
-        let (width, preview) = item.map_or((0.0, None), |item| {
-            let (width, preview) = preview(&item);
-            (width, Some(preview))
-        });
+        let (width, preview) = match *sheet.read() {
+            true => index_sheet(&items.read(), index, at, sheet),
+            false => item.map_or((0.0, None), |item| {
+                let (width, preview) = preview(&item, *zoom.read());
+                (width, Some(preview))
+            }),
+        };
         // The bar fills the window, so the panel takes its width from the preview.
         VStack::new()
             .width(Size::px(width))
             .a11y_focusable(true)
             .a11y_auto_focus(true)
             .on_key_down(move |event: Event<KeyboardEventData>| match &event.key {
+                Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp) if count > 1 => go(-1),
+                Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) if count > 1 => go(1),
                 Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp) => step(-1),
                 Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) => step(1),
+                // ⌘+ and ⌘− zoom a picture, as Finder's (the kit reads Command as Control).
+                Key::Character(typed)
+                    if event.modifiers.contains(Modifiers::CONTROL)
+                        && (typed == "+" || typed == "=") =>
+                {
+                    let mut zoom = zoom;
+                    let next = (*zoom.peek() * ZOOM_STEP).min(ZOOM_MAX);
+                    zoom.set(next);
+                }
+                Key::Character(typed)
+                    if event.modifiers.contains(Modifiers::CONTROL) && typed == "-" =>
+                {
+                    let mut zoom = zoom;
+                    let next = (*zoom.peek() / ZOOM_STEP).max(1.0);
+                    zoom.set(next);
+                }
                 Key::Named(NamedKey::Escape) => dismiss.dismiss(),
                 Key::Character(typed) if typed == " " => dismiss.dismiss(),
                 _ => {}
@@ -210,7 +304,7 @@ fn open_label(path: &Path) -> Option<String> {
         .map(|app| tr!("quick-look-open-with", app = app.name))
 }
 
-fn preview(item: &Item) -> (f32, Element) {
+fn preview(item: &Item, zoom: f32) -> (f32, Element) {
     let extension = item
         .path
         .extension()
@@ -227,11 +321,11 @@ fn preview(item: &Item) -> (f32, Element) {
         // One pixel a point, as Finder shows a picture, scaled down to fit.
         let scale = (PICTURE_MAX / width.max(height) as f32).min(1.0);
         let (width, height) = (width as f32 * scale, height as f32 * scale);
-        return framed(
-            Image::data(bytes).frame(width, height),
-            width.max(PICTURE_MIN_WIDTH),
-            height,
-        );
+        // Zoom grows the picture inside the panel, which keeps its size, and scrolls it.
+        let zoomed = ScrollView::new()
+            .expanded()
+            .child(Image::data(bytes).frame(width * zoom, height * zoom));
+        return framed(zoomed, width.max(PICTURE_MIN_WIDTH), height);
     }
     if let Some(text) = text(&item.path).filter(|_| !item.is_dir) {
         return framed(
@@ -264,6 +358,66 @@ fn framed(content: impl IntoElement, width: f32, height: f32) -> (f32, Element) 
         )
         .into_element();
     (width + 2.0 * INSET, element)
+}
+
+const ZOOM_STEP: f32 = 1.25;
+const ZOOM_MAX: f32 = 8.0;
+// docs/finder-behavior/quick-look.md "Several items": the index sheet's two columns of square previews.
+const SHEET_COLUMNS: usize = 2;
+const SHEET_CELL: f32 = 390.0;
+const SHEET_RING: f32 = 3.0;
+
+/// The index sheet: every item in two columns of square previews; a press shows that item.
+fn index_sheet(
+    items: &[PathBuf],
+    current: usize,
+    at: State<usize>,
+    sheet: State<bool>,
+) -> (f32, Option<Element>) {
+    let rows = items.chunks(SHEET_COLUMNS).enumerate().map(|(row, chunk)| {
+        HStack::new()
+            .spacing(SPACE_2)
+            .children(chunk.iter().enumerate().map(|(column, path)| {
+                let index = row * SHEET_COLUMNS + column;
+                let picture = icons::icon(path, SHEET_CELL - 2.0 * SPACE_3)
+                    .map_or_else(|| Image::system(Symbol::Document), Image::data)
+                    .size(SHEET_CELL - 2.0 * SPACE_3);
+                VStack::new()
+                    .width(Size::px(SHEET_CELL))
+                    .cross_align(Alignment::Center)
+                    .spacing(SPACE_1)
+                    .padding(SPACE_1)
+                    .corner_radius(SPACE_2)
+                    // Finder rings the item it showed last in the focus ring color.
+                    .maybe(index == current, |cell| {
+                        cell.border(
+                            Border::new()
+                                .width(SHEET_RING)
+                                .fill(bk::prelude::color(bk::theme::resolved().focus_ring)),
+                        )
+                    })
+                    .a11y_role(AccessibilityRole::Button)
+                    .a11y_alt(platform::display_name(path))
+                    .on_press(move |_| {
+                        let (mut at, mut sheet) = (at, sheet);
+                        at.set(index);
+                        sheet.set(false);
+                    })
+                    .child(picture)
+                    .child(Text::new(platform::display_name(path)).line_limit(1))
+                    .into_element()
+            }))
+            .into_element()
+    });
+    let width = SHEET_COLUMNS as f32 * SHEET_CELL + SPACE_2;
+    let (width, grid) = framed(
+        ScrollView::new()
+            .expanded()
+            .child(VStack::new().spacing(SPACE_2).children(rows)),
+        width,
+        THUMBNAIL,
+    );
+    (width, Some(grid))
 }
 
 /// A file read as UTF-8 text, as far as `TEXT_BYTES`; `None` for anything else.
