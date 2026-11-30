@@ -7,9 +7,13 @@ use torin::prelude::{Gaps, Position};
 
 use crate::localize::tr;
 use crate::location::Location;
-use crate::{folder, format, icons, platform};
+use crate::{folder, format, icons, menus, platform};
 
-pub fn path_bar(current: &Location, mut history: State<History<Location>>) -> Element {
+pub fn path_bar(
+    current: &Location,
+    mut history: State<History<Location>>,
+    on_menu: Callback<(String, Location), ()>,
+) -> Element {
     let ancestors: Vec<Location> = match current.as_local() {
         Some(path) => path
             .ancestors()
@@ -22,6 +26,7 @@ pub fn path_bar(current: &Location, mut history: State<History<Location>>) -> El
         None => vec![current.clone()],
     };
     let targets = ancestors.clone();
+    let (parts, menu_targets) = (ancestors.clone(), ancestors.clone());
     let style = finder_path_style(PathControlStyle::tengen());
     let control = ancestors
         .iter()
@@ -58,7 +63,20 @@ pub fn path_bar(current: &Location, mut history: State<History<Location>>) -> El
                             if let Some(path) = targets.get(index) {
                                 history.write().push(path.clone());
                             }
-                        }),
+                        })
+                        .context_menu(
+                            move |index: usize| {
+                                parts
+                                    .get(index)
+                                    .map(menus::path_item_menu)
+                                    .unwrap_or_default()
+                            },
+                            move |(index, id): (usize, String)| {
+                                if let Some(location) = menu_targets.get(index) {
+                                    on_menu.call((id, location.clone()));
+                                }
+                            },
+                        ),
                 ),
         )
         .into_element()

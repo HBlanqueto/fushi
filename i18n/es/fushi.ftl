@@ -430,6 +430,7 @@ paste-items-exactly = { $count ->
 }
 open-in-new-window = Abrir en una ventana nueva
 remove-from-sidebar = Eliminar de la barra lateral
+show-in-enclosing-folder = Mostrar en la carpeta contenedora
 compress-items = { $count ->
     [0] Comprimir
     [one] Comprimir “{ $name }”

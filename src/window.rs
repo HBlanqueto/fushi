@@ -1378,6 +1378,30 @@ impl Component for FinderWindow {
                 })
             },
         );
+        let path_menu = {
+            let open_window = place_opener.clone();
+            Callback::new(move |(id, location): (String, Location)| {
+                let path = location.as_local().map(Path::to_path_buf);
+                match path {
+                    _ if id == OPEN_IN_NEW_TAB.id => open_folder(&open_window, location, true),
+                    Some(path) if id == SHOW_IN_ENCLOSING_FOLDER.id => {
+                        if let Some(parent) = path.parent() {
+                            open_window.open_value(Open {
+                                folder: Location::Local(parent.to_path_buf()),
+                                select: vec![path.clone()],
+                            });
+                        }
+                    }
+                    Some(path) if id == GET_INFO.id => open_window.open_value(Info(path)),
+                    Some(path) if id == COPY_PATHNAME.id => {
+                        Pasteboard::general().copy(&path.to_string_lossy().into_owned());
+                        let mut revision = files.revision;
+                        *revision.write() += 1;
+                    }
+                    _ => {}
+                }
+            })
+        };
 
         // The item menu's Open With lists the clicked item's apps at once; the menu's ids index the same list.
         let open_with_menu = Callback::new(move |targets: Vec<usize>| {
@@ -1475,7 +1499,7 @@ impl Component for FinderWindow {
                     .maybe_child(
                         path_bar_shown
                             .read()
-                            .then(|| bars::path_bar(&location, history)),
+                            .then(|| bars::path_bar(&location, history, path_menu.clone())),
                     )
                     .maybe_child(status_bar_shown.read().then(|| {
                         bars::status_bar(
@@ -1517,6 +1541,7 @@ impl Component for FinderWindow {
                         *snaps_to_grid.read(),
                     )
                 });
+                let pane_menu = path_menu.clone();
                 let parked = rect()
                     .width(Size::fill())
                     .height(Size::fill())
@@ -1553,7 +1578,7 @@ impl Component for FinderWindow {
                             .maybe_child(
                                 path_bar_shown
                                     .read()
-                                    .then(|| bars::path_bar(&folder, other_history)),
+                                    .then(|| bars::path_bar(&folder, other_history, pane_menu)),
                             )
                             .maybe_child(
                                 status_bar_shown.read().then(|| {

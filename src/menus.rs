@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::path::Path;
 
 use bk::app::{
     Action, CLOSE_WINDOW, COPY, CUT, CommandGroup, CommandGroupPlacement, Commands,
@@ -11,6 +12,8 @@ use bk::menu::MenuItem;
 use bk::prelude::{Modifiers, NamedKey, Symbol};
 
 use crate::localize::tr;
+use crate::location::Location;
+use crate::platform;
 
 const COMMAND: Modifiers = Modifiers::CONTROL;
 const SHIFT_COMMAND: Modifiers = Modifiers::CONTROL.union(Modifiers::SHIFT);
@@ -284,6 +287,27 @@ pub const OPEN_IN_NEW_WINDOW: Action =
 /// Finder's Remove from Sidebar, in a sidebar row's menu (docs/finder-behavior/context-menus.md).
 pub const REMOVE_FROM_SIDEBAR: Action =
     Action::new("remove-from-sidebar", || tr!("remove-from-sidebar"));
+
+/// Finder's Show in Enclosing Folder, in a path bar item's menu (docs/finder-behavior/context-menus.md).
+pub const SHOW_IN_ENCLOSING_FOLDER: Action = Action::new("show-in-enclosing-folder", || {
+    tr!("show-in-enclosing-folder")
+});
+
+/// Finder's menu of a path bar item (docs/finder-behavior/context-menus.md, "Path bar item"); a place off disk,
+/// as Recents, keeps only Open in New Tab. Open in Terminal waits for the Terminal Intent spec to leave draft;
+/// Continuity Camera and Services are Apple's.
+pub fn path_item_menu(location: &Location) -> Vec<MenuItem> {
+    let path = location.as_local();
+    let name = path.map(platform::display_name).unwrap_or_default();
+    let pathname = tr!("copy-pathname", count = 1, name = name.as_str());
+    bare(vec![
+        OPEN_IN_NEW_TAB.item(true),
+        SHOW_IN_ENCLOSING_FOLDER.item(path.and_then(Path::parent).is_some()),
+        MenuItem::Separator,
+        GET_INFO.item(path.is_some()),
+        labeled(COPY_PATHNAME.item(path.is_some()), pathname),
+    ])
+}
 
 /// Finder's Show Package Contents, in the item menu of a bundle (docs/finder-behavior/context-menus.md).
 pub const SHOW_PACKAGE_CONTENTS: Action =
