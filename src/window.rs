@@ -554,9 +554,6 @@ impl Component for FinderWindow {
             prompt: use_state(|| Prompt::Notice(String::new(), String::new())),
             alert_shown: use_state(|| false),
             queued: use_state(Vec::new),
-            pasting: use_state(|| false),
-            transfer: use_state(|| None),
-            apply_all: use_state(|| false),
             runner: use_state(|| Runner {
                 finished: finished_sender.clone(),
                 wake: wake_slot
@@ -1531,7 +1528,7 @@ impl Component for FinderWindow {
         let pasteable = Pasteboard::general()
             .paste::<Vec<PathBuf>>()
             .map_or(0, |paths| paths.len());
-        let pasteable_here = pasteable > 0 && !in_trash && real_folder && !*files.pasting.read();
+        let pasteable_here = pasteable > 0 && !in_trash && real_folder;
         use_menu_enabled(PASTE.id, pasteable_here);
         use_menu_enabled(MOVE_ITEM_HERE.id, pasteable_here);
         // shortcut: Finder's Paste Exactly also keeps the owners, which needs an administrator; Fushi pastes as Paste does.
@@ -2309,6 +2306,25 @@ fn open_with_items(apps: &[App]) -> Vec<MenuItem> {
         .collect()
 }
 
+/// Finder reports a failed copy in its «Copiar» window, with OK (PE18 for a full disk).
+fn report(transfer: &Transfer, error: &io::Error, open_window: &OpenWindowAction) {
+    let message = match error.kind() {
+        io::ErrorKind::StorageFull => tr!("disk-full").to_owned(),
+        _ if transfer.moving => format!("{} ({error})", tr!("operation-failed")),
+        _ => format!("{} ({error})", tr!("copy-failed")),
+    };
+    progress::ask(progress::Question {
+        message,
+        item: transfer.left.first().cloned().unwrap_or_default(),
+        buttons: vec![("ok", tr!("ok").to_owned())],
+        apply_all: false,
+        reply: Box::new(|_, _| {}),
+    });
+    if !panels::is_open(PROGRESS_ID) {
+        open_window.open_value(Progress);
+    }
+}
+
 /// Places the items left in turn, `first` answering the first one's conflict; stops at the next taken name (with
 /// whether Merge applies), at an error, or when Stop is pressed, which keeps what was placed.
 fn place_left(
@@ -2501,10 +2517,6 @@ struct Files {
     prompt: State<Prompt>,
     alert_shown: State<bool>,
     queued: State<Vec<Prompt>>,
-    /// A paste runs in this window: one at a time, as its conflict alert answers one transfer.
-    pasting: State<bool>,
-    transfer: State<Option<Transfer>>,
-    apply_all: State<bool>,
     runner: State<Runner>,
     preferences: Memo<Preferences>,
 }
@@ -2524,8 +2536,8 @@ enum Finished {
     Emptied(io::Result<()>),
     /// The operation has run for `progress::SHOWN_AFTER`: Finder opens its progress window then.
     Slow,
-    /// The progress window's answer to a name conflict (`None` is Stop) and its «Aplicar a todo».
-    Answer(Option<Choice>, bool),
+    /// The progress window's answer to a transfer's name conflict (`None` is Stop) and its «Aplicar a todo».
+    Answer(Transfer, Option<Choice>, bool),
 }
 
 static WAKES: AtomicU64 = AtomicU64::new(0);
@@ -2682,9 +2694,12 @@ impl Files {
             Finished::Transfer(transfer, Ok(Some((from, merge)))) => {
                 self.ask(transfer, &from, merge, open_window)
             }
-            Finished::Transfer(transfer, Ok(None)) => self.end_transfer(transfer, None),
+            Finished::Transfer(transfer, Ok(None)) => self.end_transfer(transfer),
             Finished::Transfer(transfer, Err(error)) => {
-                self.end_transfer(transfer, Some(error).filter(failed))
+                if failed(&error) {
+                    report(&transfer, &error, open_window);
+                }
+                self.end_transfer(transfer)
             }
             Finished::Step(step, error) => {
                 self.finish(step, error.filter(|(_, error)| failed(error)))
@@ -2695,11 +2710,7 @@ impl Files {
                     open_window.open_value(Progress);
                 }
             }
-            Finished::Answer(choice, all) => {
-                let mut apply_all = self.apply_all;
-                apply_all.set(all);
-                self.resume(choice);
-            }
+            Finished::Answer(transfer, choice, all) => self.resume(transfer, choice, all),
         }
     }
 
@@ -3101,9 +3112,9 @@ impl Files {
         self.transfer_to(sources, self.current(), moving);
     }
 
-    /// Copies or moves `sources` into `folder` as Paste does, with its conflict alert; one at a time per window.
+    /// Copies or moves `sources` into `folder` as Paste does, asking about taken names in the progress window.
     fn transfer_to(self, sources: Vec<PathBuf>, folder: PathBuf, moving: bool) {
-        if sources.is_empty() || *self.pasting.peek() {
+        if sources.is_empty() {
             return;
         }
         if let Some(source) = sources.iter().find(|source| ops::inside(&folder, source)) {
@@ -3116,8 +3127,6 @@ impl Files {
             .first()
             .map(|first| platform::display_name(first))
             .unwrap_or_default();
-        let mut pasting = self.pasting;
-        pasting.set(true);
         self.transfer(Transfer {
             moving,
             folder,
@@ -3189,16 +3198,14 @@ impl Files {
         });
     }
 
-    /// Asks about `from`'s taken name in the progress window, as Finder does, and keeps the transfer until it is
-    /// answered.
-    fn ask(mut self, transfer: Transfer, from: &Path, merge: bool, open_window: &OpenWindowAction) {
+    /// Asks about `from`'s taken name in the progress window, as Finder does; the answer brings the transfer back, so
+    /// several run at once.
+    fn ask(self, transfer: Transfer, from: &Path, merge: bool, open_window: &OpenWindowAction) {
         let message = from
             .file_name()
             .map(|name| conflict_message(from, &transfer.folder.join(name), transfer.moving, merge))
             .unwrap_or_default();
         let more = transfer.left.len() > 1;
-        self.apply_all.set(false);
-        self.transfer.set(Some(transfer));
         // Finder's buttons, left to right, Replace last as the default.
         let buttons = [
             Some(("keep-both", tr!("keep-both").to_owned())),
@@ -3221,7 +3228,7 @@ impl Files {
                     "skip" => Some(Choice::Skip),
                     _ => None,
                 };
-                runner.send(Finished::Answer(choice, all));
+                runner.send(Finished::Answer(transfer.clone(), choice, all));
             }),
         });
         if !panels::is_open(PROGRESS_ID) {
@@ -3254,32 +3261,26 @@ impl Files {
         }
     }
 
-    /// The conflict alert's answer: `None` is Stop, which keeps what was already placed.
-    fn resume(mut self, choice: Option<Choice>) {
-        let Some(mut transfer) = self.transfer.peek().clone() else {
-            return;
-        };
-        self.transfer.set(None);
+    /// The conflict question's answer: `None` is Stop, which keeps what was already placed.
+    fn resume(self, mut transfer: Transfer, choice: Option<Choice>, all: bool) {
         let Some(choice) = choice else {
-            return self.end_transfer(transfer, None);
+            return self.end_transfer(transfer);
         };
-        if *self.apply_all.peek() {
+        if all {
             transfer.all = Some(choice);
         }
         self.run_transfer(transfer, Some(choice));
     }
 
-    fn end_transfer(self, transfer: Transfer, error: Option<io::Error>) {
-        let mut pasting = self.pasting;
-        pasting.set(false);
+    fn end_transfer(self, transfer: Transfer) {
         let count = transfer
             .changes
             .iter()
             .filter(|change| !matches!(change, Change::Trashed { .. }))
             .count();
-        let (action, failure) = match transfer.moving {
-            true => ("move", tr!("operation-failed")),
-            false => ("copy", tr!("copy-failed")),
+        let action = match transfer.moving {
+            true => "move",
+            false => "copy",
         };
         self.finish(
             Step {
@@ -3288,7 +3289,7 @@ impl Files {
                 count,
                 changes: transfer.changes,
             },
-            error.map(|error| (failure.to_owned(), error)),
+            None,
         );
     }
 

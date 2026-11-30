@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -169,15 +169,22 @@ impl Component for ProgressWindow {
                 .for_each(|question| answer(question, "stop", false));
         });
         let questions = QUESTIONS.with(|questions| questions.borrow().clone());
-        // Finder's window goes away once its last operation ends; one opened from the menu stays until then.
-        let had_work = use_state(|| false);
+        // Finder's window goes away once its last operation ends; one opened from the menu stays until then. It waits a
+        // moment, as an ended copy may still report an error here. Cells, not states: the timeline redraws anyway, and
+        // a state written while the window closes panics.
+        let (had_work, idle_since) = use_hook(|| {
+            (
+                Rc::new(Cell::new(false)),
+                Rc::new(Cell::new(None::<Instant>)),
+            )
+        });
         let busy = !listed.is_empty() || !questions.is_empty();
-        if busy && !*had_work.peek() {
-            let mut had_work = had_work;
-            had_work.set(true);
-        }
-        if !busy && *had_work.peek() {
-            dismiss.dismiss();
+        had_work.set(had_work.get() || busy);
+        match (busy, idle_since.get()) {
+            (true, _) => idle_since.set(None),
+            (false, None) if had_work.get() => idle_since.set(Some(Instant::now())),
+            (false, Some(since)) if since.elapsed() >= SHOWN_AFTER => dismiss.dismiss(),
+            _ => {}
         }
         use_menu_enabled(SHOW_PROGRESS_WINDOW.id, true);
         use_menu_label(SHOW_PROGRESS_WINDOW.id, tr!("hide-progress-window"));

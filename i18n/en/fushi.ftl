@@ -315,6 +315,7 @@ batch-rename = Rename
 batch-rename-items = Rename { $count } Items…
 batch-date = { $date } at { $time }
 copy-failed = Could not copy the items.
+disk-full = The operation can’t be completed because the disk is full.
 duplicate-failed = Could not duplicate the items.
 trash-failed = Could not move the items to the Trash.
 operation-failed = The operation can’t be completed.

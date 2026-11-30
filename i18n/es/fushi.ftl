@@ -318,6 +318,7 @@ batch-rename = Renombrar
 batch-rename-items = Renombrar { $count } elementos…
 batch-date = { $date } a la(s) { $time }
 copy-failed = No se pudieron copiar los elementos.
+disk-full = No se puede completar la operación porque el disco está lleno.
 duplicate-failed = No se pudieron duplicar los elementos.
 trash-failed = No se pudieron transferir los elementos al basurero.
 operation-failed = No se puede completar la operación.

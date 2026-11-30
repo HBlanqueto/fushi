@@ -378,6 +378,25 @@ pub async fn open_with_other(path: PathBuf, window: bk::platform::WindowControls
     }
 }
 
+/// The extended attributes and ACL of `from` onto `to`, which a chunked copy leaves out (copyfile(3), COPYFILE_METADATA).
+pub fn copy_attributes(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let from = std::ffi::CString::new(from.as_os_str().as_bytes())?;
+    let to = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both paths are NUL-terminated and outlive the call; copyfile takes a null state.
+    match unsafe {
+        libc::copyfile(
+            from.as_ptr(),
+            to.as_ptr(),
+            std::ptr::null_mut(),
+            libc::COPYFILE_METADATA,
+        )
+    } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
 /// The volumes in `/Volumes`; the boot volume is the link to `/` there and does not eject.
 pub fn volumes() -> Vec<Volume> {
     use std::os::unix::fs::MetadataExt;

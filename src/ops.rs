@@ -150,8 +150,8 @@ fn copy_tree(from: &Path, to: &Path, keep_going: &dyn Fn(u64) -> bool) -> io::Re
 const WATCHED: u64 = 8 << 20;
 const WATCH_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// `fs::copy`, which clones on APFS and Btrfs and keeps attributes, telling `keep_going` the bytes of a big file as
-/// they land so the progress window moves, as Finder's; the bytes it told.
+/// Copies a file, telling `keep_going` the bytes of a big one as they land so the progress window moves, as Finder's;
+/// the bytes it told. Across disks a big file goes in chunks, so Stop ends it mid-file as Finder's.
 fn copy_file(
     from: &Path,
     to: &Path,
@@ -161,10 +161,21 @@ fn copy_file(
     if size < WATCHED {
         return fs::copy(from, to).map(|_| 0);
     }
+    let source = fs::metadata(from)?;
+    let folder = fs::metadata(to.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    if folder.dev() != source.dev() {
+        let target = OpenOptions::new().write(true).truncate(true).open(to)?;
+        let copied = copy_chunks(&mut fs::File::open(from)?, target, keep_going)?;
+        fs::set_permissions(to, source.permissions())?;
+        platform::copy_attributes(from, to)?;
+        return Ok(copied);
+    }
+    // On one disk fs::copy may clone the file at once (APFS, Btrfs), so its size is watched instead.
     std::thread::scope(|scope| {
         let copy = scope.spawn(|| fs::copy(from, to));
         let (mut told, mut going) = (0, true);
-        // shortcut: Stop takes effect when the file is done, as fs::copy cannot be cut; copy in chunks to stop sooner.
+        // shortcut: on one disk Stop takes effect when the file is done, as fs::copy cannot be cut; a disk that cannot
+        // clone (ext4) would need chunks here too.
         while !copy.is_finished() {
             std::thread::sleep(WATCH_EVERY);
             let landed = fs::metadata(to).map_or(told, |metadata| metadata.len().min(size));
@@ -177,6 +188,31 @@ fn copy_file(
             .unwrap_or_else(|_| Err(io::Error::other("copy thread panicked")))?;
         Ok(told)
     })
+}
+
+const CHUNK: usize = 8 << 20;
+
+/// Copies `from` into `to` a chunk at a time, telling `keep_going` each chunk; the bytes copied, or Stop.
+fn copy_chunks(
+    from: &mut impl io::Read,
+    mut to: impl io::Write,
+    keep_going: &dyn Fn(u64) -> bool,
+) -> io::Result<u64> {
+    let mut buffer = vec![0; CHUNK];
+    let mut copied = 0;
+    loop {
+        let read = match from.read(&mut buffer) {
+            Ok(0) => return Ok(copied),
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        to.write_all(&buffer[..read])?;
+        copied += read as u64;
+        if !keep_going(read as u64) {
+            return Err(stopped());
+        }
+    }
 }
 
 /// What a Finder merge of folder `from` into folder `into` copies: the items `into` lacks, looking inside the folders

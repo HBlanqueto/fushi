@@ -915,6 +915,12 @@ pub async fn open_with_other(path: PathBuf, _window: bk::platform::WindowControl
     bk::portal::open_file(path, true).await;
 }
 
+// shortcut: a chunked copy keeps no extended attributes on Linux, as fs::copy keeps none there either; copy the
+// user.* ones (tags, comments) with listxattr and setxattr when copies must keep them.
+pub fn copy_attributes(_from: &Path, _to: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// GTK records the app that used a file; Fushi records itself, as `gtk_recent_manager_add_item` would.
 const RECENTS_APP: (&str, &str) = ("Fushi", "fushi %u");
 
