@@ -130,13 +130,13 @@ fn copy_tree(from: &Path, to: &Path, keep_going: &dyn Fn(u64) -> bool) -> io::Re
         fs::set_permissions(to, metadata.permissions())
     } else if metadata.is_file() {
         OpenOptions::new().write(true).create_new(true).open(to)?;
-        fs::copy(from, to)?;
+        let counted = copy_file(from, to, metadata.len(), keep_going)?;
         let times = fs::FileTimes::new()
             .set_accessed(metadata.accessed()?)
             .set_modified(metadata.modified()?);
         // The copy may be read-only already; the owner sets times without write access.
         fs::File::open(to)?.set_times(times)?;
-        match keep_going(metadata.len()) {
+        match keep_going(metadata.len().saturating_sub(counted)) {
             true => Ok(()),
             false => Err(stopped()),
         }
@@ -144,6 +144,39 @@ fn copy_tree(from: &Path, to: &Path, keep_going: &dyn Fn(u64) -> bool) -> io::Re
         // Sockets, FIFOs and devices are refused, so a move across devices never deletes one it did not copy.
         Err(io::ErrorKind::Unsupported.into())
     }
+}
+
+// A file this big shows its bytes as they land; smaller ones count once copied.
+const WATCHED: u64 = 8 << 20;
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// `fs::copy`, which clones on APFS and Btrfs and keeps attributes, telling `keep_going` the bytes of a big file as
+/// they land so the progress window moves, as Finder's; the bytes it told.
+fn copy_file(
+    from: &Path,
+    to: &Path,
+    size: u64,
+    keep_going: &dyn Fn(u64) -> bool,
+) -> io::Result<u64> {
+    if size < WATCHED {
+        return fs::copy(from, to).map(|_| 0);
+    }
+    std::thread::scope(|scope| {
+        let copy = scope.spawn(|| fs::copy(from, to));
+        let (mut told, mut going) = (0, true);
+        // shortcut: Stop takes effect when the file is done, as fs::copy cannot be cut; copy in chunks to stop sooner.
+        while !copy.is_finished() {
+            std::thread::sleep(WATCH_EVERY);
+            let landed = fs::metadata(to).map_or(told, |metadata| metadata.len().min(size));
+            if going && landed > told {
+                going = keep_going(landed - told);
+                told = landed;
+            }
+        }
+        copy.join()
+            .unwrap_or_else(|_| Err(io::Error::other("copy thread panicked")))?;
+        Ok(told)
+    })
 }
 
 /// What a Finder merge of folder `from` into folder `into` copies: the items `into` lacks, looking inside the folders

@@ -117,7 +117,12 @@ fn main() -> Result<(), RunError> {
                 localize::tr!("progress-title"),
                 |_: progress::Progress| progress::ProgressWindow,
             )
-            .options(|window| window.size((420, 240))),
+            // Finder's progress window fits its rows.
+            .options(|window| {
+                window
+                    .size((404, 120))
+                    .window_resizability(WindowResizability::ContentSize)
+            }),
         )
         .scene(
             WindowGroup::for_value(

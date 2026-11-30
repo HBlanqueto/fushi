@@ -26,6 +26,7 @@ pub struct Progress;
 /// One operation under way on a thread: its title, bytes done of the total, and whether Stop was pressed.
 pub struct Job {
     title: String,
+    item: PathBuf,
     started: Instant,
     done: AtomicU64,
     total: AtomicU64,
@@ -68,9 +69,10 @@ fn jobs() -> std::sync::MutexGuard<'static, Vec<Arc<Job>>> {
 }
 
 /// Lists a new operation; it stays listed until `end`.
-pub fn start(title: String) -> Arc<Job> {
+pub fn start(title: String, item: PathBuf) -> Arc<Job> {
     let job = Arc::new(Job {
         title,
+        item,
         started: Instant::now(),
         done: AtomicU64::new(0),
         total: AtomicU64::new(0),
@@ -136,7 +138,8 @@ fn remaining(done: u64, total: u64, elapsed: Duration) -> Option<Duration> {
 pub fn time_left(left: Duration) -> String {
     let seconds = left.as_secs();
     match seconds {
-        0..=59 => tr!("about-seconds", count = seconds.max(1)),
+        // Finder reads «Menos de un minuto» (U22) even with seconds left.
+        0..=59 => tr!("less-than-a-minute").to_owned(),
         60..=89 => tr!("about-a-minute").to_owned(),
         90..=3299 => tr!("about-minutes", count = seconds.div_ceil(60)),
         3300..=5399 => tr!("about-an-hour").to_owned(),
@@ -166,6 +169,16 @@ impl Component for ProgressWindow {
                 .for_each(|question| answer(question, "stop", false));
         });
         let questions = QUESTIONS.with(|questions| questions.borrow().clone());
+        // Finder's window goes away once its last operation ends; one opened from the menu stays until then.
+        let had_work = use_state(|| false);
+        let busy = !listed.is_empty() || !questions.is_empty();
+        if busy && !*had_work.peek() {
+            let mut had_work = had_work;
+            had_work.set(true);
+        }
+        if !busy && *had_work.peek() {
+            dismiss.dismiss();
+        }
         use_menu_enabled(SHOW_PROGRESS_WINDOW.id, true);
         use_menu_label(SHOW_PROGRESS_WINDOW.id, tr!("hide-progress-window"));
         use_menu_action(move |id| {
@@ -173,7 +186,8 @@ impl Component for ProgressWindow {
                 dismiss.dismiss();
             }
         });
-        let rows = listed.into_iter().map(|job| {
+        // The newest operation on top, as Finder lists them.
+        let rows = listed.into_iter().rev().map(|job| {
             let (done, total) = (
                 job.done.load(Ordering::Relaxed),
                 job.total.load(Ordering::Relaxed),
@@ -189,8 +203,11 @@ impl Component for ProgressWindow {
                 (false, total) => status(done, total, job.started.elapsed()),
             };
             let stop = job.clone();
-            VStack::new()
-                .width(Size::fill())
+            let icon = icons::icon(&job.item, ASKED_ICON)
+                .map_or_else(|| Image::system(Symbol::Document), Image::data)
+                .size(ASKED_ICON);
+            let details = VStack::new()
+                .width(Size::flex(1.0))
                 .cross_align(Alignment::Start)
                 .spacing(4.0)
                 .child(Text::new(job.title.clone()).line_limit(1))
@@ -208,23 +225,29 @@ impl Component for ProgressWindow {
                     Text::new(line)
                         .font(FOOTNOTE)
                         .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
-                )
+                );
+            HStack::new()
+                .width(Size::fill())
+                .spacing(10.0)
+                .child(icon)
+                .child(details)
                 .into_element()
         });
-        ScrollView::new().expanded().child(
-            VStack::new()
-                .width(Size::fill())
-                .padding(Gaps::new_all(16.0))
-                .spacing(16.0)
-                .children(
-                    questions
-                        .into_iter()
-                        .map(|question| Asked(question).into_element()),
-                )
-                .children(rows),
-        )
+        // Finder's window is 404 pt wide and as tall as its rows (docs/finder-behavior: «Copiar» window).
+        VStack::new()
+            .width(Size::px(WINDOW_WIDTH))
+            .padding(Gaps::new_all(16.0))
+            .spacing(16.0)
+            .children(
+                questions
+                    .into_iter()
+                    .map(|question| Asked(question).into_element()),
+            )
+            .children(rows)
     }
 }
+
+const WINDOW_WIDTH: f32 = 404.0;
 
 // docs/finder-behavior: Finder's conflict row in its «Copiar» window, a 34 pt item icon with an 18 pt alert badge.
 const ASKED_ICON: f32 = 34.0;
@@ -312,7 +335,7 @@ mod tests {
 
     #[test]
     fn a_stopped_job_asks_the_work_to_end() {
-        let job = start("x".into());
+        let job = start("x".into(), PathBuf::new());
         assert!(job.advance(5));
         job.stopped.store(true, Ordering::Relaxed);
         assert!(!job.advance(5));

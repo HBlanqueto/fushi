@@ -2596,9 +2596,14 @@ impl Files {
 
     /// Records the changes that happened as one undo step, selects their items, and reports the error that stopped the rest.
     /// Runs `work` on a thread of its own, listed as `title` in the progress window, which opens if it runs long.
-    fn background(self, title: String, work: impl FnOnce(&Job) -> Finished + Send + 'static) {
+    fn background(
+        self,
+        title: String,
+        item: PathBuf,
+        work: impl FnOnce(&Job) -> Finished + Send + 'static,
+    ) {
         let runner = self.runner.peek().clone();
-        let job = progress::start(title);
+        let job = progress::start(title, item);
         let (watched, watcher) = (job.clone(), runner.clone());
         std::thread::spawn(move || {
             std::thread::sleep(progress::SHOWN_AFTER);
@@ -2813,7 +2818,7 @@ impl Files {
             name = name.clone(),
             folder = platform::display_name(&self.current())
         );
-        self.background(title, move |job| {
+        self.background(title, first.clone(), move |job| {
             job.set_total(paths.iter().map(|path| info::measure(path).0).sum());
             let mut error = None;
             let changes: Vec<Change> = paths
@@ -2958,7 +2963,7 @@ impl Files {
             name = first_name.clone(),
             archive = format!("{name}.zip")
         );
-        self.background(title, move |job| {
+        self.background(title, first.clone(), move |job| {
             job.set_total(selected.iter().map(|path| info::measure(path).0).sum());
             let made = ops::create_free(
                 &folder,
@@ -2984,24 +2989,28 @@ impl Files {
     /// Opening a ZIP archive expands it beside itself, as Finder hands it to Archive Utility.
     fn expand(self, archive: &Path) {
         let (archive, name) = (archive.to_path_buf(), platform::display_name(archive));
-        self.background(tr!("expanding-item", name = name.clone()), move |_| {
-            let (changes, error) = match ops::expand(&archive) {
-                Ok(placed) => (vec![Change::Created(placed)], None),
-                Err(error) => (
-                    Vec::new(),
-                    Some((tr!("operation-failed").to_owned(), error)),
-                ),
-            };
-            Finished::Step(
-                Step {
-                    action: "expand",
-                    name,
-                    count: 1,
-                    changes,
-                },
-                error,
-            )
-        });
+        self.background(
+            tr!("expanding-item", name = name.clone()),
+            archive.clone(),
+            move |_| {
+                let (changes, error) = match ops::expand(&archive) {
+                    Ok(placed) => (vec![Change::Created(placed)], None),
+                    Err(error) => (
+                        Vec::new(),
+                        Some((tr!("operation-failed").to_owned(), error)),
+                    ),
+                };
+                Finished::Step(
+                    Step {
+                        action: "expand",
+                        name,
+                        count: 1,
+                        changes,
+                    },
+                    error,
+                )
+            },
+        );
     }
 
     /// One Info window per selected item, or for the folder when nothing is selected, as Finder's ⌘I.
@@ -3115,7 +3124,8 @@ impl Files {
             true => tr!("moving-items", count = count, name = name, folder = folder),
             false => tr!("copying-items", count = count, name = name, folder = folder),
         };
-        self.background(title, move |job| {
+        let item = transfer.left.first().cloned().unwrap_or_default();
+        self.background(title, item, move |job| {
             let mut transfer = transfer;
             let outcome = place_left(&mut transfer, first, job);
             Finished::Transfer(transfer, outcome)
@@ -3266,9 +3276,11 @@ impl Files {
         self.redo.write().retain(|step| !step.trashes());
         EMPTYING.store(true, Ordering::Relaxed);
         let trash = trash.to_path_buf();
-        self.background(tr!("emptying-trash").to_owned(), move |_| {
-            Finished::Emptied(trash::empty(&trash))
-        });
+        self.background(
+            tr!("emptying-trash").to_owned(),
+            trash.to_path_buf(),
+            move |_| Finished::Emptied(trash::empty(&trash)),
+        );
     }
 
     fn emptied(self, emptied: io::Result<()>) {
