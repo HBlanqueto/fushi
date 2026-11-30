@@ -45,6 +45,8 @@ Source: `ax menu fx-menus @AXCollectionList`, `mshot` with `MSHOT_MODS=1`, scree
 | # | English | es-419 | Key | AX id | Notes |
 |---|---|---|---|---|---|
 | 1 | New Folder | Nueva carpeta | N156 | `cmdNewFolderAtMouseLocation:` | Creates the folder at the click point. |
+| 1a | Paste Item / Paste ^0 Items | Pegar elemento / Pegar ^0 elementos | N49_V2 / N49_V3 | — | Only while the clipboard holds files (AX read of a lab window, 2026-11-29). |
+| 1a⌥ | Paste Item Exactly | Pegar elemento exactamente | N62_V2 | — | Alt ⌥. |
 | — | separator | | | | |
 | 2 | Get Info | Obtener información | N165 | `cmdShowStaticInfo:` | |
 | 2⌥ | Show Inspector / Hide Inspector | Mostrar inspector / Ocultar inspector | N33 / N34 | `cmdShowInspector:` | Alt ⌥. Reads "Ocultar inspector" while an Inspector is open. |

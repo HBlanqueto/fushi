@@ -444,6 +444,10 @@ folders-count = { $count ->
    *[other] { $count } carpetas
 }
 show-package-contents = Mostrar contenido del paquete
+rename-items = Renombrar…
+share-item = Compartir…
+quick-actions = Menú de acciones rápidas
+customize-quick-actions = Personalizar…
 go-to-placeholder = Ingresa una ruta
 cancel-button = Cancelar
 folder-not-found = No se encuentra la carpeta “{ $name }”.

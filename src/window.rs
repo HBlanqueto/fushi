@@ -1251,6 +1251,16 @@ impl Component for FinderWindow {
                     }),
                 }
             });
+        // The context menus' place: the Trash puts back and deletes for good; a folder does everything.
+        let place = views::MenuPlace {
+            abilities: match in_trash {
+                true => views::Abilities::TRASH,
+                false => views::Abilities::FOLDER,
+            },
+            pasteable: if pasteable_here { pasteable } else { 0 },
+            sort: shown_sort,
+            snaps: *snaps_to_grid.read(),
+        };
         let content = views::content(
             *mode.read(),
             &items.read(),
@@ -1268,6 +1278,7 @@ impl Component for FinderWindow {
             open_with_menu,
             Callback::new(move |(sources, folder)| files.drop_into(sources, folder)),
             free_arrangement,
+            place,
         );
         // Finder's scope bar stands under the toolbar while a search shows its results.
         let content = match searching {

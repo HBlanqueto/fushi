@@ -447,6 +447,10 @@ folders-count = { $count ->
    *[other] { $count } folders
 }
 show-package-contents = Show Package Contents
+rename-items = Rename…
+share-item = Share…
+quick-actions = Quick Actions
+customize-quick-actions = Customize…
 go-to-placeholder = Enter a Path
 cancel-button = Cancel
 folder-not-found = The folder “{ $name }” can’t be found.

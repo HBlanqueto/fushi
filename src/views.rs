@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use bk::app::{Action, COPY};
+use bk::app::{Action, COPY, PASTE};
 use bk::buttons::MenuButton;
 use bk::drag::DragPayload;
-use bk::menu::MenuItem;
+use bk::menu::{CheckState, MenuIcon, MenuItem};
 use bk::prelude::*;
 use bk::views::collection::{
     self as collection, COLLECTION, CollectionView, FieldEditor, select, type_select,
@@ -22,10 +22,14 @@ use torin::prelude::{Content, Gaps};
 use crate::folder::{self, Item};
 use crate::localize::tr;
 use crate::menus::{
-    CLEAN_UP_BY_CREATED, CLEAN_UP_BY_KIND, CLEAN_UP_BY_MODIFIED, CLEAN_UP_BY_NAME,
-    CLEAN_UP_BY_SIZE, CLEAN_UP_BY_TAGS, DUPLICATE, GET_INFO, MAKE_ALIAS, MOVE_TO_TRASH, NEW_FOLDER,
-    OPEN, OPEN_IN_NEW_WINDOW, QUICK_LOOK, RENAME, SHOW_VIEW_OPTIONS, SORT_BY_CREATED, SORT_BY_KIND,
-    SORT_BY_MODIFIED, SORT_BY_NAME, SORT_BY_SIZE, SORT_BY_TAGS,
+    AS_COLUMNS, AS_GALLERY, AS_ICONS, AS_LIST, CLEAN_UP, CLEAN_UP_BY_CREATED, CLEAN_UP_BY_KIND,
+    CLEAN_UP_BY_MODIFIED, CLEAN_UP_BY_NAME, CLEAN_UP_BY_SIZE, CLEAN_UP_BY_TAGS, COMPRESS,
+    COPY_PATHNAME, DELETE_IMMEDIATELY, DUPLICATE, DUPLICATE_EXACTLY, EDIT_TAGS, EMPTY_TRASH,
+    GET_INFO, MAKE_ALIAS, MOVE_TO_TRASH, NEW_FOLDER, NEW_FOLDER_WITH_SELECTION, OPEN,
+    OPEN_IN_NEW_TAB, OPEN_IN_NEW_WINDOW, OPEN_WITH, PASTE_EXACTLY, QUICK_LOOK, RENAME,
+    SHOW_INSPECTOR, SHOW_ORIGINAL, SHOW_PACKAGE_CONTENTS, SHOW_VIEW_OPTIONS, SLIDESHOW,
+    SNAP_TO_GRID, SORT_BY_CREATED, SORT_BY_KIND, SORT_BY_MODIFIED, SORT_BY_NAME, SORT_BY_NONE,
+    SORT_BY_SIZE, SORT_BY_TAGS, USE_GROUPS, alternate, labeled, sort_items, tag_dots,
 };
 use crate::ops::Rename;
 use crate::{format, icons, platform};
@@ -84,9 +88,14 @@ pub fn content(
     open_with_menu: Callback<Vec<usize>, Vec<MenuItem>>,
     drop_into: Callback<(Vec<PathBuf>, PathBuf), ()>,
     free: Option<Arrangement>,
+    place: MenuPlace,
 ) -> Element {
-    let menu =
-        Rc::new(move |targets: Vec<usize>| context_menu(selection, targets, &open_with_menu));
+    let menu = {
+        let (listed, view) = (items.to_vec(), (mode, grouped, free.is_some()));
+        Rc::new(move |targets: Vec<usize>| {
+            context_menu(selection, targets, &listed, &open_with_menu, view, place)
+        })
+    };
     let editor = rename.map(|rename| {
         let editor =
             FieldEditor::new(rename.name, rename.commit, rename.cancel).selection(0..rename.stem);
@@ -183,7 +192,7 @@ pub fn content(
                         selection,
                         move |rows| open(rows),
                         (width, height - insets.top - insets.bottom),
-                        on_action.clone(),
+                        (on_action.clone(), place),
                     ))
                     .into_element()
             })
@@ -206,6 +215,7 @@ pub fn content(
                 // Item actions read the window's selection, which holds the first column only.
                 .context_menu(
                     move |path: Vec<usize>| match path[..] {
+                        [] => menu(Vec::new()),
                         [index] => menu(vec![index]),
                         _ => Vec::new(),
                     },
@@ -263,13 +273,21 @@ pub fn preview_pane(
                 .height(Size::flex(1.0))
                 .maybe_child(item.as_ref().map(|item| preview(item).into_element())),
         )
-        .maybe_child(item.map(|_| quick_actions(on_action)))
+        .maybe_child(item.map(|item| quick_actions(&item, on_action)))
         .into_element()
 }
 
 // Finder's Quick Actions band at the foot of the pane: opaque in the content's color under a hairline,
 // «Más…» (More…) centered. Fushi has no Quick Actions, so «Más…» opens the item's own actions.
-fn quick_actions(on_action: Callback<String, ()>) -> Element {
+fn quick_actions(item: &Item, on_action: Callback<String, ()>) -> Element {
+    // shortcut: the pane reads no place, so in the Trash its menu shows a folder's entries; pass the window's
+    // place when the pane matters there.
+    let place = MenuPlace {
+        abilities: Abilities::FOLDER,
+        pasteable: 0,
+        sort: None,
+        snaps: false,
+    };
     VStack::new()
         .width(Size::fill())
         .height(Size::px(QUICK_ACTIONS_HEIGHT))
@@ -285,7 +303,7 @@ fn quick_actions(on_action: Callback<String, ()>) -> Element {
                     MenuButton::system_image(
                         tr!("preview-more"),
                         Symbol::EllipsisCircle,
-                        item_menu(true, Vec::new()),
+                        item_menu(&[item], place, Vec::new()),
                     )
                     .on_activate(on_action),
                 )
@@ -648,49 +666,257 @@ fn drop_action(
     }
 }
 
-// Finder's context menus for items and for the folder's background (docs/finder-menus.md).
+// Finder's context menus for items and for the folder's background (docs/finder-behavior/context-menus.md),
+// enabled from what the place lets its items do.
 fn context_menu(
     mut selection: State<Vec<usize>>,
     targets: Vec<usize>,
+    items: &[Item],
     open_with: &Callback<Vec<usize>, Vec<MenuItem>>,
+    view: (ViewMode, bool, bool),
+    place: MenuPlace,
 ) -> Vec<MenuItem> {
     if targets.is_empty() {
-        return vec![
-            NEW_FOLDER.item(true),
-            MenuItem::Separator,
-            GET_INFO.item(false),
-            MenuItem::Separator,
-            SHOW_VIEW_OPTIONS.item(false),
-        ];
+        return background_menu(view, !items.is_empty(), place);
     }
-    let one = targets.len() == 1;
-    let apps = open_with.call(targets.clone());
+    let chosen: Vec<&Item> = targets
+        .iter()
+        .filter_map(|&index| items.get(index))
+        .collect();
+    let menu = item_menu(&chosen, place, open_with.call(targets.clone()));
     selection.set_if_modified(targets);
-    item_menu(one, apps)
+    menu
 }
 
-// Finder's item menu (docs/finder-behavior/context-menus.md), with Open With when apps are known.
-fn item_menu(one: bool, open_with: Vec<MenuItem>) -> Vec<MenuItem> {
-    let open_with = (!open_with.is_empty()).then(|| MenuItem::submenu(tr!("open-with"), open_with));
-    [
-        OPEN.item(true),
-        OPEN_IN_NEW_WINDOW.item(true).with_alternate(true),
-    ]
-    .into_iter()
-    .chain(open_with)
-    .chain([
-        MenuItem::Separator,
-        MOVE_TO_TRASH.item(true),
+/// What a place lets its items do, the rules the context menus enable their entries by (the owner's
+/// mockup, screen 5): a folder does everything, the Trash reads, puts back and deletes for good; an
+/// archive or a share without a Trash will bring its own set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Abilities {
+    /// Items are created, changed and pasted here.
+    pub write: bool,
+    /// Items go to the Trash; where they cannot, Delete Immediately stands in when `write` holds.
+    pub trash: bool,
+    /// Items go back where they were deleted from.
+    pub restore: bool,
+    /// Items carry tags.
+    pub tags: bool,
+}
+
+impl Abilities {
+    pub const FOLDER: Self = Self {
+        write: true,
+        trash: true,
+        restore: false,
+        tags: true,
+    };
+    pub const TRASH: Self = Self {
+        write: false,
+        trash: false,
+        restore: true,
+        tags: false,
+    };
+}
+
+/// What the context menus read from the window: the place's abilities, how many items the clipboard
+/// holds to paste, and the shown view's Sort By and Snap to Grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MenuPlace {
+    pub abilities: Abilities,
+    pub pasteable: usize,
+    pub sort: Option<SortOrder>,
+    pub snaps: bool,
+}
+
+// Finder's item menu for `chosen`, with Open With when apps are known.
+fn item_menu(chosen: &[&Item], place: MenuPlace, open_with: Vec<MenuItem>) -> Vec<MenuItem> {
+    let Abilities {
+        write,
+        trash,
+        restore,
+        tags,
+    } = place.abilities;
+    let (count, one) = (chosen.len(), chosen.len() == 1);
+    let name = chosen
+        .first()
+        .map_or_else(String::new, |item| item.display.clone());
+    let only = chosen.first().filter(|_| one);
+    let package = only.is_some_and(|item| platform::is_package(&item.path));
+    let folder = only.is_some_and(|item| item.is_dir) && !package;
+    let alias = only.is_some_and(|item| item.path.is_symlink());
+    let zipped = only.is_some_and(|item| {
+        item.path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+    });
+    let mut menu = Vec::new();
+    if !one {
+        let title = tr!("new-folder-with", count = count, name = name.as_str());
+        menu.push(labeled(NEW_FOLDER_WITH_SELECTION.item(write), title));
+    }
+    match () {
+        _ if folder => menu.extend([
+            OPEN_IN_NEW_TAB.item(true),
+            alternate(OPEN_IN_NEW_WINDOW, true),
+        ]),
+        _ if package => menu.extend([OPEN.item(true), SHOW_PACKAGE_CONTENTS.item(true)]),
+        _ if alias => menu.extend([OPEN.item(true), SHOW_ORIGINAL.item(true)]),
+        _ => {
+            menu.push(OPEN.item(true));
+            if !open_with.is_empty() {
+                let apps = MenuItem::submenu(tr!("open-with"), open_with).with_id(OPEN_WITH);
+                menu.push(apps.with_enabled(!restore));
+            }
+        }
+    }
+    menu.push(MenuItem::Separator);
+    let trash_icon = MenuIcon::System(Symbol::Trash);
+    match () {
+        _ if restore => menu.extend([
+            labeled(MOVE_TO_TRASH.item(true), tr!("put-back")),
+            DELETE_IMMEDIATELY.item(true),
+            EMPTY_TRASH.item(true),
+        ]),
+        _ if trash => menu.push(MOVE_TO_TRASH.item(true).with_icon(trash_icon)),
+        _ if write => menu.push(DELETE_IMMEDIATELY.item(true).with_icon(trash_icon)),
+        _ => menu.push(MOVE_TO_TRASH.item(false).with_icon(trash_icon)),
+    }
+    menu.extend([
         MenuItem::Separator,
         GET_INFO.item(true),
-        RENAME.item(one),
-        DUPLICATE.item(true),
-        MAKE_ALIAS.item(true),
+        alternate(SHOW_INSPECTOR, true),
+        match one {
+            true => RENAME.item(write),
+            false => labeled(RENAME.item(write), tr!("rename-items")),
+        },
+    ]);
+    if !zipped {
+        let generic = if one { count } else { 0 };
+        let title = tr!("compress-items", count = generic, name = name.as_str());
+        menu.push(labeled(COMPRESS.item(write), title));
+    }
+    menu.extend([
+        DUPLICATE.item(write),
+        alternate(DUPLICATE_EXACTLY, write),
+        MAKE_ALIAS.item(write),
         QUICK_LOOK.item(true),
-        MenuItem::Separator,
+    ]);
+    if one {
+        let title = tr!("slideshow", name = name.as_str());
+        menu.push(labeled(alternate(SLIDESHOW, true), title));
+    }
+    let pathname = tr!("copy-pathname", count = count, name = name.as_str());
+    let customize = MenuItem::action("customize-quick-actions", tr!("customize-quick-actions"));
+    menu.extend([
         COPY.item(true),
-    ])
-    .collect()
+        labeled(alternate(COPY_PATHNAME, true), pathname),
+        MenuItem::Separator,
+        // Share sends through Apple's services, which Linux lacks; Finder's entry stays, off.
+        MenuItem::action("share", tr!("share-item"))
+            .with_enabled(false)
+            .with_icon(MenuIcon::System(Symbol::SquareAndArrowUp)),
+        MenuItem::Separator,
+        tag_dots(tags),
+        EDIT_TAGS.item(tags),
+        MenuItem::Separator,
+        MenuItem::submenu(tr!("quick-actions"), vec![customize.with_enabled(false)])
+            .with_icon(MenuIcon::System(Symbol::Gear))
+            .with_enabled(write),
+    ]);
+    bare(menu)
+}
+
+// Finder's menu for the folder's background: new items, paste, view and arrangement.
+fn background_menu(
+    (mode, grouped, free): (ViewMode, bool, bool),
+    has_items: bool,
+    place: MenuPlace,
+) -> Vec<MenuItem> {
+    let (icons, write) = (mode == ViewMode::Icons, place.abilities.write);
+    let checked = |action: Action, on: bool| action.item_with(true, CheckState::Checkbox(on));
+    let mut menu = vec![NEW_FOLDER.item(write)];
+    if write && place.pasteable > 0 {
+        let count = place.pasteable;
+        menu.extend([
+            labeled(PASTE.item(true), tr!("paste-items", count = count)),
+            labeled(
+                alternate(PASTE_EXACTLY, true),
+                tr!("paste-items-exactly", count = count),
+            ),
+        ]);
+    }
+    if place.abilities.restore && has_items {
+        menu.push(EMPTY_TRASH.item(true));
+    }
+    let views = vec![
+        checked(AS_ICONS, icons),
+        checked(AS_LIST, mode == ViewMode::List),
+        checked(AS_COLUMNS, mode == ViewMode::Columns),
+        checked(AS_GALLERY, mode == ViewMode::Gallery),
+    ];
+    menu.extend([
+        MenuItem::Separator,
+        GET_INFO.item(true),
+        alternate(SHOW_INSPECTOR, true),
+        MenuItem::Separator,
+        MenuItem::submenu(tr!("view"), views),
+        checked(USE_GROUPS, grouped),
+        MenuItem::submenu(tr!("sort-by"), sort_checked(icons, free, place)),
+    ]);
+    if icons && has_items {
+        let orders = CLEAN_UP_ORDERS
+            .iter()
+            .map(|(action, _)| action.item(free))
+            .collect();
+        menu.extend([
+            CLEAN_UP.item(free),
+            MenuItem::submenu(tr!("clean-up-by"), orders).with_enabled(free),
+        ]);
+    }
+    menu.push(SHOW_VIEW_OPTIONS.item(false));
+    bare(menu)
+}
+
+// Sort By with the shown view's order checked: None or Snap to Grid in a free arrangement.
+fn sort_checked(icons: bool, free: bool, place: MenuPlace) -> Vec<MenuItem> {
+    sort_items(icons)
+        .into_iter()
+        .map(|item| {
+            let on = match &item {
+                MenuItem::Action { id, .. } if id == SORT_BY_NONE.id => free && !place.snaps,
+                MenuItem::Action { id, .. } if id == SNAP_TO_GRID.id => free && place.snaps,
+                MenuItem::Action { id, .. } => sort_for(id)
+                    .zip(place.sort)
+                    .is_some_and(|(item, shown)| item.column == shown.column),
+                _ => false,
+            };
+            item.with_check(CheckState::Checkbox(on))
+        })
+        .collect()
+}
+
+// Finder's context menus show no shortcuts. shortcut: the kit's popover menus draw ⌥ alternates as plain
+// items, so they stay out until BK shows them only while ⌥ is held.
+fn bare(menu: Vec<MenuItem>) -> Vec<MenuItem> {
+    menu.into_iter()
+        .filter(|item| {
+            !matches!(
+                item,
+                MenuItem::Action {
+                    alternate: true,
+                    ..
+                }
+            )
+        })
+        .map(|mut item| {
+            match &mut item {
+                MenuItem::Action { shortcut, .. } => *shortcut = None,
+                MenuItem::Submenu { items, .. } => *items = bare(std::mem::take(items)),
+                _ => {}
+            }
+            item
+        })
+        .collect()
 }
 
 // Finder's grid, measured with its icon size slider: columns stay 112 pt apart up to 80 pt icons,
@@ -1030,7 +1256,7 @@ fn gallery_view(
     mut selection: State<Vec<usize>>,
     open: impl Fn(Vec<usize>) + 'static,
     (width, height): (f32, f32),
-    on_action: Callback<String, ()>,
+    (on_action, place): (Callback<String, ()>, MenuPlace),
 ) -> impl IntoElement {
     let strip = THUMBNAIL + 2.0 * THUMBNAIL_BACKING + GALLERY_SCROLLER;
     let preview = (width.min(height - strip) - 2.0 * GALLERY_INSET).max(THUMBNAIL);
@@ -1053,7 +1279,8 @@ fn gallery_view(
                     open(vec![index]);
                 }
             })
-            .context_menu(item_menu(true, Vec::new()), on_action.clone())
+            // shortcut: no Open With here, which would ask for the apps of every thumbnail on each render.
+            .context_menu(item_menu(&[item], place, Vec::new()), on_action.clone())
             .child(item_image(item, THUMBNAIL))
             .into_element()
     });
@@ -1170,6 +1397,103 @@ mod tests {
         assert_eq!((selected["a"], selected["b"]), ((0.0, 0.0), (1.2, 0.1)));
         let missing = Positions::from([("a".into(), (1.0, 0.0))]);
         assert_eq!(clean_up(&items, &missing, &[0, 1], pitch), None);
+    }
+
+    fn place(abilities: Abilities) -> MenuPlace {
+        MenuPlace {
+            abilities,
+            pasteable: 0,
+            sort: None,
+            snaps: false,
+        }
+    }
+
+    // Whether the action `id` in `menu`, submenus and palettes included, is enabled; None when absent.
+    fn enabled(menu: &[MenuItem], id: &str) -> Option<bool> {
+        menu.iter().find_map(|item| match item {
+            MenuItem::Action {
+                id: found, enabled, ..
+            } if found == id => Some(*enabled),
+            MenuItem::Submenu { items, .. } | MenuItem::Palette { items } => enabled(items, id),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn the_trash_puts_back_and_deletes_for_good_and_changes_nothing() {
+        let file = item("nota.txt", false, 1, 1);
+        let menu = item_menu(&[&file], place(Abilities::TRASH), Vec::new());
+        for id in [
+            MOVE_TO_TRASH.id,
+            DELETE_IMMEDIATELY.id,
+            EMPTY_TRASH.id,
+            GET_INFO.id,
+        ] {
+            assert_eq!(enabled(&menu, id), Some(true), "{id}");
+        }
+        let edits = [
+            RENAME.id,
+            COMPRESS.id,
+            DUPLICATE.id,
+            MAKE_ALIAS.id,
+            EDIT_TAGS.id,
+        ];
+        for id in edits.into_iter().chain([crate::menus::TAG_DOTS[0]]) {
+            assert_eq!(enabled(&menu, id), Some(false), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_folder_moves_to_the_trash_and_a_place_without_one_deletes_for_good() {
+        let file = item("nota.txt", false, 1, 1);
+        let folder = item_menu(&[&file], place(Abilities::FOLDER), Vec::new());
+        assert_eq!(enabled(&folder, MOVE_TO_TRASH.id), Some(true));
+        assert_eq!(enabled(&folder, DELETE_IMMEDIATELY.id), None);
+        assert_eq!(enabled(&folder, RENAME.id), Some(true));
+        let no_trash = Abilities {
+            trash: false,
+            ..Abilities::FOLDER
+        };
+        let shared = item_menu(&[&file], place(no_trash), Vec::new());
+        assert_eq!(enabled(&shared, MOVE_TO_TRASH.id), None);
+        assert_eq!(enabled(&shared, DELETE_IMMEDIATELY.id), Some(true));
+        // Several items start with New Folder with Selection.
+        let other = item("otra.txt", false, 1, 1);
+        let several = item_menu(&[&file, &other], place(Abilities::FOLDER), Vec::new());
+        assert_eq!(enabled(&several, NEW_FOLDER_WITH_SELECTION.id), Some(true));
+    }
+
+    #[test]
+    fn the_background_pastes_where_it_can_write_and_empties_the_trash() {
+        let pasting = MenuPlace {
+            pasteable: 2,
+            ..place(Abilities::FOLDER)
+        };
+        let folder = background_menu((ViewMode::Icons, false, true), true, pasting);
+        assert_eq!(enabled(&folder, PASTE.id), Some(true));
+        assert_eq!(enabled(&folder, CLEAN_UP.id), Some(true));
+        let in_trash = MenuPlace {
+            pasteable: 2,
+            ..place(Abilities::TRASH)
+        };
+        let trash = background_menu((ViewMode::List, false, false), true, in_trash);
+        assert_eq!(enabled(&trash, PASTE.id), None);
+        assert_eq!(enabled(&trash, NEW_FOLDER.id), Some(false));
+        assert_eq!(enabled(&trash, EMPTY_TRASH.id), Some(true));
+        assert_eq!(enabled(&trash, CLEAN_UP.id), None);
+        let shortcut = |item: &MenuItem| {
+            matches!(
+                item,
+                MenuItem::Action {
+                    shortcut: Some(_),
+                    ..
+                }
+            )
+        };
+        assert!(
+            !folder.iter().any(shortcut),
+            "context menus show no shortcuts"
+        );
     }
 
     #[test]

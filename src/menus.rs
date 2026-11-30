@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use bk::app::{
     Action, CLOSE_WINDOW, COPY, CUT, CommandGroup, CommandGroupPlacement, Commands,
     MERGE_ALL_WINDOWS, MOVE_TAB_TO_NEW_WINDOW, NEW_TAB, NEW_WINDOW, PASTE, SELECT_ALL, SETTINGS,
@@ -148,7 +150,7 @@ pub const CONNECT_TO_SERVER: Action =
 pub const SHOW_PROGRESS_WINDOW: Action =
     Action::new("show-progress-window", || tr!("show-progress-window"));
 
-fn labeled(mut item: MenuItem, title: &'static str) -> MenuItem {
+pub fn labeled(mut item: MenuItem, title: impl Into<Cow<'static, str>>) -> MenuItem {
     if let MenuItem::Action { label, .. } = &mut item {
         *label = title.into();
     }
@@ -242,7 +244,7 @@ pub const OPEN_IN_NEW_WINDOW: Action =
 pub const SHOW_PACKAGE_CONTENTS: Action =
     Action::new("show-package-contents", || tr!("show-package-contents"));
 
-fn alternate(action: Action, enabled: bool) -> MenuItem {
+pub fn alternate(action: Action, enabled: bool) -> MenuItem {
     action.item(enabled).with_alternate(true)
 }
 
@@ -302,7 +304,7 @@ pub fn commands() -> Commands {
                 alternate(EJECT_CONTROL, false).with_icon(System(Symbol::Eject)),
                 alternate(EJECT_OPTION, false).with_icon(System(Symbol::Eject)),
                 separator(),
-                tag_dots(),
+                tag_dots(false),
                 EDIT_TAGS.item(false).with_icon(System(Symbol::Tag)),
                 separator(),
                 PRINT.item(false).with_icon(System(Symbol::Printer)),
@@ -438,8 +440,9 @@ pub const TAG_DOTS: [&str; 7] = [
     "tag-dot:6",
 ];
 
-/// Finder's row of color dots in the File menu (macOS's menu bar does not draw palettes yet: barrierkit-gaps.md).
-fn tag_dots() -> MenuItem {
+/// Finder's row of color dots, in the File menu (macOS's menu bar does not draw palettes yet:
+/// barrierkit-gaps.md) and in an item's context menu.
+pub fn tag_dots(enabled: bool) -> MenuItem {
     MenuItem::palette(
         crate::tags::COLORS
             .iter()
@@ -447,7 +450,7 @@ fn tag_dots() -> MenuItem {
             .map(|(color, id)| {
                 MenuItem::action(id, color.name())
                     .with_icon(bk::menu::MenuIcon::Swatch(color.rgba()))
-                    .with_enabled(false)
+                    .with_enabled(enabled)
             })
             .collect(),
     )
