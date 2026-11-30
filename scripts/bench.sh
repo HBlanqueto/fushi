@@ -27,9 +27,12 @@ codesign --force --sign - "$app" >/dev/null 2>&1
 mkdir -p "$out/tmp"
 TMPDIR="$out/tmp" "$app/Contents/MacOS/Fushi" "$folder" >"$out/fushi.log" 2>&1 &
 fushi=$!
-open -a Finder "$folder"
+# Its own Finder window, worked on and closed by its number, never by title: no other Finder window is touched
+# (fushi-lab/README.md, «Incidents»). Finder's AppleScript id is the window number.
+BENCH_WINDOW=$(osascript -e "tell application \"Finder\" to get id of (make new Finder window to (POSIX file \"$folder\" as alias))")
+export BENCH_WINDOW
 finder=$(pgrep -x Finder)
-trap 'kill $fushi 2>/dev/null || true; "$helper" close "$finder" 2>/dev/null || true' EXIT
+trap 'kill $fushi 2>/dev/null || true; osascript -e "tell application \"Finder\" to close Finder window id $BENCH_WINDOW" >/dev/null 2>&1 || true' EXIT
 sleep 2
 
 "$helper" frame "$finder" 40 60 "$width" "$height"

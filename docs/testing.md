@@ -54,13 +54,14 @@ crash while Fushi navigates stops the bench with status 1.
    files), starts that copy on it and quits it when it ends. The copy runs
    with a `TMPDIR` of its own, so it never hands its folder to another
    session's Fushi through the single-instance lock.
-3. It opens that folder in a Finder window of its own (`open -a Finder`),
-   which it closes when it ends, then sets both windows to
-   the same size through `AXSize`: Finder at (40, 60), Fushi to its right.
-   Both apps title the window with the folder's name, so the helper works on
-   the standard window of that title (`BENCH_TITLE`) only, not Finder's View
-   Options panel, which takes the same title, and fails rather than touch
-   another of Finder's windows.
+3. It opens that folder in a Finder window of its own (`make new Finder
+   window`) and keeps that window's number, Finder's AppleScript `id`, in
+   `BENCH_WINDOW`. The helper works on that window only and the bench closes
+   it by its number when it ends, so no other Finder window is touched, even
+   one of the same title (`fushi-lab/README.md`, «Incidents»). Fushi's window
+   is found by its title, the folder's name (`BENCH_TITLE`). Then it sets both
+   windows to the same size through `AXSize`: Finder at (40, 60), Fushi to its
+   right.
 4. It raises each window (frontmost app, key window) before capturing it, so
    both show the active look, and converts each capture from the display's
    profile to sRGB, so pixel values compare with the kit's tokens. It writes
@@ -91,7 +92,7 @@ bench`):
 | `bench window PID` | Prints `id x y width height` of the pid's frontmost window |
 | `bench frame PID X Y W H` | Moves and resizes the pid's main window |
 | `bench view PID [N]` | Prints the checked view (0–3), or picks view N from the View menu |
-| `bench title PID`, `bench up PID`, `bench close PID` | Prints the front window's title; presses Go ▸ Enclosing Folder; closes the pinned window |
+| `bench title PID`, `bench up PID` | Prints the pinned window's title; presses Go ▸ Enclosing Folder |
 | `bench back PID`, `bench forward PID` | Presses Go ▸ Back or Go ▸ Forward |
 | `bench quit PID` | Asks that process, and no other instance of its app, to quit as ⌘Q would |
 | `bench raise PID` | Makes the pid's app frontmost and raises its main window |

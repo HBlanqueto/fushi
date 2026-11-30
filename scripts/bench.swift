@@ -22,10 +22,35 @@ func children(_ element: AXUIElement) -> [AXUIElement] {
 
 // `BENCH_TITLE` pins the window with that title and nothing else is touched, as the user may have other Finder windows open; without it, the main window.
 let pinnedTitle = ProcessInfo.processInfo.environment["BENCH_TITLE"]
+// `BENCH_WINDOW` pins the window of that number in the app that owns it (Finder's AppleScript `id` is that number); with
+// it no other window of the app, not even one of the same title, is touched (fushi-lab/README.md, «Incidents»).
+let pinnedNumber = ProcessInfo.processInfo.environment["BENCH_WINDOW"].flatMap { CGWindowID($0) }
+
+func frame(_ window: AXUIElement) -> CGRect {
+    var origin = CGPoint.zero, size = CGSize.zero
+    if let value = attribute(window, kAXPositionAttribute) { AXValueGetValue(value as! AXValue, .cgPoint, &origin) }
+    if let value = attribute(window, kAXSizeAttribute) { AXValueGetValue(value as! AXValue, .cgSize, &size) }
+    return CGRect(origin: origin, size: size)
+}
+
+// The bounds of window `number` when `pid` owns it; Accessibility gives no window number, so the window is matched by them.
+func bounds(of number: CGWindowID, in pid: pid_t) -> CGRect? {
+    let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], number) as? [[String: Any]])?.first
+    guard (info?[kCGWindowOwnerPID as String] as? pid_t) == pid, let b = info?[kCGWindowBounds as String] as? [String: Double]
+    else { return nil }
+    return CGRect(x: b["X"]!, y: b["Y"]!, width: b["Width"]!, height: b["Height"]!)
+}
 
 func mainWindow(_ pid: pid_t) -> AXUIElement {
     let app = AXUIElementCreateApplication(pid)
     let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    if let number = pinnedNumber, let bounds = bounds(of: number, in: pid) {
+        // The window keeps its number when it opens another folder; a title only breaks a tie between equal frames.
+        let framed = windows.filter { frame($0) == bounds }
+        let titled = framed.first { attribute($0, kAXTitleAttribute) as? String == pinnedTitle }
+        guard let pinned = titled ?? framed.first else { fail("pid \(pid) shows window \(number) as no Accessibility window") }
+        return pinned
+    }
     if let title = pinnedTitle {
         // Finder's View Options panel takes the folder's title too; only a standard window is the browser.
         guard let pinned = windows.first(where: {
@@ -44,13 +69,7 @@ func mainWindow(_ pid: pid_t) -> AXUIElement {
 func window(_ pid: pid_t) {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     // CoreGraphics names windows only for apps with Screen Recording, so the pinned window is matched by its frame.
-    let pinnedFrame = pinnedTitle.map { _ -> CGRect in
-        let window = mainWindow(pid)
-        var origin = CGPoint.zero, size = CGSize.zero
-        if let value = attribute(window, kAXPositionAttribute) { AXValueGetValue(value as! AXValue, .cgPoint, &origin) }
-        if let value = attribute(window, kAXSizeAttribute) { AXValueGetValue(value as! AXValue, .cgSize, &size) }
-        return CGRect(origin: origin, size: size)
-    }
+    let pinnedFrame = pinnedTitle == nil && pinnedNumber == nil ? nil : frame(mainWindow(pid))
     let titled = { (info: [String: Any]) -> Bool in
         guard let frame = pinnedFrame, let bounds = info[kCGWindowBounds as String] as? [String: Double] else { return true }
         return CGRect(x: bounds["X"]!, y: bounds["Y"]!, width: bounds["Width"]!, height: bounds["Height"]!) == frame
@@ -85,15 +104,7 @@ func view(_ pid: pid_t, _ index: Int?) {
 
 // The front window's title, and Go ▸ Enclosing Folder (the Go menu's third item in Finder and Fushi).
 func title(_ pid: pid_t) {
-    let app = AXUIElementCreateApplication(pid)
-    let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-    print(windows.first.flatMap { attribute($0, kAXTitleAttribute) as? String } ?? "")
-}
-
-// Closes the pinned window with its close button, as the bench opened it.
-func closeWindow(_ pid: pid_t) {
-    guard let button = attribute(mainWindow(pid), kAXCloseButtonAttribute) else { fail("pid \(pid) has no close button") }
-    AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
+    print(attribute(mainWindow(pid), kAXTitleAttribute) as? String ?? "")
 }
 
 // Asks that one process to quit as Cmd-Q would (applicationShouldTerminate, then exit), never another instance of its app.
@@ -302,12 +313,11 @@ case ("title", 3): title(pid_t(args[2])!)
 case ("up", 3): go(pid_t(args[2])!, 2)
 case ("back", 3): go(pid_t(args[2])!, 0)
 case ("forward", 3): go(pid_t(args[2])!, 1)
-case ("close", 3): closeWindow(pid_t(args[2])!)
 case ("quit", 3): quit(pid_t(args[2])!)
 case ("view", 3): view(pid_t(args[2])!, nil)
 case ("view", 4): view(pid_t(args[2])!, Int(args[3])!)
 case ("docmenus", 4): docMenus(args[2], args[3])
 case ("compose", 6): compose(args[2], args[3], args[4], args[5])
 case ("clip", 7): clip(args[2], Int(args[3])!, Int(args[4])!, Int(args[5])!, Int(args[6])!)
-default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | title PID | up PID | back PID | forward PID | close PID | quit PID | view PID [N] | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF | clip MOV Y X0 X1 THRESHOLD")
+default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | title PID | up PID | back PID | forward PID | quit PID | view PID [N] | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF | clip MOV Y X0 X1 THRESHOLD")
 }
