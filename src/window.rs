@@ -105,6 +105,15 @@ impl Component for FinderWindow {
         let customizing = customize::use_customize_folder();
         let editing_tags = edit_tags::use_edit_tags();
         let tags_anchor = use_state(Area::default);
+        // A menu-bar action runs outside Freya's scope, where `spawn` panics: the arm records the files, this spawns.
+        let mut mailing = use_state(Vec::<PathBuf>::new);
+        use_side_effect(move || {
+            let paths = mailing.read().clone();
+            if !paths.is_empty() {
+                mailing.set(Vec::new());
+                spawn(async move { bk::portal::compose_email(paths).await });
+            }
+        });
         let recent_tags = use_app_storage("recent_tags", Vec::<String>::new());
         let opened = self.0.clone();
         let start = use_hook(|| {
@@ -1049,8 +1058,8 @@ impl Component for FinderWindow {
                     }));
                 }
                 _ if id == toolbar::SHARE_MAIL => {
-                    let paths = files.selected();
-                    spawn(async move { bk::portal::compose_email(paths).await });
+                    let mut mailing = mailing;
+                    mailing.set(files.selected());
                 }
                 _ if id == CUSTOMIZE_FOLDER.id => {
                     if let [folder] = &files.selected()[..] {
