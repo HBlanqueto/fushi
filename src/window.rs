@@ -2080,13 +2080,6 @@ struct Reveal {
 enum Prompt {
     EmptyTrash(PathBuf),
     Notice(String, String),
-    /// A pasted or moved item's name is taken in the folder; `more` when other items are still to go, `merge` when
-    /// the folders can merge.
-    Conflict {
-        message: String,
-        more: bool,
-        merge: bool,
-    },
     DeleteImmediately(Vec<PathBuf>),
     /// A volume in use, which Force Eject unmounts anyway (Finder's NE31).
     EjectBusy(platform::Volume),
@@ -2473,6 +2466,8 @@ enum Finished {
     Emptied(io::Result<()>),
     /// The operation has run for `progress::SHOWN_AFTER`: Finder opens its progress window then.
     Slow,
+    /// The progress window's answer to a name conflict (`None` is Stop) and its «Aplicar a todo».
+    Answer(Option<Choice>, bool),
 }
 
 static WAKES: AtomicU64 = AtomicU64::new(0);
@@ -2579,27 +2574,6 @@ impl Files {
                 .destructive()
                 .confirm(tr!("delete-button"), move |_| self.delete_now(&paths))
             }
-            Prompt::Conflict {
-                message,
-                more,
-                merge,
-            } => {
-                let choose = move |choice: Option<Choice>| move |_| self.resume(choice);
-                let alert = Alert::new(message, "")
-                    .confirm(tr!("replace"), choose(Some(Choice::Replace)))
-                    .add_button(tr!("keep-both"), choose(Some(Choice::KeepBoth)));
-                let alert = match merge {
-                    true => alert.add_button(tr!("merge"), choose(Some(Choice::Merge))),
-                    false => alert,
-                }
-                .cancel(tr!("stop"), choose(None));
-                match more {
-                    true => alert
-                        .add_button(tr!("skip"), choose(Some(Choice::Skip)))
-                        .accessory_view(Checkbox::new(tr!("apply-to-all"), self.apply_all)),
-                    false => alert,
-                }
-            }
         }
     }
 
@@ -2643,7 +2617,7 @@ impl Files {
         let failed = |error: &io::Error| !ops::is_stopped(error);
         match done {
             Finished::Transfer(transfer, Ok(Some((from, merge)))) => {
-                self.ask(transfer, &from, merge)
+                self.ask(transfer, &from, merge, open_window)
             }
             Finished::Transfer(transfer, Ok(None)) => self.end_transfer(transfer, None),
             Finished::Transfer(transfer, Err(error)) => {
@@ -2657,6 +2631,11 @@ impl Files {
                 if !panels::is_open(PROGRESS_ID) {
                     open_window.open_value(Progress);
                 }
+            }
+            Finished::Answer(choice, all) => {
+                let mut apply_all = self.apply_all;
+                apply_all.set(all);
+                self.resume(choice);
             }
         }
     }
@@ -3142,8 +3121,9 @@ impl Files {
         });
     }
 
-    /// Raises the conflict alert for `from` and keeps the transfer until it is answered.
-    fn ask(mut self, transfer: Transfer, from: &Path, merge: bool) {
+    /// Asks about `from`'s taken name in the progress window, as Finder does, and keeps the transfer until it is
+    /// answered.
+    fn ask(mut self, transfer: Transfer, from: &Path, merge: bool, open_window: &OpenWindowAction) {
         let message = from
             .file_name()
             .map(|name| conflict_message(from, &transfer.folder.join(name), transfer.moving, merge))
@@ -3151,11 +3131,34 @@ impl Files {
         let more = transfer.left.len() > 1;
         self.apply_all.set(false);
         self.transfer.set(Some(transfer));
-        self.alert(Prompt::Conflict {
+        // Finder's buttons, left to right, Replace last as the default.
+        let buttons = [
+            Some(("keep-both", tr!("keep-both").to_owned())),
+            merge.then(|| ("merge", tr!("merge").to_owned())),
+            more.then(|| ("skip", tr!("skip").to_owned())),
+            Some(("stop", tr!("stop").to_owned())),
+            Some(("replace", tr!("replace").to_owned())),
+        ];
+        let runner = self.runner.peek().clone();
+        progress::ask(progress::Question {
             message,
-            more,
-            merge,
+            item: from.to_path_buf(),
+            buttons: buttons.into_iter().flatten().collect(),
+            apply_all: more,
+            reply: Box::new(move |id, all| {
+                let choice = match id {
+                    "replace" => Some(Choice::Replace),
+                    "keep-both" => Some(Choice::KeepBoth),
+                    "merge" => Some(Choice::Merge),
+                    "skip" => Some(Choice::Skip),
+                    _ => None,
+                };
+                runner.send(Finished::Answer(choice, all));
+            }),
         });
+        if !panels::is_open(PROGRESS_ID) {
+            open_window.open_value(Progress);
+        }
     }
 
     /// Delete Immediately…: removes the items for good, after Finder's alert, with no Undo.

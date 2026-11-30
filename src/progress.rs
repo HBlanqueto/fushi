@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -6,11 +9,11 @@ use bk::app::use_menu_action;
 use bk::main_menu::{use_menu_enabled, use_menu_label};
 use bk::platform::WindowControls;
 use bk::prelude::*;
-use torin::prelude::Gaps;
+use torin::prelude::{Gaps, Position};
 
 use crate::localize::tr;
 use crate::menus::SHOW_PROGRESS_WINDOW;
-use crate::{format, panels};
+use crate::{format, icons, panels, tags};
 
 pub const PROGRESS_ID: &str = "progress";
 /// Finder opens its progress window for an operation that is still running after this long.
@@ -30,6 +33,35 @@ pub struct Job {
 }
 
 static JOBS: Mutex<Vec<Arc<Job>>> = Mutex::new(Vec::new());
+
+/// A question an operation waits on, asked in the progress window as Finder asks a name conflict there.
+pub struct Question {
+    pub message: String,
+    pub item: PathBuf,
+    /// Answer ids and labels, left to right; the last is the default.
+    pub buttons: Vec<(&'static str, String)>,
+    /// Whether «Aplicar a todo» shows, for the items still to go.
+    pub apply_all: bool,
+    /// Takes the chosen id and «Aplicar a todo»; "stop" when the window closes first.
+    pub reply: Box<dyn Fn(&'static str, bool)>,
+}
+
+thread_local! {
+    static QUESTIONS: RefCell<Vec<Rc<Question>>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn ask(question: Question) {
+    QUESTIONS.with(|questions| questions.borrow_mut().push(Rc::new(question)));
+}
+
+fn answer(question: &Rc<Question>, id: &'static str, all: bool) {
+    QUESTIONS.with(|questions| {
+        questions
+            .borrow_mut()
+            .retain(|asked| !Rc::ptr_eq(asked, question))
+    });
+    (question.reply)(id, all);
+}
 
 fn jobs() -> std::sync::MutexGuard<'static, Vec<Arc<Job>>> {
     JOBS.lock().unwrap_or_else(PoisonError::into_inner)
@@ -127,6 +159,13 @@ impl Component for ProgressWindow {
         let controls = WindowControls::get();
         use_hook(move || controls.set_title(tr!("progress-title")));
         let dismiss = use_dismiss_window();
+        use_drop(|| {
+            let waiting = QUESTIONS.with(|questions| questions.borrow().clone());
+            waiting
+                .iter()
+                .for_each(|question| answer(question, "stop", false));
+        });
+        let questions = QUESTIONS.with(|questions| questions.borrow().clone());
         use_menu_enabled(SHOW_PROGRESS_WINDOW.id, true);
         use_menu_label(SHOW_PROGRESS_WINDOW.id, tr!("hide-progress-window"));
         use_menu_action(move |id| {
@@ -177,8 +216,83 @@ impl Component for ProgressWindow {
                 .width(Size::fill())
                 .padding(Gaps::new_all(16.0))
                 .spacing(16.0)
+                .children(
+                    questions
+                        .into_iter()
+                        .map(|question| Asked(question).into_element()),
+                )
                 .children(rows),
         )
+    }
+}
+
+// docs/finder-behavior: Finder's conflict row in its «Copiar» window, a 34 pt item icon with an 18 pt alert badge.
+const ASKED_ICON: f32 = 34.0;
+const ASKED_BADGE: f32 = 18.0;
+
+/// One question's row: the item's icon with the alert badge, the message, and the answers in a row.
+struct Asked(Rc<Question>);
+
+impl PartialEq for Asked {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Component for Asked {
+    fn render(&self) -> impl IntoElement {
+        let all = use_state(|| false);
+        let question = self.0.clone();
+        let icon = icons::icon(&question.item, ASKED_ICON)
+            .map_or_else(|| Image::system(Symbol::Document), Image::data)
+            .size(ASKED_ICON);
+        let badge = Image::system(Symbol::ExclamationMarkTriangleFill)
+            .color(tags::TagColor::Yellow.rgba())
+            .size(ASKED_BADGE);
+        let buttons = question.buttons.iter().map(|(id, label)| {
+            let (question, id) = (question.clone(), *id);
+            Button::new(label.clone())
+                .on_press(move |_| answer(&question, id, *all.peek()))
+                .into_element()
+        });
+        HStack::new()
+            .width(Size::fill())
+            .spacing(10.0)
+            .child(
+                rect()
+                    .width(Size::px(ASKED_ICON))
+                    .height(Size::px(ASKED_ICON))
+                    .child(icon)
+                    .child(
+                        rect()
+                            .position(
+                                Position::new_absolute()
+                                    .left(ASKED_ICON - ASKED_BADGE)
+                                    .top(ASKED_ICON - ASKED_BADGE),
+                            )
+                            .child(badge),
+                    ),
+            )
+            .child(
+                VStack::new()
+                    .width(Size::flex(1.0))
+                    .spacing(10.0)
+                    .cross_align(Alignment::Start)
+                    .child(Text::new(question.message.clone()))
+                    .child(
+                        HStack::new()
+                            .width(Size::fill())
+                            .spacing(6.0)
+                            .cross_align(Alignment::Center)
+                            .maybe_child(
+                                question
+                                    .apply_all
+                                    .then(|| Checkbox::new(tr!("apply-to-all"), all)),
+                            )
+                            .child(rect().width(Size::flex(1.0)))
+                            .children(buttons),
+                    ),
+            )
     }
 }
 
