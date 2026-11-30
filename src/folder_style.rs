@@ -123,7 +123,6 @@ impl Style {
 }
 
 const THEME: &str = "Malaysia";
-const DARK_THEME: &str = "Malaysia-Dark";
 
 // The installed Malaysia theme and its palette, read once.
 static MALAYSIA: LazyLock<Option<(PathBuf, FolderPalette)>> = LazyLock::new(|| {
@@ -134,27 +133,24 @@ static MALAYSIA: LazyLock<Option<(PathBuf, FolderPalette)>> = LazyLock::new(|| {
     })
 });
 
-/// The SVG of the theme's folder `name` in `tint`, or as `dark` draws it without one; None without the Malaysia theme.
-pub fn compose(name: &str, tint: Option<Rgba>, dark: bool) -> Option<Vec<u8>> {
+/// The SVG of the theme's folder `name`, in `tint` when given; None without the Malaysia theme.
+pub fn compose(name: &str, tint: Option<Rgba>) -> Option<Vec<u8>> {
     let (theme, palette) = MALAYSIA.as_ref()?;
-    composed(theme, palette, name, tint, dark)
+    composed(theme, palette, name, tint)
 }
 
-// A tint always starts from the light file, as the desktop's folder tint does, so a colored folder looks the same
-// in both schemes.
+// Always the light file: a tint starts from it, as the desktop's folder tint does, and an uncolored folder matches
+// the system's, which keeps its color in both schemes on macOS; a Linux theme draws its own figures by name first.
 fn composed(
     theme: &Path,
     palette: &FolderPalette,
     name: &str,
     tint: Option<Rgba>,
-    dark: bool,
 ) -> Option<Vec<u8>> {
-    let read =
-        |theme: &Path| fs::read_to_string(theme.join(format!("scalable/places/{name}.svg"))).ok();
+    let svg = fs::read_to_string(theme.join(format!("scalable/places/{name}.svg"))).ok()?;
     let svg = match tint {
-        Some(tint) => palette.tint(&read(theme)?, tint),
-        None if dark => read(&theme.with_file_name(DARK_THEME)).or_else(|| read(theme))?,
-        None => read(theme)?,
+        Some(tint) => palette.tint(&svg, tint),
+        None => svg,
     };
     Some(svg.into_bytes())
 }
@@ -203,17 +199,11 @@ mod tests {
     }
 
     #[test]
-    fn a_tinted_folder_starts_from_the_light_file_and_a_plain_one_follows_the_scheme() {
+    fn a_folder_is_composed_from_the_light_file_with_or_without_a_tint() {
         let root = std::env::temp_dir().join(format!("fushi-compose-{}", std::process::id()));
-        for (theme, color) in [(THEME, "#87ccf2"), (DARK_THEME, "#5b9fe3")] {
-            let places = root.join(theme).join("scalable/places");
-            fs::create_dir_all(&places).unwrap();
-            fs::write(
-                places.join("folder.svg"),
-                format!("<svg fill=\"{color}\"/>"),
-            )
-            .unwrap();
-        }
+        let places = root.join(THEME).join("scalable/places");
+        fs::create_dir_all(&places).unwrap();
+        fs::write(places.join("folder.svg"), "<svg fill=\"#87ccf2\"/>").unwrap();
         let palette = FolderPalette {
             light: FolderColors {
                 back: ["#7ebee8".into(), "#6cb5e1".into()],
@@ -229,14 +219,12 @@ mod tests {
             },
         };
         let theme = root.join(THEME);
-        let svg = |tint, dark| {
-            String::from_utf8(composed(&theme, &palette, "folder", tint, dark).unwrap()).unwrap()
-        };
+        let svg =
+            |tint| String::from_utf8(composed(&theme, &palette, "folder", tint).unwrap()).unwrap();
         let orange = Some(Rgba::rgb8(0xe8, 0xa3, 0x3d));
-        assert_eq!(svg(orange, true), "<svg fill=\"#e2b46e\"/>");
-        assert_eq!(svg(None, true), "<svg fill=\"#5b9fe3\"/>");
-        assert_eq!(svg(None, false), "<svg fill=\"#87ccf2\"/>");
-        assert_eq!(composed(&theme, &palette, "folder-nope", None, false), None);
+        assert_eq!(svg(orange), "<svg fill=\"#e2b46e\"/>");
+        assert_eq!(svg(None), "<svg fill=\"#87ccf2\"/>");
+        assert_eq!(composed(&theme, &palette, "folder-nope", None), None);
         fs::remove_dir_all(root).unwrap();
     }
 

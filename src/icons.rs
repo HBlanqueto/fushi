@@ -1,5 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::fs::Metadata;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -10,14 +12,16 @@ use crate::folder_style::{self, Adornment, EMOJI_CENTER, EMOJI_SIZE, Style};
 use crate::platform;
 use crate::tags::{self, TagColor};
 
-type Key = (PathBuf, u32, u64, bool);
+type Key = (PathBuf, u32, u64);
 
 thread_local! {
     static CACHE: RefCell<HashMap<Key, Option<Bytes>>> = RefCell::new(HashMap::new());
-    static FIGURES: RefCell<HashMap<(String, u32, bool), Option<Bytes>>> = RefCell::new(HashMap::new());
+    static FIGURES: RefCell<HashMap<(String, u32), Option<Bytes>>> = RefCell::new(HashMap::new());
     static THUMBNAILS_ARRIVED: Cell<u64> = const { Cell::new(0) };
     // The tags that tint a folder, by name; none while Settings ▸ Tags turns folder tints off.
     static TINTS: RefCell<Vec<(String, TagColor)>> = const { RefCell::new(Vec::new()) };
+    // Each listed item's last status-change time: writing its tags, records or image changes it.
+    static STATUS: RefCell<HashMap<PathBuf, (i64, i64)>> = RefCell::new(HashMap::new());
 }
 
 // The items whose icons Fushi changed (tags, Customize Folder, an image), and how to wake each view still open.
@@ -37,20 +41,16 @@ fn pixels(size: f32) -> u32 {
     }
 }
 
-fn dark() -> bool {
-    bk::theme::resolved().scheme.is_dark()
-}
-
 pub fn icon(path: &Path, size: f32) -> Option<Bytes> {
-    let (pixels, dark) = (pixels(size), dark());
+    let pixels = pixels(size);
     CACHE.with(|cache| {
         cache
             .borrow_mut()
-            .entry((path.to_path_buf(), pixels, platform::icon_revision(), dark))
+            .entry((path.to_path_buf(), pixels, platform::icon_revision()))
             .or_insert_with(|| {
                 style(path)
                     .filter(|_| !platform::is_package(path))
-                    .and_then(|style| styled(&style, pixels, dark))
+                    .and_then(|style| styled(&style, pixels))
                     .or_else(|| platform::icon(path, pixels))
                     .map(Bytes::from)
             })
@@ -60,17 +60,17 @@ pub fn icon(path: &Path, size: f32) -> Option<Bytes> {
 
 /// The theme's folder with the figure `name`, as Customize Folder's grid shows it.
 pub fn figure(name: &str, size: f32) -> Option<Bytes> {
-    let (pixels, dark) = (pixels(size), dark());
+    let pixels = pixels(size);
     FIGURES.with(|figures| {
         figures
             .borrow_mut()
-            .entry((name.to_owned(), pixels, dark))
+            .entry((name.to_owned(), pixels))
             .or_insert_with(|| {
                 let style = Style {
                     tint: None,
                     adornment: Some(Adornment::Figure(name.to_owned())),
                 };
-                styled(&style, pixels, dark).map(Bytes::from)
+                styled(&style, pixels).map(Bytes::from)
             })
             .clone()
     })
@@ -96,18 +96,19 @@ pub fn style(path: &Path) -> Option<Style> {
 }
 
 // The theme's folder recolored from the light file, else the theme's own `folder-<color>`; without a color the
-// scheme's folder, as the desktop tints it. An emoji goes over the picture: the SVG renderer has no fonts.
-fn styled(style: &Style, pixels: u32, dark: bool) -> Option<Vec<u8>> {
+// icon theme's own figure folder, else the light file's. An emoji goes over the picture: the SVG renderer has no fonts.
+fn styled(style: &Style, pixels: u32) -> Option<Vec<u8>> {
     let figure = match &style.adornment {
         Some(Adornment::Figure(name)) => name.as_str(),
         _ => "folder",
     };
     let base = match style.tint {
-        Some(tint) => folder_style::compose(figure, Some(tint.folder_tint()), dark).or_else(|| {
+        Some(tint) => folder_style::compose(figure, Some(tint.folder_tint())).or_else(|| {
             platform::named_icon(&[&format!("folder-{}", tint.theme_name()), figure], pixels)
         }),
-        None => platform::named_icon(&[figure], pixels)
-            .or_else(|| folder_style::compose(figure, None, dark)),
+        None => {
+            platform::named_icon(&[figure], pixels).or_else(|| folder_style::compose(figure, None))
+        }
     }?;
     match &style.adornment {
         Some(Adornment::Emoji(emoji)) => {
@@ -122,6 +123,16 @@ pub fn set_tints(tints: Vec<(String, TagColor)>) {
     if TINTS.with(|current| *current.borrow() != tints) {
         TINTS.set(tints);
         CACHE.with(|cache| cache.borrow_mut().clear());
+    }
+}
+
+/// Drops the icons of an item whose status changed since it was last listed, as when another app writes its tags or
+/// Customize Folder records.
+pub fn listed(path: &Path, metadata: &Metadata) {
+    let status = (metadata.ctime(), metadata.ctime_nsec());
+    let before = STATUS.with(|seen| seen.borrow_mut().insert(path.to_path_buf(), status));
+    if before.is_some_and(|before| before != status) {
+        CACHE.with(|cache| cache.borrow_mut().retain(|(cached, ..), _| cached != path));
     }
 }
 
@@ -169,11 +180,31 @@ fn forget_changed_icons() {
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         for (path, pixels) in changed {
-            for dark in [false, true] {
-                cache.remove(&(path.clone(), pixels, revision, dark));
-            }
+            cache.remove(&(path, pixels, revision));
         }
         cache.retain(|(path, ..), _| !restyled.contains(path));
     });
     THUMBNAILS_ARRIVED.set(THUMBNAILS_ARRIVED.get() + 1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_listed_item_whose_status_changed_draws_again() {
+        let path = std::env::temp_dir().join(format!("fushi-listed-{}", std::process::id()));
+        fs::write(&path, b"").unwrap();
+        let key = (path.clone(), 16, 0);
+        CACHE.with(|cache| cache.borrow_mut().insert(key.clone(), None));
+        listed(&path, &fs::metadata(&path).unwrap());
+        listed(&path, &fs::metadata(&path).unwrap());
+        assert!(CACHE.with(|cache| cache.borrow().contains_key(&key)));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        listed(&path, &fs::metadata(&path).unwrap());
+        assert!(!CACHE.with(|cache| cache.borrow().contains_key(&key)));
+        fs::remove_file(path).unwrap();
+    }
 }

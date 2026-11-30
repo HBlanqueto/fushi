@@ -66,6 +66,7 @@ pub fn list(dir: &Path, show_hidden: bool) -> io::Result<Vec<Item>> {
             if hidden && !show_hidden {
                 return None;
             }
+            crate::icons::listed(&path, &metadata);
             Some(Item {
                 display: crate::platform::display_name(&path),
                 name,

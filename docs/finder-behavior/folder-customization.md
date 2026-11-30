@@ -424,7 +424,7 @@ Code: `src/customize.rs` (the popover), `src/folder_style.rs` (records, figures,
 1. **Menus.** For one folder that is not a package, «Personalizar carpeta…» takes the place of «Etiquetas…» under the dots, in the item's context menu and in the File menu.
 2. **Popover.** Finder's 346 × 696 frame and rows: the live preview, the name, the dots (applied ones first with a check, then a divider), «Borrar todas las etiquetas», the grid and «Borrar». The grid offers the theme's 39 distinct figures in Finder's group order (Food and Drink has none). A dot toggles its tag at once; a figure applies at once.
 3. **AL15.** A figure on a folder with its own image asks first; «Eliminar y personalizar» removes the image. BK's `Alert` stacks the two buttons, as `NSAlert` does when a title does not fit half the row.
-4. **Drawing.** `icons::icon` resolves the style for the four views, the path bar, the drag picture, Get Info and the popover. A color recolors the light file of the installed `Malaysia` theme; without a color, Linux looks the figure up by name and macOS uses the theme only when it is under `$XDG_DATA_DIRS`, else Finder's records through `NSWorkspace`. An emoji is stamped at (0.5, 0.555), 0.32 of the edge.
+4. **Drawing.** `icons::icon` resolves the style for the four views, the path bar, the drag picture, Get Info and the popover. A color recolors the light file of the installed `Malaysia` theme; without a color, Linux looks the figure up by name in the current icon theme and macOS uses the theme's light file, as macOS's folders keep their color in both schemes, when the theme is under `$XDG_DATA_DIRS`, else Finder's records through `NSWorkspace`. An emoji is stamped at (0.5, 0.555), 0.32 of the edge.
 5. **Get Info.** A click selects the header icon. Edit ▸ Paste gives the item the pasteboard's image (on Linux, folders only), Copy copies the image, and Cut copies and removes it. A pasted image drops the folder's figure or emoji, without asking, as Finder does.
 6. **Settings.** «Tint folders based on tags» works; off, no tag tints a folder.
 
@@ -436,7 +436,7 @@ Verified on macOS 27.2 with the theme at `af948bbfa` under `$XDG_DATA_DIRS`, in 
 - The toolbar's Action menu has no tag row in Fushi yet, so it has no «Personalizar carpeta…».
 - The «+» menu of colorless tags, the emoji picker and Undo («Deshacer pegado») are not built.
 - A screen reader says a figure's theme name (`folder-music`), not a translated name.
-- Records another app writes show after Fushi restarts or the theme changes: only Fushi's own writes refresh the icon cache.
+- Records another app writes show the next time Fushi lists the folder: an item whose status-change time moved draws again (`icons::listed`). Linux lists again at once, as inotify reports attribute changes; macOS's kqueue watch does not, so there the icon changes on the next visit.
 - Fushi's sidebar draws symbols, as Finder's does; how Finder's sidebar shows a customized folder was not measured.
 - Malaysia's portal keeps its own copy of the palette arithmetic; it can call `ctdesign::FolderPalette`.
 
