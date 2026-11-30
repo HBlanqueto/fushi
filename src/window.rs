@@ -422,20 +422,27 @@ impl Component for FinderWindow {
                 folder_views.write().insert(folder, view);
             }
         });
-        use_side_effect(move || {
-            let (mut place, mut selection, mut recent_folders) = (place, selection, recent_folders);
-            let current = history.read().current().clone();
-            place.set_if_modified(current.clone());
-            selection.set(Vec::new());
-            let mut expanded = expanded;
-            expanded.set(HashSet::new());
-            // Recents and the other places that are not folders stay out of Go ▸ Recent Folders.
-            if let Some(folder) = current.as_local().filter(|folder| folder.is_dir()) {
-                let mut recent = recent_folders.peek().clone();
-                recent.retain(|listed| listed != folder);
-                recent.insert(0, folder.to_path_buf());
-                recent.truncate(RECENT_FOLDERS_KEPT);
-                recent_folders.set_if_modified(recent);
+        use_side_effect({
+            let mut shown = None::<Location>;
+            move || {
+                let (mut place, mut selection, mut recent_folders) =
+                    (place, selection, recent_folders);
+                let current = history.read().current().clone();
+                place.set_if_modified(current.clone());
+                // Split View trades histories on one folder too: only a new folder drops the selection and open folders.
+                if shown.replace(current.clone()).as_ref() != Some(&current) {
+                    selection.set(Vec::new());
+                    let mut expanded = expanded;
+                    expanded.set(HashSet::new());
+                }
+                // Recents and the other places that are not folders stay out of Go ▸ Recent Folders.
+                if let Some(folder) = current.as_local().filter(|folder| folder.is_dir()) {
+                    let mut recent = recent_folders.peek().clone();
+                    recent.retain(|listed| listed != folder);
+                    recent.insert(0, folder.to_path_buf());
+                    recent.truncate(RECENT_FOLDERS_KEPT);
+                    recent_folders.set_if_modified(recent);
+                }
             }
         });
         use_side_effect(move || {
