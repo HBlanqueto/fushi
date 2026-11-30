@@ -20,6 +20,7 @@ The reader is an engineer who builds Fushi's views, file operations or window ch
 | [micro-animations.md](micro-animations.md) | Frame-by-frame motion of the search field, toolbar buttons, menus, overflow button, sidebar, selection, active look and bars |
 | [feature-catalogue.md](feature-catalogue.md) | Every Finder function, hidden ones included: trigger, source, Linux mapping and Fushi's status |
 | [get-info.md](get-info.md) | Info window, Inspector and summary window |
+| [folder-customization.md](folder-customization.md) | Customize Folder popover, tag tints, folder symbols and emoji, custom icons, their storage and Linux equivalents |
 | [quick-look.md](quick-look.md) | Quick Look panel |
 | [status-bar.md](status-bar.md) | Status bar text formats and the icon-size slider |
 | [settings.md](settings.md) | Settings window: chrome, size per tab, layout of each tab, tab-switch animation |
