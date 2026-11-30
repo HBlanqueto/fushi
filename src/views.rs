@@ -57,9 +57,10 @@ const LIST_ROW_HEIGHT: f32 = 20.0;
 const LIST_COLUMN_WIDTHS: [(usize, f32); 3] = [(DATE_MODIFIED, 181.0), (SIZE, 97.0), (KIND, 121.0)];
 // Finder's Kind cell at its default width: 115 pt less 6 pt of inset on each side.
 const KIND_TEXT_WIDTH: f32 = 103.0;
-// Finder's column view, measured: 245 pt columns; the preview column's content is 203 pt wide, its
-// picture box 269 pt tall.
+// Finder's column view, measured: 245 pt columns and rows 22 pt apart; the preview column's content is 203 pt
+// wide, its picture box 269 pt tall.
 const BROWSER_COLUMN_WIDTH: f32 = 245.0;
+const BROWSER_ROW_HEIGHT: f32 = 22.0;
 const PREVIEW_SIZE: f32 = 203.0;
 const COLUMN_PICTURE: f32 = 269.0;
 // Finder's preview pane is 250 pt at every window width (measured at 920, 1100 and 1400 pt): its
@@ -1123,9 +1124,9 @@ fn column_nodes(items: &[Item], path: &[usize], listing: Listing) -> Vec<TreeNod
         .map(|(index, item)| {
             let node = TreeNode::new(item.display.clone())
                 .icon(item_image(item, icon_size))
-                .expandable(item.is_dir);
+                .expandable(is_folder(item));
             match path.split_first() {
-                Some((&chosen, rest)) if chosen == index && item.is_dir => {
+                Some((&chosen, rest)) if chosen == index && is_folder(item) => {
                     column_nodes(&listed(&item.path, listing), rest, listing)
                         .into_iter()
                         .fold(node, TreeNode::child)
@@ -1148,7 +1149,7 @@ pub fn disclose(items: Vec<Item>, expanded: &HashSet<PathBuf>, listing: Listing)
     items
         .into_iter()
         .flat_map(|item| {
-            let children = if item.is_dir && expanded.contains(&item.path) {
+            let children = if is_folder(&item) && expanded.contains(&item.path) {
                 disclose(listed(&item.path, listing), expanded, listing)
             } else {
                 Vec::new()
@@ -1162,7 +1163,7 @@ pub fn disclose(items: Vec<Item>, expanded: &HashSet<PathBuf>, listing: Listing)
 fn nested_folders(folder: &Path, listing: Listing) -> Vec<PathBuf> {
     listed(folder, listing)
         .into_iter()
-        .filter(|item| item.is_dir)
+        .filter(is_folder)
         .flat_map(|item| {
             let deeper = nested_folders(&item.path, listing);
             std::iter::once(item.path).chain(deeper)
@@ -1200,9 +1201,14 @@ fn disclosure_rows(
                 .path
                 .strip_prefix(current)
                 .map_or(0, |inside| inside.components().count().saturating_sub(1)),
-            expanded: item.is_dir.then(|| expanded.contains(&item.path)),
+            expanded: is_folder(item).then(|| expanded.contains(&item.path)),
         })
         .collect()
+}
+
+// A folder the list and column views open; a package (an app, a bundle) is one item there, as in Finder.
+fn is_folder(item: &Item) -> bool {
+    item.is_dir && !platform::is_package(&item.path)
 }
 
 fn listed(folder: &Path, (order, show_hidden): Listing) -> Vec<Item> {
@@ -1640,6 +1646,7 @@ fn column_view(items: &[Item], column_path: State<Vec<usize>>, listing: Listing)
     Browser::new(tr!("contents"), column_nodes(&items, &path, listing))
         .style(|style| OutlineViewStyle {
             column_width: BROWSER_COLUMN_WIDTH,
+            row_height: BROWSER_ROW_HEIGHT,
             ..style
         })
         .selection(column_path)
