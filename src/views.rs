@@ -1700,6 +1700,21 @@ fn gallery_view(
             .maybe(chosen == Some(index), |thumbnail| {
                 thumbnail.background_style(ShapeStyle::Role(Role::SystemFill))
             })
+            // A list item, as Finder's thumbnails: a screen reader's press or AXSelected selects it alone.
+            .a11y_role(AccessibilityRole::ListItem)
+            .a11y_alt(item.display.clone())
+            .a11y_builder({
+                let shown = selected.contains(&index);
+                move |node| {
+                    node.set_selected(shown);
+                    node.add_action(AccessibilityAction::Click);
+                }
+            })
+            .on_accessibility_action(move |event: Event<AccessibilityActionEventData>| {
+                if event.action == AccessibilityAction::Click {
+                    selection.set(vec![index]);
+                }
+            })
             .on_mouse_down(move |event: Event<MouseEventData>| {
                 let keeps =
                     event.button == Some(MouseButton::Right) && selection.peek().contains(&index);
