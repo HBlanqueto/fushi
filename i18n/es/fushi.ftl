@@ -334,6 +334,7 @@ date-at = { $day } { $month ->
         [11] nov
        *[12] dic
     } { $year }, { $time }
+date-short = { $padded_day }/{ $padded_month }/{ $year }, { $time }
 # Column view preview.
 kind-and-size = { $kind } - { $size }
 hide-preview = Ocultar vista previa

@@ -37,15 +37,22 @@ fn local(when: SystemTime) -> Option<CivilDateTime> {
 /// Finder's Date Modified at its default column width: "Today at 9:30 AM", "Yesterday at …",
 /// else "Mar 1, 2025 at 12:00 PM" (NSDateFormatter, medium date, short time, relative).
 pub fn date_modified(when: SystemTime) -> String {
-    date_text(when, true)
+    date_text(when, true, false)
+}
+
+/// The same formatter at the width a field leaves it, as the preview's dates: the short level
+/// («27/11/26, 10:55 am») under 145 pt, where Finder's 140 pt Last Opened field switches
+/// (docs/finder-behavior/preview-pane.md; list-view.md "Width-adaptive format").
+pub fn date_in(when: SystemTime, room: f32) -> String {
+    date_text(when, true, room < 145.0)
 }
 
 /// The same date always written out, as Get Info's General rows (docs/finder-behavior/get-info.md).
 pub fn date_absolute(when: SystemTime) -> String {
-    date_text(when, false)
+    date_text(when, false, false)
 }
 
-fn date_text(when: SystemTime, relative: bool) -> String {
+fn date_text(when: SystemTime, relative: bool, short: bool) -> String {
     let (Some(at), Some(now)) = (local(when), local(SystemTime::now())) else {
         return String::new();
     };
@@ -68,13 +75,24 @@ fn date_text(when: SystemTime, relative: bool) -> String {
     } else if relative && at.date == now.date.add_days(-1) {
         tr!("yesterday-at", time = time)
     } else {
-        let absolute = tr!(
-            "date-at",
-            month = at.date.month,
-            day = at.date.day.to_string(),
-            year = at.date.year.to_string(),
-            time = time.clone()
-        );
+        let absolute = match short {
+            true => tr!(
+                "date-short",
+                month = at.date.month,
+                day = at.date.day,
+                padded_month = format!("{:02}", at.date.month),
+                padded_day = format!("{:02}", at.date.day),
+                year = format!("{:02}", at.date.year % 100),
+                time = time.clone()
+            ),
+            false => tr!(
+                "date-at",
+                month = at.date.month,
+                day = at.date.day.to_string(),
+                year = at.date.year.to_string(),
+                time = time.clone()
+            ),
+        };
         // es_MX's relative dates also name the day before yesterday ("antier"); en_US's do not.
         if relative && at.date == now.date.add_days(-2) {
             tr!("day-before-yesterday-at", time = time, date = absolute)
@@ -121,6 +139,13 @@ mod tests {
     fn local_reads_the_calendar_fields_of_a_time() {
         let at = local(UNIX_EPOCH + std::time::Duration::from_secs(86_400 * 400)).unwrap();
         assert_eq!((at.date.year, at.date.month), (1971, 2));
+    }
+
+    #[test]
+    fn a_narrow_field_writes_an_old_date_in_figures() {
+        let old = UNIX_EPOCH + std::time::Duration::from_secs(86_400 * 400);
+        assert!(date_in(old, 140.0).contains('/'));
+        assert!(!date_in(old, 176.0).contains('/'));
     }
 
     #[test]

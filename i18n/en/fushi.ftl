@@ -337,6 +337,12 @@ date-at = { $month ->
         [11] Nov
        *[12] Dec
     } { $day }, { $year } at { $time }
+# A narrow field's date. English writes the month and day unpadded; the selects only name the padded ones.
+date-short = { $padded_month ->
+       *[other] { $padded_day ->
+               *[other] { $month }/{ $day }/{ $year }, { $time }
+           }
+    }
 # Column view preview.
 kind-and-size = { $kind } - { $size }
 hide-preview = Hide Preview

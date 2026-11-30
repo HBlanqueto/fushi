@@ -16,8 +16,8 @@ use objc2_app_kit::{
     NSGraphicsContext, NSImage, NSWorkspace,
 };
 use objc2_foundation::{
-    NSDictionary, NSFileManager, NSPoint, NSRect, NSSize, NSString, NSURL,
-    NSURLLocalizedTypeDescriptionKey,
+    NSDate, NSDictionary, NSFileManager, NSMetadataItem, NSMetadataItemLastUsedDateKey, NSPoint,
+    NSRect, NSSize, NSString, NSURL, NSURLLocalizedTypeDescriptionKey,
 };
 
 use crate::folder_style::Adornment;
@@ -419,6 +419,17 @@ pub fn search(
         });
     }
     Search(Some(child))
+}
+
+/// Finder's Last Opened: Spotlight's `kMDItemLastUsedDate`, which only opening an item sets.
+pub fn last_opened(path: &Path) -> Option<std::time::SystemTime> {
+    let url = file_url(path)?;
+    let item = NSMetadataItem::initWithURL(NSMetadataItem::alloc(), &url)?;
+    // SAFETY: the key is a static NSString that Foundation exports.
+    let key = unsafe { NSMetadataItemLastUsedDateKey };
+    let date = item.valueForAttribute(key)?.downcast::<NSDate>().ok()?;
+    let seconds = date.timeIntervalSince1970();
+    (seconds >= 0.0).then(|| std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(seconds))
 }
 
 // shortcut: an mdfind child, unsorted; upgrade to NSMetadataQuery sorted by kMDItemLastUsedDate when Recents needs Finder's order.

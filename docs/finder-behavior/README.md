@@ -14,6 +14,7 @@ The reader is an engineer who builds Fushi's views, file operations or window ch
 | [list-view.md](list-view.md) | Columns, header and sorting, rows, stripes, date, size and kind formats, disclosure |
 | [column-view.md](column-view.md) | Column chain, rows, resize grip, selection, preview column |
 | [gallery-view.md](gallery-view.md) | Large preview, thumbnail strip, preview pane, Quick Actions |
+| [preview-pane.md](preview-pane.md) | View ▸ Show Preview: layout, text styles, folder size, dates, tags, selections |
 | [context-menus.md](context-menus.md) | Menus on empty space, files, folders, apps, several items, sidebar and path bar |
 | [item-flows.md](item-flows.md) | New Folder, Duplicate, Make Alias, inline rename, invalid names, trash, Undo titles, drag modifiers |
 | [animations.md](animations.md) | Transitions and the toolbar in a narrow window |

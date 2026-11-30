@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use bk::app::{Action, COPY, PASTE};
+use bk::app::{Action, COPY, PASTE, use_published};
 use bk::buttons::MenuButton;
 use bk::drag::DragPayload;
 use bk::menu::{CheckState, MenuIcon, MenuItem};
 use bk::prelude::*;
+use bk::token_field::TokenField;
 use bk::views::collection::{
     self as collection, COLLECTION, CollectionView, FieldEditor, select, type_select,
     type_select_prefix,
@@ -32,7 +33,7 @@ use crate::menus::{
     SORT_BY_SIZE, SORT_BY_TAGS, USE_GROUPS, alternate, bare, labeled, sort_items, tag_dots,
 };
 use crate::ops::Rename;
-use crate::{format, icons, platform};
+use crate::{format, icons, info, platform, tags};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
@@ -53,14 +54,22 @@ const LIST_ROW_HEIGHT: f32 = 20.0;
 const LIST_COLUMN_WIDTHS: [(usize, f32); 3] = [(DATE_MODIFIED, 181.0), (SIZE, 97.0), (KIND, 121.0)];
 // Finder's Kind cell at its default width: 115 pt less 6 pt of inset on each side.
 const KIND_TEXT_WIDTH: f32 = 103.0;
-// Finder's column view, measured: 245 pt columns; the preview shows a 203 pt picture of the item.
+// Finder's column view, measured: 245 pt columns; the preview column's content is 203 pt wide, its
+// picture box 269 pt tall.
 const BROWSER_COLUMN_WIDTH: f32 = 245.0;
 const PREVIEW_SIZE: f32 = 203.0;
-// Finder's preview pane is 250 pt at every window width (measured at 920, 1100 and 1400 pt), its
-// Quick Actions band 70 pt under the scroll area; the rows follow column-view.md, "Preview column".
+const COLUMN_PICTURE: f32 = 269.0;
+// Finder's preview pane is 250 pt at every window width (measured at 920, 1100 and 1400 pt): its
+// content 230 pt wide 10 pt in, the picture box at most 302 pt tall, the Quick Actions band 70 pt
+// under the scroll area (docs/finder-behavior/preview-pane.md).
 pub const PREVIEW_PANE_WIDTH: f32 = 250.0;
+const PREVIEW_PANE_CONTENT: f32 = 230.0;
+const PANE_PICTURE: f32 = 302.0;
+const PREVIEW_INSET: f32 = 10.0;
 const QUICK_ACTIONS_HEIGHT: f32 = 70.0;
 const INFO_ROW_HEIGHT: f32 = 22.0;
+// Finder starts a date's field 6 pt after its title.
+const INFO_GAP: f32 = 6.0;
 // Finder's gallery view, measured with medium thumbnails: the preview fills the content 32 pt in;
 // 48 pt thumbnails sit 11 pt apart, the selected one on a backing 3 pt larger on each side, over a
 // 19 pt scroller.
@@ -280,22 +289,51 @@ pub fn preview_pane(
         .read()
         .last()
         .and_then(|&index| items.get(index).cloned());
-    VStack::new()
-        .expanded()
-        .spacing(0.0)
-        .content(Content::flex())
-        .child(
-            ScrollView::new()
-                .width(Size::fill())
-                .height(Size::flex(1.0))
-                .maybe_child(item.as_ref().map(|item| preview(item).into_element())),
-        )
-        .maybe_child(item.map(|item| quick_actions(&item, on_action)))
-        .into_element()
+    PreviewPane { item, on_action }.into_element()
 }
 
-// Finder's Quick Actions band at the foot of the pane: opaque in the content's color under a hairline,
-// «Más…» (More…) centered. Fushi has no Quick Actions, so «Más…» opens the item's own actions.
+#[derive(PartialEq)]
+struct PreviewPane {
+    item: Option<Item>,
+    on_action: Callback<String, ()>,
+}
+
+impl Component for PreviewPane {
+    fn render(&self) -> impl IntoElement {
+        let mut viewport = use_state(|| f32::INFINITY);
+        VStack::new()
+            .expanded()
+            .spacing(0.0)
+            .content(Content::flex())
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .height(Size::flex(1.0))
+                    .on_sized(move |event: Event<SizedEventData>| {
+                        viewport.set_if_modified(event.area.height())
+                    })
+                    .child(
+                        ScrollView::new()
+                            .expanded()
+                            .maybe_child(self.item.as_ref().map(|item| {
+                                preview(
+                                    item,
+                                    (PREVIEW_PANE_CONTENT, PANE_PICTURE),
+                                    *viewport.read(),
+                                )
+                            })),
+                    ),
+            )
+            .maybe_child(
+                self.item
+                    .as_ref()
+                    .map(|item| quick_actions(item, self.on_action.clone())),
+            )
+    }
+}
+
+// Finder's Quick Actions band at the foot of the pane: opaque in the content's color, «Más…» (More…)
+// centered. Fushi has no Quick Actions, so «Más…» opens the item's own actions.
 fn quick_actions(item: &Item, on_action: Callback<String, ()>) -> Element {
     // shortcut: the pane reads no place, so in the Trash its menu shows a folder's entries; pass the window's
     // place when the pane matters there.
@@ -310,7 +348,6 @@ fn quick_actions(item: &Item, on_action: Callback<String, ()>) -> Element {
         .height(Size::px(QUICK_ACTIONS_HEIGHT))
         .spacing(0.0)
         .background_style(ShapeStyle::Role(Role::WindowBackground))
-        .child(Divider::new())
         .child(
             VStack::new()
                 .expanded()
@@ -1196,73 +1233,166 @@ fn item_at(items: &[Item], path: &[usize], listing: Listing) -> Option<Item> {
     item_at(&listed(&item.path, listing), rest, listing)
 }
 
-fn preview(item: &Item) -> impl IntoElement {
-    let size = if item.is_dir {
-        tr!("no-size").to_string()
-    } else {
-        format::byte_count(item.size)
-    };
-    // Finder's preview shows the kind that fits beside the size: «Texto sin formato - 5 bytes».
-    let font = TableStyle::tengen().font.size as f32;
-    let room = PREVIEW_PANE_WIDTH
-        - 2.0 * SPACE_3
-        - bk::menu::measure_text(&tr!("kind-and-size", kind = "", size = size.clone()), font);
-    VStack::new()
-        .width(Size::fill())
-        .padding(SPACE_3)
-        .spacing(SPACE_1)
-        .child(item_image(item, PREVIEW_SIZE))
-        .child(Text::new(item.display.clone()).font(HEADLINE))
-        .child(
-            Text::new(tr!(
-                "kind-and-size",
-                kind = finder_kind(item, room),
-                size = size
-            ))
-            .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
-        )
-        .child(information(item))
+/// The preview of `item` in `width`, its picture box at most `tallest` and smaller in a short
+/// `viewport`, as Finder's pane and preview column; keyed by the item, so each counts afresh.
+fn preview(item: &Item, (width, tallest): (f32, f32), viewport: f32) -> Element {
+    rect()
+        .key(&item.path)
+        .child(Preview {
+            item: item.clone(),
+            width,
+            tallest,
+            viewport,
+        })
+        .into_element()
 }
 
-// docs/finder-behavior/column-view.md, "Preview column": «Información», then Created, Modified and
-// Last opened, each title on the left and its date on the right, a hairline between rows.
-fn information(item: &Item) -> Element {
-    let metadata = fs::metadata(&item.path).ok();
-    let created = metadata.as_ref().and_then(|data| data.created().ok());
-    let opened = metadata.as_ref().and_then(|data| data.accessed().ok());
-    let row = |title: &'static str, when: Option<SystemTime>| {
-        when.map(|when| {
-            HStack::new()
-                .width(Size::fill())
-                .height(Size::px(INFO_ROW_HEIGHT))
-                .cross_align(Alignment::Center)
-                .child(
-                    rect().width(Size::flex(1.0)).child(
-                        Text::new(title)
-                            .line_limit(1)
-                            .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
+// Finder's preview (docs/finder-behavior/preview-pane.md): the picture, the name and kind left-aligned
+// under it, Information and Tags.
+#[derive(PartialEq)]
+struct Preview {
+    item: Item,
+    width: f32,
+    tallest: f32,
+    viewport: f32,
+}
+
+impl Component for Preview {
+    fn render(&self) -> impl IntoElement {
+        let (item, width) = (&self.item, self.width);
+        // Finder counts a folder and reads Last Opened without holding up the pane: «--» until they land.
+        // shortcut: a count runs on after the selection moves on; add a stop flag if big folders show the cost.
+        let found = use_published(None, {
+            let (path, is_dir) = (item.path.clone(), item.is_dir);
+            move |publisher| {
+                std::thread::spawn(move || {
+                    let size = is_dir.then(|| info::measure(&path).0);
+                    publisher.send(Some((size, platform::last_opened(&path))));
+                });
+            }
+        });
+        let tokens = use_state({
+            let path = item.path.clone();
+            move || tags::tags(&path)
+        });
+        use_side_effect({
+            let path = item.path.clone();
+            move || {
+                let chosen = tokens.read().clone();
+                if chosen != tags::tags(&path) && tags::set_tags(&path, &chosen).is_ok() {
+                    icons::restyle(std::slice::from_ref(&path));
+                }
+            }
+        });
+        let (counted, opened) = (*found.read()).unwrap_or_default();
+        let size = match counted {
+            Some(bytes) => format::byte_count(bytes),
+            None if item.is_dir => tr!("no-size").to_string(),
+            None => format::byte_count(item.size),
+        };
+        // Finder's preview shows the kind that fits beside the size: «Texto sin formato - 5 bytes».
+        let kind_size = tr!("kind-and-size", kind = "", size = size.clone());
+        let room = width - bk::menu::measure_text(&kind_size, SUBHEADLINE.size as f32);
+        // Finder's picture box gives up height in a short pane, down to 192 pt (at 578, 378 and 298 pt).
+        let picture = (self.viewport - 148.0).clamp(192.0, self.tallest);
+        let below = |top: f32, bottom: f32| Gaps::new(top, 0.0, bottom, 0.0);
+        VStack::new()
+            .width(Size::px(width + 2.0 * PREVIEW_INSET))
+            .padding(PREVIEW_INSET)
+            .spacing(0.0)
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .height(Size::px(picture))
+                    .center()
+                    .child(item_image(item, width.min(picture))),
+            )
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .height(Size::px(48.0))
+                    .main_align(Alignment::End)
+                    .padding(below(0.0, 2.0))
+                    .child(Text::new(item.display.clone()).font(TITLE_3).line_limit(2)),
+            )
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .height(Size::px(24.0))
+                    .padding(below(2.0, 0.0))
+                    .child(
+                        Text::new(tr!(
+                            "kind-and-size",
+                            kind = finder_kind(item, room),
+                            size = size
+                        ))
+                        .font(SUBHEADLINE)
+                        .line_limit(1)
+                        .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
                     ),
-                )
-                // Finder's pane dates are relative, «hoy, 6:08 p.m.», as in list view.
-                .child(Text::new(format::date_modified(when)).line_limit(1))
-        })
+            )
+            .child(information(item, opened, width))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .height(Size::px(34.0))
+                    .main_align(Alignment::End)
+                    .padding(below(0.0, 5.0))
+                    .child(Text::new(tr!("tags")).font(CALLOUT).bold(true)),
+            )
+            .child(TokenField::new(tokens, tr!("info-add-tags")).width(Size::fill()))
+    }
+}
+
+// «Información», then Created, Modified and Last opened: each title on the left and its date on the
+// right, written as wide as the title leaves room for, a hairline between rows.
+fn information(item: &Item, opened: Option<SystemTime>, width: f32) -> Element {
+    let created = fs::metadata(&item.path)
+        .ok()
+        .and_then(|data| data.created().ok());
+    let row = |title: &'static str, when: SystemTime| {
+        let room = width - bk::menu::measure_text(title, SUBHEADLINE.size as f32) - INFO_GAP;
+        HStack::new()
+            .width(Size::fill())
+            .height(Size::px(INFO_ROW_HEIGHT))
+            .cross_align(Alignment::Center)
+            .child(
+                rect().width(Size::flex(1.0)).child(
+                    Text::new(title)
+                        .font(SUBHEADLINE)
+                        .line_limit(1)
+                        .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
+                ),
+            )
+            .child(
+                Text::new(format::date_in(when, room))
+                    .font(SUBHEADLINE)
+                    .line_limit(1),
+            )
+            .into_element()
     };
-    VStack::new()
+    let rows = [
+        (tr!("preview-created"), created),
+        (tr!("preview-modified"), item.modified),
+        (tr!("preview-last-opened"), opened),
+    ]
+    .into_iter()
+    .filter_map(|(title, when)| when.map(|when| row(title, when)));
+    let mut list = VStack::new()
         .width(Size::fill())
         .spacing(0.0)
         .cross_align(Alignment::Start)
         .child(
-            rect()
-                .height(Size::px(INFO_ROW_HEIGHT))
-                .main_align(Alignment::End)
-                .child(Text::new(tr!("preview-information")).font(HEADLINE)),
-        )
-        .maybe_child(row(tr!("preview-created"), created))
-        .child(Divider::new())
-        .maybe_child(row(tr!("preview-modified"), item.modified))
-        .child(Divider::new())
-        .maybe_child(row(tr!("preview-last-opened"), opened))
-        .into_element()
+            rect().height(Size::px(INFO_ROW_HEIGHT)).child(
+                Text::new(tr!("preview-information"))
+                    .font(CALLOUT)
+                    .bold(true),
+            ),
+        );
+    for (index, row) in rows.enumerate() {
+        list = list.maybe_child((index > 0).then(Divider::new)).child(row);
+    }
+    list.into_element()
 }
 
 fn column_view(items: &[Item], column_path: State<Vec<usize>>, listing: Listing) -> Browser {
@@ -1281,7 +1411,11 @@ fn column_view(items: &[Item], column_path: State<Vec<usize>>, listing: Listing)
                 |item| {
                     ScrollView::new()
                         .expanded()
-                        .child(preview(&item))
+                        .child(preview(
+                            &item,
+                            (PREVIEW_SIZE, COLUMN_PICTURE),
+                            f32::INFINITY,
+                        ))
                         .into_element()
                 },
             )

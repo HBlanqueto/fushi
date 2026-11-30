@@ -696,6 +696,19 @@ pub fn recents() -> Vec<PathBuf> {
         .collect()
 }
 
+/// Finder's Last Opened: when an app last used `path`, as GTK records it in `recently-used.xbel`; none
+/// for an item no app recorded (a file's access time changes whenever anything reads it).
+pub fn last_opened(path: &Path) -> Option<SystemTime> {
+    let href = bk::portal::file_uri(path);
+    let bookmarks = read_text(&recents_file()).and_then(|text| xbel::parse(&text))?;
+    let bookmark = bookmarks.iter().find(|bookmark| bookmark.href == href)?;
+    let seconds = [&bookmark.modified, &bookmark.visited]
+        .into_iter()
+        .filter_map(|time| xbel::seconds(time))
+        .max()?;
+    Some(UNIX_EPOCH + std::time::Duration::from_secs(u64::try_from(seconds).ok()?))
+}
+
 fn accessible(path: &Path) -> bool {
     let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
         return false;
