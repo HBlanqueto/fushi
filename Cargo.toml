@@ -41,6 +41,7 @@ zbus = "5"
 
 # The pure freedesktop parsers also run their tests on macOS.
 [dev-dependencies]
+bk = { git = "https://github.com/HBlanqueto/barrierkit", branch = "main", features = ["testing"] }
 quick-xml = "0.41"
 
 [target.'cfg(target_os = "macos")'.dependencies]

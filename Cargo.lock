@@ -362,6 +362,7 @@ dependencies = [
  "freya-edit",
  "freya-engine",
  "freya-skia-safe",
+ "freya-testing",
  "futures-channel",
  "futures-util",
  "i18n-embed",
@@ -1040,6 +1041,22 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "freya-testing"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cca1f28c0e62e9b62115a99d5e57ba9237abb23267c76f8ba65e5b5b3d4252da"
+dependencies = [
+ "accesskit",
+ "freya-clipboard",
+ "freya-components",
+ "freya-core",
+ "freya-engine",
+ "futures-channel",
+ "ragnarok",
+ "torin",
 ]
 
 [[package]]

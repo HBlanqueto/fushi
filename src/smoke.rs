@@ -1,0 +1,33 @@
+//! The folder window navigates in each view without a crash: BK bd7b9450's hook panic came at the first navigation.
+
+use std::fs;
+
+use bk::prelude::*;
+use bk::testing::TestWindow;
+use torin::prelude::Size2D;
+
+use crate::location::Location;
+use crate::menus::{AS_COLUMNS, AS_GALLERY, AS_ICONS, AS_LIST, BACK, ENCLOSING_FOLDER, FORWARD};
+use crate::window::{FinderWindow, Open};
+
+#[test]
+fn each_view_goes_up_back_and_forward_without_a_crash() {
+    let folder = std::env::temp_dir().join(format!("fushi-smoke-{}", std::process::id()));
+    fs::create_dir_all(folder.join("inner")).unwrap();
+    fs::write(folder.join("note.txt"), "note").unwrap();
+    let open = Open {
+        folder: Location::Local(folder.clone()),
+        select: Vec::new(),
+    };
+    let app = Application::new(crate::ID)
+        .window("Fushi", move || FinderWindow(Some(open.clone())))
+        .options(|window| window.window_style(WindowStyle::HiddenTitleBar));
+    let mut window = TestWindow::new(app, Size2D::new(920.0, 436.0));
+    for view in [AS_ICONS, AS_LIST, AS_COLUMNS, AS_GALLERY] {
+        window.perform(view.id);
+        for step in [ENCLOSING_FOLDER, BACK, FORWARD, BACK] {
+            window.perform(step.id);
+        }
+    }
+    let _ = fs::remove_dir_all(folder);
+}

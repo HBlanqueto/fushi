@@ -22,6 +22,8 @@ mod progress;
 mod quick_look;
 mod settings;
 mod sidebar;
+#[cfg(test)]
+mod smoke;
 mod split;
 mod tags;
 mod toolbar;
