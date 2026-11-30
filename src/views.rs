@@ -136,6 +136,7 @@ pub fn content(
             let menu = menu.clone();
             let view = list_view(items, selection, open, sort_order)
                 .draggable(drag_payload(items))
+                .drag_preview(drag_preview(items, TableStyle::tengen().icon_size))
                 .drop_destination(accepts_drops(items), drop_action(items, current, drop_into))
                 .context_menu(move |targets| menu(targets), on_action)
                 .disclosure_rows(disclosure_rows(items, current, &expanded.read()), {
