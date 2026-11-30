@@ -252,6 +252,8 @@ paste-items = { $count ->
 }
 put-back = Put Back
 undo-title = { $action ->
+    [tag-add] Undo Add Tag “{ $name }”
+    [tag-remove] Undo Remove Tag “{ $name }”
     [new-folder] Undo New Folder
     [new-folder-with] { $count ->
         [one] Undo New Folder with “{ $name }”
@@ -273,6 +275,8 @@ undo-title = { $action ->
    *[other] Undo
 }
 redo-title = { $action ->
+    [tag-add] Redo Add Tag “{ $name }”
+    [tag-remove] Redo Remove Tag “{ $name }”
     [new-folder] Redo New Folder
     [new-folder-with] { $count ->
         [one] Redo New Folder with “{ $name }”

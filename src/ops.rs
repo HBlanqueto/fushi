@@ -350,7 +350,16 @@ pub fn put_back(trashed: &Path, original: &Path) -> io::Result<()> {
 pub enum Change {
     Created(PathBuf),
     Moved(PathBuf, PathBuf),
-    Trashed { original: PathBuf, trashed: PathBuf },
+    Trashed {
+        original: PathBuf,
+        trashed: PathBuf,
+    },
+    /// An item's tags went from `before` to `after`.
+    Tagged {
+        path: PathBuf,
+        before: Vec<String>,
+        after: Vec<String>,
+    },
 }
 
 impl Change {
@@ -369,12 +378,25 @@ impl Change {
                 move_item(to, from)?;
                 Change::Moved(to.clone(), from.clone())
             }
+            Change::Tagged {
+                path,
+                before,
+                after,
+            } => {
+                crate::tags::set_tags(path, before)?;
+                crate::icons::restyle(std::slice::from_ref(path));
+                Change::Tagged {
+                    path: path.clone(),
+                    before: after.clone(),
+                    after: before.clone(),
+                }
+            }
         })
     }
 
     pub fn path(&self) -> &Path {
         match self {
-            Change::Created(path) | Change::Moved(_, path) => path,
+            Change::Created(path) | Change::Moved(_, path) | Change::Tagged { path, .. } => path,
             Change::Trashed { trashed, .. } => trashed,
         }
     }
@@ -515,6 +537,27 @@ mod tests {
         rename_item(&dir.join("a"), &dir.join("A")).unwrap();
         assert_eq!(fs::read_to_string(dir.join("A")).unwrap(), "a");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_tag_change_reverts_to_the_tags_before_and_back() {
+        let file = std::env::temp_dir().join(format!("fushi-tagged-{}", std::process::id()));
+        fs::write(&file, "x").unwrap();
+        let (before, after) = (
+            vec!["Rojo".to_owned()],
+            vec!["Rojo".to_owned(), "Azul".to_owned()],
+        );
+        crate::tags::set_tags(&file, &after).unwrap();
+        let change = Change::Tagged {
+            path: file.clone(),
+            before: before.clone(),
+            after: after.clone(),
+        };
+        let redo = change.revert().unwrap();
+        assert_eq!(crate::tags::tags(&file), before);
+        redo.revert().unwrap();
+        assert_eq!(crate::tags::tags(&file), after);
+        fs::remove_file(file).unwrap();
     }
 
     #[test]

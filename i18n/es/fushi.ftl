@@ -255,6 +255,8 @@ paste-items = { $count ->
 }
 put-back = Sacar del basurero
 undo-title = { $action ->
+    [tag-add] Deshacer adición de etiqueta “{ $name }”
+    [tag-remove] Deshacer eliminación de etiqueta “{ $name }”
     [new-folder] Deshacer nueva carpeta
     [new-folder-with] { $count ->
         [one] Deshacer nueva carpeta con “{ $name }”
@@ -276,6 +278,8 @@ undo-title = { $action ->
    *[other] Deshacer
 }
 redo-title = { $action ->
+    [tag-add] Rehacer adición de etiqueta “{ $name }”
+    [tag-remove] Rehacer eliminación de etiqueta “{ $name }”
     [new-folder] Rehacer nueva carpeta
     [new-folder-with] { $count ->
         [one] Rehacer nueva carpeta con “{ $name }”

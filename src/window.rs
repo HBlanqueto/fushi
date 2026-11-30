@@ -1038,14 +1038,37 @@ impl Component for FinderWindow {
                     if let Some(&color) = color {
                         // A dot applies its color's tag as Settings ▸ Tags names it; a tag it adds is recently used.
                         let name = preferences.peek().color_tag_name(color);
-                        let adding = !tags::all_have(&files.selected(), &name);
-                        match tags::toggle(&files.selected(), &name) {
+                        let selected = files.selected();
+                        let adding = !tags::all_have(&selected, &name);
+                        let before: Vec<Vec<String>> =
+                            selected.iter().map(|path| tags::tags(path)).collect();
+                        match tags::toggle(&selected, &name) {
                             Err(error) => files.notice(tr!("operation-failed"), error.to_string()),
-                            Ok(()) if adding => {
-                                let mut recent_tags = recent_tags;
-                                recent_tags.set(preferences.peek().recent_with(&name));
+                            Ok(()) => {
+                                // One undo step, titled with the tag as Finder's (N79, N77).
+                                let changes: Vec<Change> = selected
+                                    .iter()
+                                    .zip(before)
+                                    .filter_map(|(path, before)| {
+                                        let after = tags::tags(path);
+                                        (after != before).then(|| Change::Tagged {
+                                            path: path.clone(),
+                                            before,
+                                            after,
+                                        })
+                                    })
+                                    .collect();
+                                files.record(Step {
+                                    action: if adding { "tag-add" } else { "tag-remove" },
+                                    name: name.clone(),
+                                    count: changes.len(),
+                                    changes,
+                                });
+                                if adding {
+                                    let mut recent_tags = recent_tags;
+                                    recent_tags.set(preferences.peek().recent_with(&name));
+                                }
                             }
-                            Ok(()) => {}
                         }
                     }
                     icons::restyle(&files.selected());
