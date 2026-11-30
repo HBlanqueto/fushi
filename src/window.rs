@@ -1482,6 +1482,8 @@ impl Component for FinderWindow {
         let selected_paths: Vec<PathBuf> = selected.iter().map(|item| item.path.clone()).collect();
         let one_folder = matches!(&selected_paths[..], [folder] if customize::offered(folder));
         use_menu_hidden(EDIT_TAGS.id, one_folder);
+        // Finder's File ▸ Tags… works on any selection.
+        use_menu_enabled(EDIT_TAGS.id, !selected_paths.is_empty());
         use_menu_hidden(CUSTOMIZE_FOLDER.id, !one_folder);
         use_menu_enabled(CUSTOMIZE_FOLDER.id, one_folder && !in_trash);
         for (&color, id) in tags::COLORS.iter().zip(TAG_DOTS) {
