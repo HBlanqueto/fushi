@@ -1040,6 +1040,11 @@ impl Component for FinderWindow {
                     let mut revision = files.revision;
                     *revision.write() += 1;
                 }
+                _ if id == ADD_TO_SIDEBAR.id => {
+                    if let Err(error) = sidebar::add_favorites(&files.selected()) {
+                        files.notice(tr!("operation-failed"), error.to_string());
+                    }
+                }
                 _ if id == EDIT_TAGS.id && !files.selected().is_empty() => {
                     let prefs = preferences.peek();
                     let color = |name: &String| {
@@ -1496,6 +1501,7 @@ impl Component for FinderWindow {
         use_menu_hidden(EDIT_TAGS.id, one_folder);
         // Finder's File ▸ Tags… works on any selection.
         use_menu_enabled(EDIT_TAGS.id, !selected_paths.is_empty());
+        use_menu_enabled(ADD_TO_SIDEBAR.id, !selected_paths.is_empty());
         use_menu_hidden(CUSTOMIZE_FOLDER.id, !one_folder);
         use_menu_enabled(CUSTOMIZE_FOLDER.id, one_folder && !in_trash);
         for (&color, id) in tags::COLORS.iter().zip(TAG_DOTS) {
@@ -1656,11 +1662,13 @@ impl Component for FinderWindow {
             },
         );
 
+        let user_favorites = sidebar::use_favorites();
         let sidebar = sidebar::sidebar(
             &places,
             &preferences.read(),
             place,
             &volumes.read(),
+            &user_favorites.read(),
             Callback::new(move |volume| files.eject(volume, false)),
             {
                 let (places, open_window) = (places.clone(), place_opener.clone());

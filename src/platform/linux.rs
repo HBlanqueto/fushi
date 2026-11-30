@@ -922,6 +922,11 @@ pub fn copy_attributes(_from: &Path, _to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// GTK's bookmarks file, which holds the sidebar's user favorites (docs/linux-integration.md §1).
+pub fn bookmarks_file() -> PathBuf {
+    config_home(&home()).join("gtk-3.0").join("bookmarks")
+}
+
 /// GTK records the app that used a file; Fushi records itself, as `gtk_recent_manager_add_item` would.
 const RECENTS_APP: (&str, &str) = ("Fushi", "fushi %u");
 

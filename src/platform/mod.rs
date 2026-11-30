@@ -1,3 +1,4 @@
+pub mod bookmarks;
 mod burst;
 #[cfg(target_os = "linux")]
 mod file_manager1;
@@ -44,8 +45,8 @@ use macos as sys;
 use std::path::PathBuf;
 
 pub use sys::{
-    FILE_ICONS, Search, Watcher, add_icon_waker, attribute, can_connect, changed_icons,
-    computer_name, connect, copy_attributes, display_name, eject, folder_adornment,
+    FILE_ICONS, Search, Watcher, add_icon_waker, attribute, bookmarks_file, can_connect,
+    changed_icons, computer_name, connect, copy_attributes, display_name, eject, folder_adornment,
     has_custom_icon, hidden_flag, icon, icon_revision, icon_theme_dirs, is_package, kind,
     last_opened, named_icon, open, open_with, open_with_apps, open_with_other, places, recents,
     rename_new, search, serve_file_manager, set_attribute, set_custom_icon, set_default_app,

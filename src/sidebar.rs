@@ -1,7 +1,9 @@
-use std::io;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
-use bk::app::set_default;
+use bk::app::{Publisher, set_default, use_published};
 use bk::menu::MenuItem;
 use bk::prelude::*;
 use bk::sidebar::SidebarSection;
@@ -12,7 +14,7 @@ use crate::localize::tr;
 use crate::location::Location;
 use crate::menus::{OPEN_IN_NEW_TAB, REMOVE_FROM_SIDEBAR, bare};
 use crate::places::{Place, PlaceKind};
-use crate::platform;
+use crate::platform::{self, bookmarks};
 use crate::settings::{Preferences, TagSidebar};
 
 const FAVORITES: [PlaceKind; 7] = [
@@ -69,6 +71,7 @@ pub fn sidebar(
     preferences: &Preferences,
     place: State<Location>,
     volumes: &[platform::Volume],
+    user_favorites: &[PathBuf],
     on_eject: Callback<platform::Volume, ()>,
     on_menu: Callback<(String, Location), ()>,
 ) -> Sidebar {
@@ -90,6 +93,19 @@ pub fn sidebar(
             .style(finder_glyph);
         menu(row, location, true)
     });
+    // The user's favorites follow Finder's own, as Add to Sidebar appends them.
+    let added = user_favorites.iter().map(|path| {
+        let location = Location::Local(path.clone());
+        let row = SidebarItem::new(platform::display_name(path))
+            .symbol(match path.is_dir() {
+                true => Symbol::Folder,
+                false => Symbol::Document,
+            })
+            .tag(place, location.clone())
+            .style(finder_glyph);
+        menu(row, location, true)
+    });
+    let favorites = favorites.chain(added);
     let tags_expanded = use_state(|| false);
     let mounted: Vec<(platform::Volume, PathBuf)> = volumes
         .iter()
@@ -171,7 +187,14 @@ pub fn sidebar(
                 ));
             menu(row, Location::Recent, true)
         }))
-        .child(SidebarSection::new(tr!("favorites")).children(favorites))
+        .child(
+            SidebarSection::new(tr!("favorites"))
+                // A folder dropped on Favorites joins them; dropping between rows to place it needs BK API.
+                .on_file_drop(|event: Event<FileEventData>| {
+                    let _ = add_favorites(&event.file_paths);
+                })
+                .children(favorites),
+        )
         .child(SidebarSection::new(tr!("locations")).children(locations))
         .maybe_child((!tags.is_empty()).then(|| {
             SidebarSection::new(tr!("tags"))
@@ -197,6 +220,13 @@ fn with_menu(
 
 /// Remove from Sidebar: unticks the row's box in Settings ▸ Sidebar, or never shows its tag there.
 pub fn remove(places: &[Place], preferences: &Preferences, location: &Location) -> io::Result<()> {
+    let favorites = read_favorites();
+    if let Some(path) = location
+        .as_local()
+        .filter(|path| favorites.iter().any(|kept| kept == path))
+    {
+        return set_favorites(favorites.into_iter().filter(|kept| kept != path).collect());
+    }
     match location {
         Location::Recent => set_default(ID, "sidebar_recents", &false),
         Location::Tag(name) => {
@@ -214,6 +244,62 @@ pub fn remove(places: &[Place], preferences: &Preferences, location: &Location) 
             None => Ok(()),
         },
     }
+}
+
+// Every window's sidebar watches the favorites, so an Add to Sidebar shows in all of them.
+thread_local! {
+    static WATCHERS: RefCell<HashMap<u64, Publisher<Vec<PathBuf>>>> = RefCell::new(HashMap::new());
+    static NEXT_WATCHER: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The user's favorites, kept current in a window.
+// shortcut: another app's change to the file shows at the next launch; watch the file's folder if that matters.
+pub fn use_favorites() -> State<Vec<PathBuf>> {
+    let key = use_hook(|| NEXT_WATCHER.replace(NEXT_WATCHER.get() + 1));
+    let favorites = use_published(read_favorites(), move |publisher| {
+        WATCHERS.with(|watchers| watchers.borrow_mut().insert(key, publisher));
+    });
+    use_drop(move || {
+        WATCHERS.with(|watchers| watchers.borrow_mut().remove(&key));
+    });
+    favorites
+}
+
+fn read_favorites() -> Vec<PathBuf> {
+    fs::read_to_string(platform::bookmarks_file())
+        .map_or_else(|_| Vec::new(), |text| bookmarks::parse(&text))
+}
+
+/// Add to Sidebar: appends the items the favorites do not hold yet.
+pub fn add_favorites(paths: &[PathBuf]) -> io::Result<()> {
+    let mut favorites = read_favorites();
+    let new: Vec<PathBuf> = paths
+        .iter()
+        .filter(|path| !favorites.contains(path))
+        .cloned()
+        .collect();
+    if new.is_empty() {
+        return Ok(());
+    }
+    favorites.extend(new);
+    set_favorites(favorites)
+}
+
+fn set_favorites(favorites: Vec<PathBuf>) -> io::Result<()> {
+    let file = platform::bookmarks_file();
+    let contents = fs::read_to_string(&file).unwrap_or_default();
+    // A temporary file renamed over the old one, so GTK never reads half of it.
+    let temporary = file.with_extension("fushi");
+    fs::create_dir_all(file.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    fs::write(&temporary, bookmarks::write(&contents, &favorites))?;
+    fs::rename(&temporary, &file)?;
+    WATCHERS.with(|watchers| {
+        watchers
+            .borrow()
+            .values()
+            .for_each(|publisher| publisher.send(favorites.clone()))
+    });
+    Ok(())
 }
 
 // Finder tints the Favorites symbols with the accent and leaves the Locations ones gray.

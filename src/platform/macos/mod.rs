@@ -412,6 +412,13 @@ pub fn copy_attributes(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// The sidebar's user favorites, in GTK's bookmarks format in Fushi's own settings folder: Finder keeps its own
+/// list where no other app reads it.
+pub fn bookmarks_file() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+        .join("Library/Application Support/org.malaysia.Fushi/bookmarks")
+}
+
 /// The volumes in `/Volumes`; the boot volume is the link to `/` there and does not eject.
 pub fn volumes() -> Vec<Volume> {
     use std::os::unix::fs::MetadataExt;
