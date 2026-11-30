@@ -161,7 +161,7 @@ pub fn toolbar(
                 MenuButton::system_image(
                     tr!("share"),
                     Symbol::SquareAndArrowUp,
-                    share_items(&chosen),
+                    share_items(&chosen.items),
                 )
                 .on_activate(on_action.clone())
                 .disabled(!has_selection),
@@ -169,7 +169,7 @@ pub fn toolbar(
             .id("share")
             .menu_form(
                 vec![
-                    MenuItem::submenu(tr!("share"), share_items(&chosen))
+                    MenuItem::submenu(tr!("share"), share_items(&chosen.items))
                         .with_enabled(has_selection),
                 ],
                 on_action.clone(),
@@ -432,8 +432,8 @@ fn history_menu<'a>(pages: impl Iterator<Item = &'a Location>, step: isize) -> V
 }
 
 // Finder's share menu (toolbar-buttons.md §4) without its Apple services: Mail through the Email portal, and Copy.
-fn share_items(chosen: &Chosen) -> Vec<MenuItem> {
-    let files = !chosen.items.is_empty() && chosen.items.iter().all(|item| !item.is_dir);
+pub fn share_items(items: &[Item]) -> Vec<MenuItem> {
+    let files = !items.is_empty() && items.iter().all(|item| !item.is_dir);
     vec![
         MenuItem::action(SHARE_MAIL, tr!("share-mail"))
             .with_enabled(files)
