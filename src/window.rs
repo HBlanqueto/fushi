@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -22,7 +23,7 @@ use bk::views::feedback::Alert;
 use bk::views::navigation::History;
 use bk::views::split_panes::SplitPanes;
 use bk::views::table::SortOrder;
-use torin::prelude::{Area, CursorPoint};
+use torin::prelude::{Area, CursorPoint, Gaps};
 
 use crate::batch_rename;
 use crate::clipboard;
@@ -2157,6 +2158,23 @@ impl Component for FinderWindow {
     }
 }
 
+const APP_ICON: &[u8] =
+    include_bytes!("../data/icons/hicolor/scalable/apps/org.malaysia.Fushi.svg");
+
+/// An alert as Finder's: Fushi's icon badged on the caution sign, as Finder's warnings badge its own
+/// (fushi-lab qa/shots/ops-rename-*-finder.png).
+pub fn warning(
+    title: impl Into<Cow<'static, str>>,
+    message: impl Into<Cow<'static, str>>,
+) -> Alert {
+    // Finder's badge art is 28 pt of the 32 pt badge.
+    Alert::new(title, message).critical().icon(
+        rect()
+            .padding(Gaps::new_all(2.0))
+            .child(Image::data(APP_ICON).size(28.0)),
+    )
+}
+
 /// Finder's alert for a typed name whose extension differs from the item's: its title, then Use and Keep.
 pub fn extension_question(old: &str, new: &str) -> (String, String, String) {
     let (old, new) = (old.to_owned(), new.to_owned());
@@ -2671,12 +2689,10 @@ impl Files {
 
     fn alert_view(self) -> Alert {
         match self.prompt.read().clone() {
-            Prompt::EmptyTrash(trash) => {
-                Alert::new(tr!("empty-trash-question"), tr!("cannot-undo"))
-                    .destructive()
-                    .confirm(tr!("empty-trash-button"), move |_| self.empty_trash(&trash))
-            }
-            Prompt::Notice(title, message) => Alert::new(title, message)
+            Prompt::EmptyTrash(trash) => warning(tr!("empty-trash-question"), tr!("cannot-undo"))
+                .destructive()
+                .confirm(tr!("empty-trash-button"), move |_| self.empty_trash(&trash)),
+            Prompt::Notice(title, message) => warning(title, message)
                 .confirm(tr!("ok"), |_| {})
                 .single_button(),
             Prompt::ExtensionChange {
@@ -2689,7 +2705,7 @@ impl Files {
                 // Finder's Keep appends the old extension to the typed name; Don't Add renames nothing.
                 let kept = (!old.is_empty()).then(|| (from.clone(), format!("{name}{old}")));
                 // Finder's default is Keep, on the right, and Use stands left of it (item-flows.md, "Invalid names").
-                Alert::new(title, tr!("extension-change-hint"))
+                warning(title, tr!("extension-change-hint"))
                     .confirm(keep, move |_| {
                         if let Some((from, kept)) = kept.clone() {
                             self.rename_to(from, kept);
@@ -2698,7 +2714,7 @@ impl Files {
                     .cancel(apply, move |_| self.rename_to(from.clone(), name.clone()))
             }
             Prompt::EjectBusy(volume) => {
-                Alert::new(tr!("disk-in-use", name = volume.name.clone()), "")
+                warning(tr!("disk-in-use", name = volume.name.clone()), "")
                     .destructive()
                     .confirm(tr!("force-eject"), move |_| {
                         self.eject(volume.clone(), true)
@@ -2712,7 +2728,7 @@ impl Files {
                         .map(|path| platform::display_name(path))
                         .unwrap_or_default(),
                 );
-                Alert::new(
+                warning(
                     tr!("delete-question", count = count, name = name),
                     tr!("delete-warning", count = count),
                 )

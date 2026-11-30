@@ -769,7 +769,7 @@ impl Component for InfoWindow {
                 let (title, apply, keep) = extension_question(&old, &new);
                 let kept = format!("{typed}{old}");
                 // Finder's default is Keep, on the right, and Use stands left of it (item-flows.md, "Invalid names").
-                Alert::new(title, tr!("extension-change-hint"))
+                crate::window::warning(title, tr!("extension-change-hint"))
                     .confirm(keep, move |_| match old.is_empty() {
                         true => {
                             let mut name_text = name_text;
