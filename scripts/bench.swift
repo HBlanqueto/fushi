@@ -101,11 +101,12 @@ func quit(_ pid: pid_t) {
     guard let app = NSRunningApplication(processIdentifier: pid), app.terminate() else { fail("pid \(pid) did not take the quit request") }
 }
 
-func up(_ pid: pid_t) {
+// Presses item `index` of the Go menu: 0 Back, 1 Forward, 2 Enclosing Folder.
+func go(_ pid: pid_t, _ index: Int) {
     guard let bar = attribute(AXUIElementCreateApplication(pid), kAXMenuBarAttribute) else { fail("pid \(pid) has no menu bar") }
     let tops = children(bar as! AXUIElement)
-    guard tops.count > 5, let menu = children(tops[5]).first, children(menu).count > 2 else { fail("pid \(pid) has no Go menu") }
-    AXUIElementPerformAction(children(menu)[2], kAXPressAction as CFString)
+    guard tops.count > 5, let menu = children(tops[5]).first, children(menu).count > index else { fail("pid \(pid) has no Go menu") }
+    AXUIElementPerformAction(children(menu)[index], kAXPressAction as CFString)
 }
 
 func frame(_ pid: pid_t, _ x: Double, _ y: Double, _ width: Double, _ height: Double) {
@@ -298,7 +299,9 @@ case ("menus", 3): menus(pid_t(args[2])!)
 case ("tree", 3): tree(pid_t(args[2])!)
 case ("raise", 3): activate(pid_t(args[2])!)
 case ("title", 3): title(pid_t(args[2])!)
-case ("up", 3): up(pid_t(args[2])!)
+case ("up", 3): go(pid_t(args[2])!, 2)
+case ("back", 3): go(pid_t(args[2])!, 0)
+case ("forward", 3): go(pid_t(args[2])!, 1)
 case ("close", 3): closeWindow(pid_t(args[2])!)
 case ("quit", 3): quit(pid_t(args[2])!)
 case ("view", 3): view(pid_t(args[2])!, nil)
@@ -306,5 +309,5 @@ case ("view", 4): view(pid_t(args[2])!, Int(args[3])!)
 case ("docmenus", 4): docMenus(args[2], args[3])
 case ("compose", 6): compose(args[2], args[3], args[4], args[5])
 case ("clip", 7): clip(args[2], Int(args[3])!, Int(args[4])!, Int(args[5])!, Int(args[6])!)
-default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | title PID | up PID | close PID | quit PID | view PID [N] | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF | clip MOV Y X0 X1 THRESHOLD")
+default: fail("usage: bench window PID | frame PID X Y W H | menus PID | tree PID | raise PID | title PID | up PID | back PID | forward PID | close PID | quit PID | view PID [N] | docmenus FILE es|en | compose LEFT RIGHT SIDE DIFF | clip MOV Y X0 X1 THRESHOLD")
 }

@@ -32,7 +32,8 @@ still differs from Finder. macOS only: the bench drives Finder.
 | `menus-vs-reference.diff`, `menus-vs-finder.diff` | Unified diffs of Fushi's menu bar against the document and against the live Finder |
 
 The command also prints the share of differing pixels, how many menu lines
-differ, and the status Fushi exits with: anything but 0 is a crash at exit.
+differ, and the status Fushi exits with: anything but 0 is a crash at exit. A
+crash while Fushi navigates stops the bench with status 1.
 
 ## Steps
 
@@ -47,10 +48,12 @@ differ, and the status Fushi exits with: anything but 0 is a crash at exit.
    ```
 
    It compiles `scripts/bench.swift` into the output folder once, builds
-   Fushi, bundles it there as `Fushi.app` (with the `Info.plist` of
-   `src/platform/macos/run.sh`), makes its own folder `fushi-bench` in the
-   output folder (five folders and three files), starts that copy on it and
-   quits it when it ends.
+   Fushi (into `$CARGO_TARGET_DIR` when it is set), bundles it there as
+   `Fushi.app` (with the `Info.plist` of `src/platform/macos/run.sh`), makes
+   its own folder `fushi-bench` in the output folder (five folders and three
+   files), starts that copy on it and quits it when it ends. The copy runs
+   with a `TMPDIR` of its own, so it never hands its folder to another
+   session's Fushi through the single-instance lock.
 3. It opens that folder in a Finder window of its own (`open -a Finder`),
    which it closes when it ends, then sets both windows to
    the same size through `AXSize`: Finder at (40, 60), Fushi to its right.
@@ -63,13 +66,18 @@ differ, and the status Fushi exits with: anything but 0 is a crash at exit.
    profile to sRGB, so pixel values compare with the kit's tokens. It writes
    `side-by-side.png` and `diff.png`, dumps both menu bars and the document,
    and writes the two diffs.
-5. It switches both windows through the four views (the first four items of
+5. It navigates Fushi through the Go menu: Enclosing Folder, Back, Forward
+   and Back, which ends on the bench folder. If Fushi ends during a step, as
+   BK `bd7b9450`'s hook crash made it at the first navigation, the bench
+   prints the step and Fushi's exit status and stops with status 1;
+   `fushi.log` in the output folder holds the panic.
+6. It switches both windows through the four views (the first four items of
    the View menu, pressed through Accessibility), captures each, and goes
    back to icon view. Column and gallery views select the first folder and the
    window follows it, so the bench then goes back up with Go ▸ Enclosing
    Folder. Then it narrows both windows to 745 pt and captures them again.
    Last it asks its Fushi to quit, as ⌘Q would, and prints the exit status.
-6. Read `side-by-side.png` first, then `diff.png` for small offsets. Finder's
+7. Read `side-by-side.png` first, then `diff.png` for small offsets. Finder's
    sidebar items and default view settings are the user's, so a
    difference there may be a setting, not a bug.
 
@@ -84,6 +92,7 @@ bench`):
 | `bench frame PID X Y W H` | Moves and resizes the pid's main window |
 | `bench view PID [N]` | Prints the checked view (0–3), or picks view N from the View menu |
 | `bench title PID`, `bench up PID`, `bench close PID` | Prints the front window's title; presses Go ▸ Enclosing Folder; closes the pinned window |
+| `bench back PID`, `bench forward PID` | Presses Go ▸ Back or Go ▸ Forward |
 | `bench quit PID` | Asks that process, and no other instance of its app, to quit as ⌘Q would |
 | `bench raise PID` | Makes the pid's app frontmost and raises its main window |
 | `bench tree PID` | Prints the main window's Accessibility tree with frames relative to the window |

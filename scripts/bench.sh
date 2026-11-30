@@ -20,7 +20,7 @@ helper=$out/bench
 cargo build --quiet
 app=$out/Fushi.app
 mkdir -p "$app/Contents/MacOS"
-cp target/debug/fushi "$app/Contents/MacOS/Fushi"
+cp "${CARGO_TARGET_DIR:-target}/debug/fushi" "$app/Contents/MacOS/Fushi"
 sed -n '/^<?xml/,/^<\/dict><\/plist>/p' src/platform/macos/run.sh >"$app/Contents/Info.plist"
 codesign --force --sign - "$app" >/dev/null 2>&1
 # Fushi hands a second launch to the running instance through a lock in $TMPDIR; a private one makes this its own.
@@ -54,6 +54,20 @@ for side in finder fushi; do
     eval pid=\$$side
     "$helper" menus "$pid" >"$out/$side-menus.txt"
 done
+
+# Navigation through the Go menu, ending back on the bench folder; a crash here (BK bd7b9450's hook panic did) fails the bench.
+"$helper" raise "$fushi"
+for step in up back forward back; do
+    "$helper" "$step" "$fushi"
+    sleep 1
+    if ! kill -0 "$fushi" 2>/dev/null; then
+        status=0
+        wait "$fushi" || status=$?
+        echo "navigation: Fushi ended at $step with status $status (log: $out/fushi.log)"
+        exit 1
+    fi
+done
+echo "navigation: ok"
 
 # The four views (View ▸ as Icons … as Gallery).
 for view in 1 2 3 4; do
