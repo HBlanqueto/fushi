@@ -21,7 +21,7 @@ use bk::views::collection::{
 use bk::views::table::{DisclosureTableRow, SortOrder, Table, TruncationMode};
 use bk::views::tree::{Browser, TreeNode};
 use serde::{Deserialize, Serialize};
-use torin::prelude::{Content, Gaps, Position};
+use torin::prelude::{Area, Content, Gaps, Position};
 
 use crate::folder::{self, Item};
 use crate::localize::tr;
@@ -112,6 +112,7 @@ pub fn content(
     drop_into: Callback<(Vec<PathBuf>, PathBuf), ()>,
     free: Option<Arrangement>,
     place: MenuPlace,
+    selection_frame: Callback<Area, ()>,
 ) -> Element {
     let menu = {
         let (listed, view) = (items.to_vec(), (mode, grouped, free.is_some()));
@@ -128,6 +129,7 @@ pub fn content(
         ViewMode::Icons => {
             let menu = menu.clone();
             let view = icon_view(items, selection, open, icon_size, grouped)
+                .on_selection_frame(selection_frame)
                 .context_menu(move |targets| menu(targets), on_action)
                 .rename_action(on_start_rename)
                 .draggable(drag_payload(items))
@@ -157,6 +159,7 @@ pub fn content(
         ViewMode::List => {
             let menu = menu.clone();
             let view = list_view(items, selection, open, sort_order)
+                .on_selection_frame(selection_frame)
                 .draggable(drag_payload(items))
                 .drag_preview(drag_preview(items, TableStyle::tengen().icon_size))
                 .drop_destination(accepts_drops(items), drop_action(items, current, drop_into))
@@ -217,6 +220,7 @@ pub fn content(
                         move |rows| open(rows),
                         (width, height - insets.top - insets.bottom),
                         (on_action.clone(), place, grouped),
+                        selection_frame.clone(),
                     ))
                     .into_element()
             })
@@ -226,6 +230,7 @@ pub fn content(
             let listing = (*sort_order.read(), show_hidden);
             let (shown, listed) = (items.to_vec(), items.to_vec());
             let view = column_view(items, column_path, listing)
+                .on_selection_frame(selection_frame)
                 .primary_action(move |path: Vec<usize>| match path[..] {
                     [index] => open(vec![index]),
                     _ => {
@@ -1674,6 +1679,7 @@ fn gallery_view(
     open: impl Fn(Vec<usize>) + 'static,
     (width, height): (f32, f32),
     (on_action, place, grouped): (Callback<String, ()>, MenuPlace, bool),
+    selection_frame: Callback<Area, ()>,
 ) -> impl IntoElement {
     let strip = THUMBNAIL + 2.0 * THUMBNAIL_BACKING + GALLERY_SCROLLER;
     let preview = (width.min(height - strip) - 2.0 * GALLERY_INSET).max(THUMBNAIL);
@@ -1707,6 +1713,12 @@ fn gallery_view(
             .maybe(chosen == Some(index), |thumbnail| {
                 thumbnail.background_style(ShapeStyle::Role(Role::SystemFill))
             })
+            .map(
+                (chosen == Some(index)).then(|| selection_frame.clone()),
+                |thumbnail, frame| {
+                    thumbnail.on_sized(move |event: Event<SizedEventData>| frame.call(event.area))
+                },
+            )
             // A list item, as Finder's thumbnails: a screen reader's press or AXSelected selects it alone.
             .a11y_role(AccessibilityRole::ListItem)
             .a11y_alt(item.display.clone())

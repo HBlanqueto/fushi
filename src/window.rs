@@ -99,10 +99,12 @@ impl Component for FinderWindow {
         });
         let preferences = use_defaults::<Preferences>(ID);
         icons::set_tints(preferences.read().folder_tints());
-        // shortcut: Customize Folder points at the last press in the window, near the item, not at the item's icon;
-        // upgrade once BK's collection views report an item's frame.
+        // shortcut: File ▸ Share points at the last press in the window, not at the item; measure where Finder's points.
         let pressed_at = use_hook(|| Rc::new(std::cell::Cell::new(CursorPoint::default())));
         let pressing = pressed_at.clone();
+        // The selected item's icon, as each view lays it out: Finder's popovers point at it.
+        let item_frame = use_hook(|| Rc::new(std::cell::Cell::new(Area::default())));
+        let framing = item_frame.clone();
         let customizing = customize::use_customize_folder();
         let customize_forward = use_state(|| None::<String>);
         let editing_tags = edit_tags::use_edit_tags();
@@ -1069,13 +1071,10 @@ impl Component for FinderWindow {
                         let entry = prefs.tags.iter().find(|tag| tag.name == *name);
                         (name.clone(), entry.and_then(|tag| tag.color))
                     };
-                    // The toolbar's button, else the last press: File ▸ Tags… and the overflow menu have no frame.
+                    // The toolbar's button, else the item: File ▸ Tags… and the overflow menu have no frame.
                     let anchor = match *tags_anchor.peek() {
                         area if area.width() > 0.0 => area,
-                        _ => {
-                            let at = pressed_at.get();
-                            Area::new((at.x as f32, at.y as f32).into(), (1.0, 1.0).into())
-                        }
+                        _ => item_frame.get(),
                     };
                     let mut editing_tags = editing_tags;
                     editing_tags.set(Some(edit_tags::Request {
@@ -1095,7 +1094,6 @@ impl Component for FinderWindow {
                 }
                 _ if id == CUSTOMIZE_FOLDER.id => {
                     if let [folder] = &files.selected()[..] {
-                        let at = pressed_at.get();
                         let mut customizing = customizing;
                         customizing.set(Some(customize::Request {
                             folder: folder.clone(),
@@ -1110,10 +1108,7 @@ impl Component for FinderWindow {
                                 .map(|tag| tag.name.clone())
                                 .collect(),
                             forward: customize_forward,
-                            anchor: Area::new(
-                                (at.x as f32 - 1.0, at.y as f32 - 1.0).into(),
-                                (2.0, 2.0).into(),
-                            ),
+                            anchor: item_frame.get(),
                         }));
                     }
                 }
@@ -1789,6 +1784,7 @@ impl Component for FinderWindow {
             Callback::new(move |(sources, folder)| files.drop_into(sources, folder)),
             free_arrangement,
             place,
+            Callback::new(move |frame| framing.set(frame)),
         );
         // Finder's scope bar stands under the toolbar while a search shows its results.
         let content = match searching {
@@ -1896,6 +1892,7 @@ impl Component for FinderWindow {
                             sort: None,
                             snaps: false,
                         },
+                        Callback::new(|_: Area| ()),
                     ))
                     // The pane that is not active dims its bars, as Finder's inactive window does.
                     .safe_area_bar(
