@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use bk::app::{OpenWindowAction, Publisher, use_dismiss_window, use_published};
 use bk::prelude::*;
+use torin::prelude::Gaps;
 
 use crate::folder::{self, Item};
 use crate::localize::tr;
@@ -14,10 +15,20 @@ use crate::{format, icons, platform};
 /// The window group of Finder's Quick Look panel.
 pub const ID: &str = "quick-look";
 
-// docs/finder-behavior/quick-look.md: the generic layout's 256 pt icon, and how much of a text file
-// the panel reads.
+// docs/finder-behavior/quick-look.md: the generic layout's 256 pt icon, the content inset, the text and
+// generic panels' content, and how much of a text file the panel reads.
 const ICON: f32 = 256.0;
+const INSET: f32 = 5.0;
+const TEXT: (f32, f32) = (806.0, 806.0);
+const GENERIC: (f32, f32) = (584.0, 285.0);
 const TEXT_BYTES: u64 = 256 * 1024;
+const PICTURE_MIN_WIDTH: f32 = 360.0;
+// shortcut: a picture stops at 1024 pt and a thumbnail shows in an 800 pt square, where Finder fits the screen;
+// upgrade once BK reports the screen's visible frame.
+const PICTURE_MAX: f32 = 1024.0;
+const THUMBNAIL: f32 = 800.0;
+// The thumbnail spec's xx-large flavor.
+const THUMBNAIL_PIXELS: u32 = 1024;
 
 /// The value Fushi's Quick Look window opens with: one panel serves every window, as Finder's.
 #[derive(Clone, PartialEq)]
@@ -107,10 +118,35 @@ impl Component for QuickLookPanel {
         });
         use_drop(|| PANEL.with(|panel| *panel.borrow_mut() = None));
         let dismiss = use_dismiss_window();
+        // QuickLook's thumbnails arrive off the UI thread.
+        icons::use_icon_updates();
         // Finder previews the item selected last first (Apple's Mac User Guide, Quick Look).
         let item = items.read().last().and_then(|path| folder::item(path));
-        rect()
-            .expanded()
+        let open_label = use_memo(move || items.read().last().and_then(|path| open_label(path)));
+        // Finder's 38 pt bar.
+        let bar = Titlebar::new()
+            .toolbar_style(WindowToolbarStyle::UnifiedCompact)
+            .title(
+                item.as_ref()
+                    .map_or_else(String::new, |item| item.display.clone()),
+            );
+        let bar = match (open_label.read().clone(), &item) {
+            (Some(label), Some(item)) => {
+                let path = item.path.clone();
+                bar.toolbar(ToolbarItem::new(
+                    ToolbarItemPlacement::PrimaryAction,
+                    Button::new(label).on_press(move |_| platform::open(&path)),
+                ))
+            }
+            _ => bar,
+        };
+        let (width, preview) = item.map_or((0.0, None), |item| {
+            let (width, preview) = preview(&item);
+            (width, Some(preview))
+        });
+        // The bar fills the window, so the panel takes its width from the preview.
+        VStack::new()
+            .width(Size::px(width))
             .a11y_focusable(true)
             .a11y_auto_focus(true)
             .on_key_down(move |event: Event<KeyboardEventData>| match &event.key {
@@ -120,11 +156,29 @@ impl Component for QuickLookPanel {
                 Key::Character(typed) if typed == " " => dismiss.dismiss(),
                 _ => {}
             })
-            .maybe_child(item.map(|item| preview(&item)))
+            .child(bar)
+            .maybe_child(preview)
     }
 }
 
-fn preview(item: &Item) -> Element {
+// Finder's open button: «Abrir con» the default app, «Abrir» an app itself, none for a folder.
+fn open_label(path: &Path) -> Option<String> {
+    if platform::is_package(path) {
+        return Some(tr!(
+            "quick-look-open-app",
+            app = platform::display_name(path)
+        ));
+    }
+    if path.is_dir() {
+        return None;
+    }
+    platform::open_with_apps(path)
+        .into_iter()
+        .find(|app| app.is_default)
+        .map(|app| tr!("quick-look-open-with", app = app.name))
+}
+
+fn preview(item: &Item) -> (f32, Element) {
     let extension = item
         .path
         .extension()
@@ -136,28 +190,52 @@ fn preview(item: &Item) -> Element {
     if !item.is_dir
         && image
         && let Ok(bytes) = fs::read(&item.path)
+        && let Some((width, height)) = bk::symbol::pixel_size(&bytes)
     {
-        return rect()
-            .expanded()
-            .center()
-            .child(Image::data(bytes).frame(ICON, ICON))
-            .into_element();
+        // One pixel a point, as Finder shows a picture, scaled down to fit.
+        let scale = (PICTURE_MAX / width.max(height) as f32).min(1.0);
+        let (width, height) = (width as f32 * scale, height as f32 * scale);
+        return framed(
+            Image::data(bytes).frame(width, height),
+            width.max(PICTURE_MIN_WIDTH),
+            height,
+        );
     }
-    match text(&item.path).filter(|_| !item.is_dir) {
-        Some(text) => ScrollView::new()
-            .expanded()
-            .child(
+    if let Some(text) = text(&item.path).filter(|_| !item.is_dir) {
+        return framed(
+            ScrollView::new().expanded().child(
                 Text::new(text)
                     .font(Font { size: 11, ..MONO })
                     .padding(SPACE_1),
-            )
-            .into_element(),
-        None => generic(item),
+            ),
+            TEXT.0,
+            TEXT.1,
+        );
+    }
+    // A PDF's page, a movie's frame: what the platform's thumbnailer drew, as large as the panel shows it.
+    match platform::thumbnail(&item.path, THUMBNAIL_PIXELS).filter(|_| !item.is_dir) {
+        Some(png) => framed(Image::data(png).size(THUMBNAIL), THUMBNAIL, THUMBNAIL),
+        None => framed(generic(item), GENERIC.0, GENERIC.1),
     }
 }
 
-// A file read as UTF-8 text, as far as `TEXT_BYTES`; `None` for anything else.
-fn text(path: &Path) -> Option<String> {
+// The content under the bar, `width` × `height` points inside Finder's 5 pt inset, and the panel's width.
+fn framed(content: impl IntoElement, width: f32, height: f32) -> (f32, Element) {
+    let element = rect()
+        .padding(Gaps::new(0.0, INSET, INSET, INSET))
+        .child(
+            rect()
+                .width(Size::px(width))
+                .height(Size::px(height))
+                .center()
+                .child(content),
+        )
+        .into_element();
+    (width + 2.0 * INSET, element)
+}
+
+/// A file read as UTF-8 text, as far as `TEXT_BYTES`; `None` for anything else.
+pub fn text(path: &Path) -> Option<String> {
     let mut bytes = Vec::new();
     fs::File::open(path)
         .ok()?
@@ -169,7 +247,7 @@ fn text(path: &Path) -> Option<String> {
 }
 
 // docs/finder-behavior/quick-look.md, "Generic icon layout": the icon, then the name and gray lines.
-fn generic(item: &Item) -> Element {
+fn generic(item: &Item) -> impl IntoElement {
     let details = if item.is_dir {
         let count = folder::list(&item.path, false).map_or(0, |items| items.len());
         tr!(
@@ -215,5 +293,4 @@ fn generic(item: &Item) -> Element {
                     .foreground_style(ShapeStyle::Role(Role::SecondaryLabel))
                 })),
         )
-        .into_element()
 }

@@ -284,7 +284,8 @@ fn icon_names(path: &Path) -> Vec<String> {
 }
 
 /// The thumbnail another app cached for `path` per the Thumbnail Managing Standard, when it is as new as the file.
-fn thumbnail(path: &Path, size: u32) -> Option<Vec<u8>> {
+/// The thumbnail cached for `path`, `size` pixels or the next size up; none while no thumbnailer made one.
+pub fn thumbnail(path: &Path, size: u32) -> Option<Vec<u8>> {
     let modified = fs::metadata(path).ok()?.modified().ok()?;
     let seconds = modified
         .duration_since(UNIX_EPOCH)
@@ -645,6 +646,31 @@ pub fn open_with(path: &Path, app: &App) -> io::Result<()> {
         .ok_or(io::ErrorKind::NotFound)?;
     launch_focused(entry.clone(), path, mime_type(path));
     Ok(())
+}
+
+/// Makes `app` the default for `path`'s type in the user's `mimeapps.list`, as Get Info's Change All… does; Linux
+/// has no per-file choice (docs/linux-integration.md §10).
+pub fn set_default_app(path: &Path, app: &App) -> io::Result<()> {
+    let config = config_home(&home());
+    let file = config.join("mimeapps.list");
+    let contents = read_text(&file).unwrap_or_default();
+    let entry = format!("{};", app.id);
+    let changed = xdg::set_key(
+        &contents,
+        "Default Applications",
+        &mime_type(path),
+        Some(&entry),
+    );
+    // A temporary file renamed over the old one, so a reader never sees half the file.
+    let temporary = file.with_extension("list.fushi");
+    fs::create_dir_all(&config)?;
+    fs::write(&temporary, changed)?;
+    fs::rename(&temporary, &file)
+}
+
+/// The desktop's app chooser for `path`, through the OpenURI portal, as Finder's Open With ▸ Other….
+pub async fn open_with_other(path: PathBuf, _window: bk::platform::WindowControls) {
+    bk::portal::open_file(path, true).await;
 }
 
 /// GTK records the app that used a file; Fushi records itself, as `gtk_recent_manager_add_item` would.

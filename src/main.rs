@@ -45,6 +45,13 @@ const FOLDER_WINDOW_MIN_SIZE: (u32, u32) = (0, 228);
 /// The running instance, which takes the folders a second `fushi` or D-Bus hands over.
 static INSTANCE: OnceLock<Instance> = OnceLock::new();
 
+// Finder's Info windows are 265 pt wide and fit their open sections (docs/finder-behavior/get-info.md).
+fn info_window(window: WindowOptions) -> WindowOptions {
+    window
+        .size((265, 600))
+        .window_resizability(WindowResizability::ContentSize)
+}
+
 fn main() -> Result<(), RunError> {
     bk::i18n::use_app_language(ID);
     match launch(ID) {
@@ -92,7 +99,7 @@ fn main() -> Result<(), RunError> {
             WindowGroup::for_value("info", localize::tr!("get-info"), |info: Info| {
                 InfoWindow(info.0)
             })
-            .options(|window| window.size((265, 600))),
+            .options(info_window),
         )
         .scene(
             WindowGroup::for_value(
@@ -100,7 +107,7 @@ fn main() -> Result<(), RunError> {
                 localize::tr!("get-summary-info"),
                 |summary: Summary| SummaryWindow(summary.0),
             )
-            .options(|window| window.size((265, 600))),
+            .options(info_window),
         )
         .scene(
             WindowGroup::for_value(
@@ -116,7 +123,7 @@ fn main() -> Result<(), RunError> {
                 localize::tr!("show-inspector"),
                 |_: Inspector| InspectorWindow,
             )
-            .options(|window| window.size((265, 600))),
+            .options(info_window),
         )
         .scene(
             WindowGroup::for_value(
@@ -133,8 +140,13 @@ fn main() -> Result<(), RunError> {
                 localize::tr!("quick-look"),
                 |_: quick_look::QuickLook| quick_look::QuickLookPanel,
             )
-            // docs/finder-behavior/quick-look.md: the generic layout's panel.
-            .options(|window| window.size((594, 328))),
+            // docs/finder-behavior/quick-look.md: the panel draws Finder's bar and fits each preview.
+            .options(|window| {
+                window
+                    .size((594, 328))
+                    .window_style(WindowStyle::HiddenTitleBar)
+                    .window_resizability(WindowResizability::ContentSize)
+            }),
         )
         .commands(menus::commands())
         .run()

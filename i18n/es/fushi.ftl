@@ -392,6 +392,19 @@ info-on-disk-items = { $size } ({ $disk } en el disco) para { $count ->
    *[other] { $count } elementos
 }
 info-privilege = Privilegio
+info-more-info = Más información:
+info-fetching = Descargando…
+info-last-opened = Última apertura:
+info-dimensions = Dimensiones:
+info-open-with = Abrir con:
+info-open-with-hint = Usar esta aplicación para abrir todos los documentos de este tipo.
+info-change-all = Cambiar todo…
+info-change-all-title = ¿Quieres modificar todos los documentos similares para que se abran con la aplicación “{ $app }”?
+info-change-all-hint = Este cambio afectará a todos los documentos del tipo “{ $kind }”.
+info-continue = Continuar
+info-preview = Vista previa:
+open-with-other = Otro…
+choose-app = Seleccionar aplicación
 privilege-read-write = Leer y escribir
 privilege-read-only = Sólo leer
 privilege-write-only = Sólo escribir (Buzón de entrega)
@@ -498,6 +511,8 @@ quick-look-folder = { $size }, { $count ->
        *[other] { $count } elementos
     }
 quick-look-modified = Última modificación { $date }
+quick-look-open-with = Abrir con { $app }
+quick-look-open-app = Abrir { $app }
 info-title-several = Información de varios elementos
 items-count = { $count ->
     [one] 1 elemento

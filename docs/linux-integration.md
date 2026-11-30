@@ -396,14 +396,17 @@ Dolphin uses Qt's `QMimeDatabase`, which reads the same database
 
 - **Portal.** The OpenURI portal (version 5) is the sandboxed path. `OpenURI`
   refuses `file://`; local files go through `OpenFile(s, h fd, a{sv})`
-  ([P-openuri]). BK's `portal::open_uri` only calls `OpenURI`
-  (`platform/linux/portal.rs`), so BK needs an `open_file(path, ask)`. Fushi
-  itself is not sandboxed and launches directly.
+  ([P-openuri]). BK's `portal::open_file(path, ask)` calls `OpenFile`
+  (`platform/linux/portal.rs`). Fushi itself is not sandboxed and launches
+  directly; Open With ▸ Other… asks the desktop's chooser through `open_file`
+  with `ask`.
 - **xdg-open.** On an unknown desktop it runs its generic path,
   `xdg-mime query default`, which reads `mimeapps.list` ([xdg-open]). When
   Fushi writes that file, `xdg-open` agrees with it.
 - **Fushi.** `src/platform/desktop_entry.rs` and `src/platform/mimeapps.rs`
-  back `platform::open`, `open_with_apps` and `open_with`. A desktop-specific
+  back `platform::open`, `open_with_apps`, `open_with` and Get Info's Change
+  All… (`set_default_app`, which writes `[Default Applications]` in
+  `$XDG_CONFIG_HOME/mimeapps.list`). A desktop-specific
   list only sets defaults. Terminal apps are hidden until the Terminal Intent
   spec settles.
 

@@ -155,9 +155,9 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-// The thumbnail of `path` once QuickLook made it; the first call asks for it. Folders and bundles show
-// their icons, as Finder's.
-fn thumbnail(path: &Path, size: u32) -> Option<Vec<u8>> {
+/// The thumbnail of `path` once QuickLook made it; the first call asks for it. Folders and bundles show
+/// their icons, as Finder's.
+pub fn thumbnail(path: &Path, size: u32) -> Option<Vec<u8>> {
     let key = (path.to_path_buf(), size);
     {
         let mut made = lock(&THUMBNAILS);
@@ -346,6 +346,36 @@ pub fn open_with(path: &Path, app: &App) -> std::io::Result<()> {
         .spawn()?;
     std::thread::spawn(move || child.wait());
     Ok(())
+}
+
+/// Makes `app` open every file of `path`'s type, as Get Info's Change All… does.
+pub fn set_default_app(path: &Path, app: &App) -> std::io::Result<()> {
+    let (Some(file), Some(app)) = (file_url(path), file_url(&app.path)) else {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    NSWorkspace::sharedWorkspace()
+        .setDefaultApplicationAtURL_toOpenContentTypeOfFileAtURL_completionHandler(
+            &app, &file, None,
+        );
+    Ok(())
+}
+
+/// Finder's Open With ▸ Other…: an open panel on the Applications folder, then the chosen app opens `path`.
+pub async fn open_with_other(path: PathBuf, window: bk::platform::WindowControls) {
+    let chosen = bk::file_dialog::FileDialog::open()
+        .title(crate::localize::tr!("choose-app"))
+        .directory("/Applications")
+        .present(&window)
+        .await;
+    if let Some(app) = chosen.into_iter().next() {
+        let app = App {
+            id: app.to_string_lossy().into_owned(),
+            name: display_name(&app),
+            path: app,
+            is_default: false,
+        };
+        let _ = open_with(&path, &app);
+    }
 }
 
 /// The volumes in `/Volumes`; the boot volume is the link to `/` there and does not eject.

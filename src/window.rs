@@ -50,6 +50,7 @@ const RECENT_FOLDERS_KEPT: usize = 10;
 const RECENT_FOLDER: &str = "recent-folder:";
 const CLEAR_RECENT_FOLDERS: &str = "clear-recent-folders";
 const OPEN_WITH_APP: &str = "open-with:";
+const OPEN_WITH_OTHER: &str = "open-with-other";
 
 pub fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
@@ -662,6 +663,14 @@ impl Component for FinderWindow {
                 let _ = open_with_request.send(path);
             }
         });
+        // Open With ▸ Other…: a menu action runs outside the window's tasks, so an effect starts the chooser.
+        let choosing_app = use_state(|| None::<PathBuf>);
+        let chooser = bk::platform::WindowControls::get();
+        use_side_effect(move || {
+            if let Some(path) = choosing_app.read().clone() {
+                spawn(platform::open_with_other(path, chooser.clone()));
+            }
+        });
         let open_window = use_open_window();
         let go_to_shown = use_state(|| false);
         let rename_shown = use_state(|| false);
@@ -1108,6 +1117,12 @@ impl Component for FinderWindow {
                         files.open_with(&app);
                     }
                 }
+                _ if id == OPEN_WITH_OTHER => {
+                    if let Some((path, _)) = open_with.peek().clone() {
+                        let mut choosing_app = choosing_app;
+                        choosing_app.set(Some(path));
+                    }
+                }
                 _ if id == UNDO.id => files.revert(files.undo, files.redo),
                 _ if id == REDO.id => files.revert(files.redo, files.undo),
                 _ => {}
@@ -1200,7 +1215,11 @@ impl Component for FinderWindow {
             })
             .map(|(_, apps)| apps.clone())
             .unwrap_or_default();
-        use_menu_enabled(OPEN_WITH, !apps.is_empty());
+        // «Otro…» is there for every file, so Open With is enabled before its apps are listed.
+        use_menu_enabled(
+            OPEN_WITH,
+            open_with_target(&items.read(), &selection.read()).is_some(),
+        );
         use_submenu_items(OPEN_WITH, open_with_items(&apps));
         use_menu_label(
             NEW_FOLDER_WITH_SELECTION.id,
@@ -2074,8 +2093,8 @@ fn open_with_target(items: &[Item], selection: &[usize]) -> Option<PathBuf> {
         .map(|item| item.path.clone())
 }
 
-/// Finder's Open With submenu: the default app with its suffix, a separator, then the others by name.
-// App Store… is Apple's and Other… needs an app chooser, so neither is listed.
+/// Finder's Open With submenu: the default app with its suffix, a separator, the others by name, then Other….
+// App Store… is Apple's, so it is not listed.
 // Finder lists Open With's apps with their 16 pt icons.
 const MENU_APP_ICON: f32 = 16.0;
 
@@ -2104,10 +2123,13 @@ fn open_with_items(apps: &[App]) -> Vec<MenuItem> {
         .map(item)
         .collect();
     let separator = (!defaults.is_empty() && !others.is_empty()).then_some(MenuItem::Separator);
+    let listed = !apps.is_empty();
     defaults
         .into_iter()
         .chain(separator)
         .chain(others.into_iter().map(item))
+        .chain(listed.then_some(MenuItem::Separator))
+        .chain([MenuItem::action(OPEN_WITH_OTHER, tr!("open-with-other"))])
         .collect()
 }
 

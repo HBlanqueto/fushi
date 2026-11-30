@@ -4,12 +4,14 @@ use std::fs;
 use std::mem::MaybeUninit;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use bk::app::{
     COPY, CUT, PASTE, Publisher, use_defaults, use_dismiss_window, use_menu_action, use_published,
 };
 use bk::drag::DragPayload;
 use bk::main_menu::{use_menu_enabled, use_menu_label};
+use bk::menu::MenuIcon;
 use bk::pasteboard::Pasteboard;
 use bk::platform::WindowControls;
 use bk::prelude::*;
@@ -20,10 +22,19 @@ use crate::localize::tr;
 use crate::menus::SHOW_INSPECTOR;
 use crate::settings::Preferences;
 use crate::window::extension_question;
-use crate::{ID, format, icons, ops, panels, platform, tags};
+use crate::{ID, folder, format, icons, ops, panels, platform, quick_look, tags};
 
 const LABEL_WIDTH: f32 = 77.0;
 const VALUE_WIDTH: f32 = 160.0;
+// docs/finder-behavior/get-info.md: the window's width, the Preview section's text view, picture and icon.
+const WINDOW_WIDTH: f32 = 265.0;
+const PREVIEW_WIDTH: f32 = 233.0;
+const PREVIEW_TEXT_HEIGHT: f32 = 480.0;
+const PREVIEW_ICON: f32 = 128.0;
+// Finder lists Open With's apps with their 16 pt icons.
+const APP_ICON: f32 = 16.0;
+// More Info's labels are longer than General's; Finder widens their column.
+const MORE_INFO_LABEL_WIDTH: f32 = 100.0;
 
 /// The value an Info window opens with: one window per item, as Finder's ⌘I (docs/finder-behavior/get-info.md).
 #[derive(Clone, Debug, PartialEq)]
@@ -213,19 +224,61 @@ fn span(times: impl Iterator<Item = std::time::SystemTime>) -> String {
 }
 
 fn row(label: &'static str, value: String) -> impl IntoElement {
+    row_in(LABEL_WIDTH, label, value)
+}
+
+fn row_in(label_width: f32, label: &'static str, value: String) -> impl IntoElement {
     HStack::new()
         .spacing(4.0)
         .child(
             rect()
-                .width(Size::px(LABEL_WIDTH))
+                .width(Size::px(label_width))
                 .cross_align(Alignment::End)
                 .child(Text::new(label).font(SUBHEADLINE)),
         )
         .child(
             rect()
-                .width(Size::px(VALUE_WIDTH))
+                .width(Size::px(VALUE_WIDTH + LABEL_WIDTH - label_width))
                 .child(Text::new(value).font(SUBHEADLINE)),
         )
+}
+
+/// Get Info's More Info rows for `path`: when an app last opened it, and a picture's pixel size.
+fn more_info(path: &Path, last_opened: Option<SystemTime>) -> Vec<(&'static str, String)> {
+    let last_opened =
+        last_opened.map(|time| (tr!("info-last-opened"), format::date_absolute(time)));
+    let dimensions = fs::read(path)
+        .ok()
+        .filter(|_| path.is_file())
+        .and_then(|bytes| bk::symbol::pixel_size(&bytes))
+        .map(|(width, height)| (tr!("info-dimensions"), format!("{width} × {height}")));
+    last_opened.into_iter().chain(dimensions).collect()
+}
+
+/// Get Info's Preview section: a text file's text, a picture, a thumbnail, else the 128 pt icon (get-info.md).
+fn preview(path: &Path) -> Element {
+    let file = path.is_file();
+    if let Some(text) = quick_look::text(path).filter(|_| file) {
+        return ScrollView::new()
+            .width(Size::px(PREVIEW_WIDTH))
+            .height(Size::px(PREVIEW_TEXT_HEIGHT))
+            .child(Text::new(text).font(Font { size: 11, ..MONO }))
+            .into_element();
+    }
+    let picture = fs::read(path)
+        .ok()
+        .filter(|bytes| file && bk::symbol::pixel_size(bytes).is_some())
+        .or_else(|| platform::thumbnail(path, (PREVIEW_WIDTH * 2.0) as u32).filter(|_| file));
+    match picture {
+        Some(bytes) => Image::data(bytes).size(PREVIEW_WIDTH).into_element(),
+        None => rect()
+            .width(Size::px(PREVIEW_WIDTH))
+            .center()
+            .maybe_child(
+                icons::icon(path, PREVIEW_ICON).map(|png| Image::data(png).size(PREVIEW_ICON)),
+            )
+            .into_element(),
+    }
 }
 
 #[derive(PartialEq)]
@@ -345,8 +398,48 @@ impl Component for InfoWindow {
                 false => rename_to(typed),
             }
         };
+        let more = use_published(None, {
+            let path = path.clone();
+            move |publisher| {
+                // Spotlight answers on the UI thread; a picture is read off it.
+                let last_opened = platform::last_opened(&path);
+                std::thread::spawn(move || publisher.send(Some(more_info(&path, last_opened))));
+            }
+        });
+        // Open with: the default app, then the others by name, as Finder's pop-up (get-info.md).
+        let apps_revision = use_state(|| 0u32);
+        let apps = use_memo(move || {
+            let _ = apps_revision.read();
+            let path = current.read().clone();
+            let mut apps = match path.is_dir() {
+                true => Vec::new(),
+                false => platform::open_with_apps(&path),
+            };
+            apps.sort_by(|a, b| {
+                (b.is_default.cmp(&a.is_default))
+                    .then_with(|| folder::natural_order(&a.name, &b.name))
+            });
+            apps
+        });
+        let chosen_app = use_state(|| 0usize);
+        let change_all_shown = use_state(|| false);
+        // «Otro…», after the apps, opens the app chooser; the pop-up goes back to the default.
+        let chooser = WindowControls::get();
+        use_side_effect(move || {
+            let index = *chosen_app.read();
+            if index > 0 && index == apps.peek().len() {
+                let mut chosen_app = chosen_app;
+                chosen_app.set(0);
+                spawn(platform::open_with_other(
+                    current.peek().clone(),
+                    chooser.clone(),
+                ));
+            }
+        });
         let metadata = fs::symlink_metadata(&path).ok();
         let is_dir = metadata.as_ref().is_some_and(|metadata| metadata.is_dir());
+        // Open with is for documents: Finder leaves it out for a folder and an app.
+        let document = !is_dir && !platform::is_package(&path);
         let date = |time: Option<std::time::SystemTime>| {
             time.map_or_else(|| tr!("no-size").to_owned(), format::date_absolute)
         };
@@ -490,8 +583,10 @@ impl Component for InfoWindow {
             .child(row(tr!("info-where"), place))
             .child(row(tr!("info-created"), created))
             .child(row(tr!("info-modified"), date(modified_at)));
-        ScrollView::new()
-            .expanded()
+        // The window fits its open sections, as Finder's (get-info.md, "Window").
+        // shortcut: a window taller than the screen runs past its bottom; upgrade once BK clamps a fitted window there.
+        rect()
+            .width(Size::px(WINDOW_WIDTH))
             .on_global_pointer_down(move |_| icon_selected.set_if_modified(false))
             .child(
                 VStack::new()
@@ -509,6 +604,24 @@ impl Component for InfoWindow {
                     )
                     .child(Divider::new())
                     .child(
+                        DisclosureGroup::new(tr!("info-more-info")).child(
+                            match more.read().as_ref() {
+                                None => Text::new(tr!("info-fetching"))
+                                    .font(SUBHEADLINE)
+                                    .into_element(),
+                                Some(rows) => VStack::new()
+                                    .spacing(2.0)
+                                    .cross_align(Alignment::Start)
+                                    .children(rows.iter().map(|(label, value)| {
+                                        row_in(MORE_INFO_LABEL_WIDTH, label, value.clone())
+                                            .into_element()
+                                    }))
+                                    .into_element(),
+                            },
+                        ),
+                    )
+                    .child(Divider::new())
+                    .child(
                         DisclosureGroup::new(tr!("info-name-extension")).child(
                             TextField::new(name_text, "")
                                 .width(Size::fill())
@@ -519,6 +632,58 @@ impl Component for InfoWindow {
                     .child(
                         DisclosureGroup::new(tr!("info-comments"))
                             .child(TextField::new(comment, "").width(Size::fill())),
+                    )
+                    .child(Divider::new())
+                    .maybe_child(document.then(|| {
+                        let listed = apps.read().clone();
+                        let changed = listed
+                            .get(*chosen_app.read())
+                            .is_some_and(|app| !app.is_default);
+                        let popup = listed
+                            .iter()
+                            .fold(
+                                PopUpButton::new(tr!("info-open-with"), chosen_app)
+                                    .width(Size::fill()),
+                                |popup, app| {
+                                    let label = match app.is_default {
+                                        true => tr!("default-app", name = app.name.clone()),
+                                        false => app.name.clone(),
+                                    };
+                                    let popup = match icons::icon(&app.path, APP_ICON) {
+                                        Some(png) => popup.icon_item(label, MenuIcon::Image(png)),
+                                        None => popup.item(label),
+                                    };
+                                    match app.is_default {
+                                        true => popup.separator(),
+                                        false => popup,
+                                    }
+                                },
+                            )
+                            .separator()
+                            .item(tr!("open-with-other"));
+                        DisclosureGroup::new(tr!("info-open-with"))
+                            .child(
+                                VStack::new()
+                                    .width(Size::fill())
+                                    .spacing(6.0)
+                                    .child(popup)
+                                    .child(Text::new(tr!("info-open-with-hint")).font(SUBHEADLINE))
+                                    .child(
+                                        Button::new(tr!("info-change-all"))
+                                            .disabled(!changed)
+                                            .on_press(move |_| {
+                                                let mut change_all_shown = change_all_shown;
+                                                change_all_shown.set(true);
+                                            }),
+                                    ),
+                            )
+                            .into_element()
+                    }))
+                    .maybe_child(document.then(|| Divider::new().into_element()))
+                    .child(
+                        DisclosureGroup::new(tr!("info-preview"))
+                            .expanded(true)
+                            .child(preview(&path)),
                     )
                     .child(Divider::new())
                     .child(
@@ -573,6 +738,28 @@ impl Component for InfoWindow {
                             ),
                     ),
             )
+            .alert(change_all_shown, move || {
+                let app = apps.read().get(*chosen_app.read()).cloned();
+                let name = app
+                    .as_ref()
+                    .map_or_else(String::new, |app| app.name.clone());
+                let path = current.peek().clone();
+                let kind = platform::kind(&path, false);
+                Alert::new(
+                    tr!("info-change-all-title", app = name),
+                    tr!("info-change-all-hint", kind = kind),
+                )
+                .confirm(tr!("info-continue"), move |_| {
+                    if let Some(app) = &app
+                        && platform::set_default_app(&path, app).is_ok()
+                    {
+                        let (mut apps_revision, mut chosen_app) = (apps_revision, chosen_app);
+                        *apps_revision.write() += 1;
+                        chosen_app.set(0);
+                    }
+                })
+                .cancel(tr!("cancel-button"), |_| {})
+            })
             .alert(alert_shown, move || {
                 let (typed, old) = pending.read().clone().unwrap_or_default();
                 let new = ops::split_extension(&typed, false).1.to_owned();
@@ -760,7 +947,7 @@ impl Component for SummaryWindow {
             .maybe_child(shared.map(|shared| row(tr!("info-where"), shared)))
             .child(row(tr!("info-created"), created))
             .child(row(tr!("info-modified"), modified));
-        ScrollView::new().expanded().child(
+        rect().width(Size::px(WINDOW_WIDTH)).child(
             VStack::new()
                 .width(Size::fill())
                 .padding(8.0)
