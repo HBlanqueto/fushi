@@ -1600,7 +1600,9 @@ impl Component for FinderWindow {
             .child(content)
             .safe_area_bar(
                 VerticalEdge::Bottom,
+                // Finder's status bar meets the path bar with no gap.
                 VStack::new()
+                    .spacing(0.0)
                     .maybe_child(
                         path_bar_shown
                             .read()
@@ -1671,6 +1673,7 @@ impl Component for FinderWindow {
                     .safe_area_bar(
                         VerticalEdge::Bottom,
                         VStack::new()
+                            .spacing(0.0)
                             .opacity(0.6)
                             .maybe_child(
                                 path_bar_shown

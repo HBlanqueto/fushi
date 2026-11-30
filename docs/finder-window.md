@@ -216,7 +216,7 @@ AX reports it even while hidden. It sits just below the window bottom edge.
 - `statusBarText`: "10 elementos, 60.44 GB disponible(s)" (10 items, 60.44 GB available), (457,865), 210 × 16. Centered.
 - `AXSlider` "redimensionar ícono" (resize icon), (810,865), 82 × 16, value 44. The thumb (`AXValueIndicator`) is at (835,866), 18 × 14.
 
-When shown, it presumably takes 28 pt at the bottom of the content column. This was not verified.
+When shown, it takes 28 pt at the bottom of the content column, and the window grows by 28 pt (measured 2026-11-30, 1000 × 560 window, Dark). Its top row is a black (0,0,0) line; 27 pt of content colour follow. The path bar sits right on it with no gap: its own top line is two rows, (49,51,48) over (58,61,56), and it is 29 pt with that line. Both lines end at the preview pane's divider.
 
 ## Screenshot
 

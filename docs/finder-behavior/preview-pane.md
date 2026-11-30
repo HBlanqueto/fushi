@@ -39,7 +39,8 @@ Window 1000 × 700 pt, pane 250 pt wide. Frames are in window points.
 | Rows | 230 × 22 from y=458, pitch 23 | Created, Modified, Last opened. Title left, value right; a hairline between rows, none after the last. |
 | «Etiquetas» (Tags) | (759,537) 62 × 18 | |
 | Tag field | (760,560) 230 × 33 | A token field, placeholder «Agregar etiquetas…». |
-| Quick Actions band | y 630–700, 70 pt | Opaque in the content's colour, no hairline. |
+| Quick Actions band | y 630–700, 70 pt | Opaque in the content's colour. While the pane's content runs under it, a hairline in the divider's colour (63,68,61) lies on the row above it; with the content fitting, or scrolled to its end, there is none (measured 2026-11-30). |
+| The pane's divider | from the toolbar's bottom to the window's bottom | Unbroken through the band: (63,68,61) beside the glass, (61,62,59) beside the band, (86,90,84) where the hairline crosses it. The path bar's two-row top line, (49,51,48) over (58,61,56), and the status bar's black top line both end at it. With or without the status bar the foot is the same: the window grows by the status bar's 28 pt. |
 
 ## Picture box and pane height
 

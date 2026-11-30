@@ -44,10 +44,11 @@ pub fn path_bar(
                 None => control.item(Symbol::Folder, name),
             }
         });
-    // Finder draws a separator along the path bar's top edge (docs/reference/finder-window-dark.png).
+    // Finder draws a separator along the path bar's top edge (docs/reference/finder-window-dark.png); with it the bar is
+    // 29 pt (docs/finder-window.md).
     rect()
         .width(Size::fill())
-        .height(Size::px(30.0))
+        .height(Size::px(29.0))
         .child(Divider::new())
         .child(
             rect()

@@ -8,6 +8,7 @@ use std::time::SystemTime;
 
 use bk::app::{Action, COPY, PASTE, use_published};
 use bk::buttons::MenuButton;
+use bk::controls::ScrollGeometry;
 use bk::drag::DragPayload;
 use bk::menu::{CheckState, MenuIcon, MenuItem};
 use bk::prelude::*;
@@ -318,6 +319,8 @@ struct PreviewPane {
 impl Component for PreviewPane {
     fn render(&self) -> impl IntoElement {
         let mut viewport = use_state(|| f32::INFINITY);
+        let mut under_band = use_state(|| false);
+        let shown = !self.items.is_empty();
         VStack::new()
             .expanded()
             .spacing(0.0)
@@ -329,20 +332,33 @@ impl Component for PreviewPane {
                     .on_sized(move |event: Event<SizedEventData>| {
                         viewport.set_if_modified(event.area.height())
                     })
-                    .child(ScrollView::new().expanded().maybe_child(
-                        (!self.items.is_empty()).then(|| {
-                            preview(
-                                &self.items,
-                                (PREVIEW_PANE_CONTENT, PANE_PICTURE),
-                                *viewport.read(),
-                            )
-                        }),
-                    )),
+                    .child(
+                        ScrollView::new()
+                            .expanded()
+                            .on_scroll_geometry_change(move |geometry: ScrollGeometry| {
+                                let below = geometry.content_size.1
+                                    - geometry.content_offset.1
+                                    - geometry.container_size.1;
+                                under_band.set_if_modified(below >= 1.0);
+                            })
+                            .maybe_child(shown.then(|| {
+                                preview(
+                                    &self.items,
+                                    (PREVIEW_PANE_CONTENT, PANE_PICTURE),
+                                    *viewport.read(),
+                                )
+                            })),
+                    )
+                    // Finder draws a hairline over the band's top only while the pane's content runs under the band.
+                    .maybe_child((shown && *under_band.read()).then(|| {
+                        rect()
+                            .position(Position::new_absolute().left(0.0).bottom(0.0))
+                            .width(Size::fill())
+                            .layer(Layer::Relative(1))
+                            .child(Divider::new())
+                    })),
             )
-            .maybe_child(
-                (!self.items.is_empty())
-                    .then(|| quick_actions(&self.items, self.on_action.clone())),
-            )
+            .maybe_child(shown.then(|| quick_actions(&self.items, self.on_action.clone())))
     }
 }
 
