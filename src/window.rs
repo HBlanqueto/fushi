@@ -972,11 +972,10 @@ impl Component for FinderWindow {
                 _ if id == APPLICATIONS.id => go(place(PlaceKind::Applications)),
                 _ if id == UTILITIES.id => go(platform::utilities()),
                 _ if id == EJECT.id => {
-                    let volume = history
-                        .peek()
-                        .current()
-                        .as_local()
-                        .and_then(|folder| crate::live::volume_of(&volumes.peek(), folder));
+                    let volume = selection.peek().iter().find_map(|&index| {
+                        let path = items.peek().get(index)?.path.clone();
+                        crate::live::volume_at(&volumes.peek(), &path)
+                    });
                     if let Some(volume) = volume {
                         files.eject(volume, false);
                     }
@@ -1242,15 +1241,6 @@ impl Component for FinderWindow {
             sidebar::place_of(&places, PlaceKind::Applications).is_some(),
         );
         use_menu_enabled(UTILITIES.id, platform::utilities().is_some());
-        let ejectable = crate::live::volume_of(&volumes.read(), &current);
-        use_menu_enabled(EJECT.id, ejectable.is_some());
-        use_menu_label(
-            EJECT.id,
-            ejectable.map_or_else(
-                || tr!("eject").to_owned(),
-                |volume| tr!("eject-volume", name = volume.name),
-            ),
-        );
         use_submenu_items(RECENT_FOLDERS, recent_folder_items(&recent_folders.read()));
         let selected: Vec<Item> = {
             let listed = items.read();
@@ -1260,6 +1250,17 @@ impl Component for FinderWindow {
                 .filter_map(|&index| listed.get(index).cloned())
                 .collect()
         };
+        let ejectable = selected
+            .iter()
+            .find_map(|item| crate::live::volume_at(&volumes.read(), &item.path));
+        use_menu_enabled(EJECT.id, ejectable.is_some());
+        use_menu_label(
+            EJECT.id,
+            ejectable.map_or_else(
+                || tr!("eject").to_owned(),
+                |volume| tr!("eject-volume", name = volume.name),
+            ),
+        );
         // Finder names the folder while nothing is selected, and nothing once something is (docs/finder-menus.md, File #23).
         use_menu_label(
             QUICK_LOOK.id,

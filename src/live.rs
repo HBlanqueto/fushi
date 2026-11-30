@@ -39,17 +39,12 @@ pub fn use_volumes() -> State<Vec<Volume>> {
     })
 }
 
-/// The ejectable volume that holds `folder`: what File ▸ Eject ejects for a window.
-pub fn volume_of(volumes: &[Volume], folder: &Path) -> Option<Volume> {
+/// The ejectable volume mounted at `item`: Finder's File ▸ Eject acts on a selected disk, not on what lies on it.
+pub fn volume_at(volumes: &[Volume], item: &Path) -> Option<Volume> {
     volumes
         .iter()
         .filter(|volume| volume.ejectable)
-        .find(|volume| {
-            volume
-                .path
-                .as_ref()
-                .is_some_and(|root| folder.starts_with(root))
-        })
+        .find(|volume| volume.path.as_deref() == Some(item))
         .cloned()
 }
 

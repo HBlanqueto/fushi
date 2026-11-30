@@ -195,7 +195,7 @@ Menu bar title x=104, width 67. Open menu frame: x=99, y=31, 314×629 pt.
 | 32 | — | — | | separator | |
 | 33 | Move to Trash | Transferir al basurero | ⌘⌫ | action | Disabled. Icon: trash. |
 | 34 | Delete Immediately… | Eliminar permanentemente… | ⌥⌘⌫ | alternate (hold ⌥) | Alternate of “Move to Trash”. Disabled. |
-| 35 | Eject | Expulsar | ⌘E | action | Disabled. Variants: “Eject “^0”” (N57) / “Eject ^0 Volumes” (N58.1). Icon: eject. |
+| 35 | Eject | Expulsar | ⌘E | action | Disabled. Acts on a selected volume only: with nothing selected, or a file on the volume, it stays “Expulsar” and disabled (macOS 27.2, 2026-11-30). Variants: “Eject “^0”” (N57) / “Eject ^0 Volumes” (N58.1). Icon: eject. |
 | 36 | Eject | Expulsar | ⌃⌘E | alternate (hold ⌃) | Alternate of “Eject”. Disabled. Nib title “Eject One”. Variant: “Eject Only “^0”” (N58.2). Icon: eject. |
 | 37 | Eject | Expulsar | ⌥⌘E | alternate (hold ⌥) | Alternate of “Eject”. Disabled. Nib title “Eject All”. Icon: eject. |
 | 38 | — | — | | separator | |

@@ -173,11 +173,35 @@ pub fn status_bar(
         0 => tr!("status-items", count = count),
         _ => tr!("status-selected", selected = selected, count = count),
     };
+    let full = tr!("status", items = items.clone(), space = space);
+    let line = |text: String| {
+        rect()
+            .width(Size::fill())
+            .center()
+            .child(Text::new(text).font(FOOTNOTE))
+    };
+    // Finder keeps the line centered and drops the free space once it would run under the slider (bench narrow pair).
+    let inset = match icon_size {
+        Some(_) => SPACE_4 + ICON_SLIDER_WIDTH + SPACE_2,
+        None => SPACE_4,
+    };
     rect()
         .width(Size::fill())
         .height(Size::px(28.0))
         .center()
-        .child(Text::new(tr!("status", items = items, space = space)).font(FOOTNOTE))
+        .child(
+            rect()
+                .width(Size::fill())
+                .padding(Gaps::new(0.0, inset, 0.0, inset))
+                .child(
+                    ViewThatFits::new(Axis::Horizontal)
+                        .candidate(
+                            bk::menu::measure_text(&full, FOOTNOTE.size as f32),
+                            line(full),
+                        )
+                        .candidate(0.0, line(items)),
+                ),
+        )
         .maybe_child(icon_size.map(|size| {
             rect()
                 .position(Position::new_absolute().right(SPACE_4))

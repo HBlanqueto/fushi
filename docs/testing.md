@@ -149,9 +149,9 @@ Keys: Finder's ⌘ is Ctrl on Linux, ⌥ is Alt, and ⌃ is Super.
      `~/.cache/thumbnails/`. A PDF or a video gets one when its thumbnailer
      (`evince-thumbnailer`, `ffmpegthumbnailer`…) and `bwrap` are installed.
    - [ ] **Volumes.** A USB drive appears under Locations and mounts. Its eject
-     button and File ▸ Eject (Ctrl+E) unmount it; with a file of it open in
-     another app, the busy alert offers Force Eject. An `sshfs` mount in home
-     shows as a connected server and ejects.
+     button, and File ▸ Eject (Ctrl+E) with the drive itself selected, unmount
+     it; with a file of it open in another app, the busy alert offers Force
+     Eject. An `sshfs` mount in home shows as a connected server and ejects.
    - [ ] **Tags.** Tag a file with a color dot of its context menu (or File ▸
      a color dot under KDE's Global Menu or Malaysia); the dot shows, the sidebar's Tags row lists it, and
      Dolphin shows the same tag (`user.xdg.tags`).
