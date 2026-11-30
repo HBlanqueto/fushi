@@ -650,34 +650,34 @@ in-process ([baloo-searchstore]). Fushi cannot use it without KDE's library.
   uses the SMB and SFTP workers of kio-extras ([kio-extras]). COSMIC calls
   `mount_enclosing_volume` with a GIO mount operation for the password
   ([C-gvfs]).
-- **What is honest.** Without GIO there is no supported client API.
-  - **v1.** No Connect to Server. Fushi lists mounts that exist already
-    (section 1), including the GVfs FUSE folders, and browses them as paths.
-  - **v2**, only if asked. "Connect to Server" runs GLib's `gio mount <uri>`,
-    which reads the password from stdin ([gio-mount]), when `gio` and GVfs are
-    installed. The share then appears in the FUSE folder.
-  - A Rust SMB or SFTP client is out of scope.
-- **Today.** Go ▸ Connect to Server (⌘K) and the toolbar palette's Connect
-  item are built disabled (`src/menus.rs`, `src/toolbar.rs`), so they open
-  nothing by design.
+- **What Fushi does.** Without GIO there is no supported client API, so Fushi
+  runs GLib's `gio mount <uri>`, which asks for credentials on stdin
+  ([gio-mount]). A Rust SMB or SFTP client is out of scope.
 
-**v2 design.** Not built: the Linux box has no `/dev/fuse` and no server, so
-nothing of it could be checked.
+**Fushi.** `src/connect.rs` (the sheet), `platform::connect` and
+`platform::can_connect` (`src/platform/linux.rs`), the prompt and share rules in
+`src/platform/gvfs.rs`, tested on every OS.
 
-1. **Enable.** The menu and toolbar items turn on when `gio` is installed and
-   GVfs's daemon answers on the session bus (`org.gtk.vfs.Daemon`).
-2. **Sheet.** Finder's Connect to Server window: a Server Address field
-   (`smb://`, `sftp://`, `dav://`, `davs://`, `ftp://`), the favorite servers
-   with + and −, and Connect. Fushi's settings keep the favorites.
-3. **Mount.** `platform::connect(uri)` runs `gio mount <uri>` off the UI
-   thread with piped stdin. When `gio` asks for the user, domain or password,
-   Fushi shows a credentials sheet and writes each answer as a line.
-4. **Open.** On success, the share is a folder under `$XDG_RUNTIME_DIR/gvfs/`
-   ([gvfsd-fuse]), such as `sftp:host=example.org,user=ana`. Fushi opens it
-   and lists each such folder under Connected servers.
-5. **Eject.** `gio mount -u <uri>`, with the URI rebuilt from the folder name.
-6. **macOS.** The test platform hands the URI to `NSWorkspace`, which shows
-   Finder's own sheet.
+1. **Enable.** Go ▸ Connect to Server (⌘K) and the toolbar palette's Connect
+   item turn on when `gio` is installed and GVfs's FUSE folder exists.
+2. **Sheet.** The Server Address field takes a URI (`smb://`, `sftp://`,
+   `dav://`, `davs://`, `ftp://`); a bare name means `smb://`, as Finder
+   assumes. Connect closes it and the window shows "Connecting to …".
+3. **Mount.** A worker thread runs `gio mount <uri>` in the C locale with piped
+   stdin. When gio waits for `User`, `Domain` or `Password`, the sheet asks for
+   it: each time, in a secure field for the password. The answer goes to gio's
+   stdin only, never to a file or a log. A question, such as an unknown host
+   key, shows its choices as buttons. Cancel kills gio.
+4. **Open.** On success the share is the new folder of
+   `$XDG_RUNTIME_DIR/gvfs/` ([gvfsd-fuse]), such as
+   `sftp:host=example.org,user=ana`, or the one that names the host when it was
+   mounted already. The window opens it.
+5. **macOS.** The test platform hands the URI to `open`, so Finder's own sheet
+   asks and mounts.
+
+**Not yet.** The favorite servers with + and −, a keyring for passwords, the
+shares under Connected servers in the sidebar, and their eject
+(`gio mount -u <uri>`, the URI rebuilt from the folder name).
 
 ## 12. AirDrop, iCloud and Share
 

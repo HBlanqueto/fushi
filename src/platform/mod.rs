@@ -14,6 +14,8 @@ mod udisks;
 #[cfg(any(target_os = "linux", test))]
 mod desktop_entry;
 #[cfg(any(target_os = "linux", test))]
+mod gvfs;
+#[cfg(any(target_os = "linux", test))]
 mod icon_theme;
 #[cfg(any(target_os = "linux", test))]
 mod mime;
@@ -42,12 +44,12 @@ use macos as sys;
 use std::path::PathBuf;
 
 pub use sys::{
-    FILE_ICONS, Search, Watcher, add_icon_waker, attribute, changed_icons, computer_name,
-    copy_attributes, display_name, eject, folder_adornment, has_custom_icon, hidden_flag, icon,
-    icon_revision, icon_theme_dirs, is_package, kind, last_opened, named_icon, open, open_with,
-    open_with_apps, open_with_other, places, recents, rename_new, search, serve_file_manager,
-    set_attribute, set_custom_icon, set_default_app, set_folder_adornment, set_folder_icon_name,
-    thumbnail, trash, utilities, watch, watch_volumes,
+    FILE_ICONS, Search, Watcher, add_icon_waker, attribute, can_connect, changed_icons,
+    computer_name, connect, copy_attributes, display_name, eject, folder_adornment,
+    has_custom_icon, hidden_flag, icon, icon_revision, icon_theme_dirs, is_package, kind,
+    last_opened, named_icon, open, open_with, open_with_apps, open_with_other, places, recents,
+    rename_new, search, serve_file_manager, set_attribute, set_custom_icon, set_default_app,
+    set_folder_adornment, set_folder_icon_name, thumbnail, trash, utilities, watch, watch_volumes,
 };
 
 /// An app that opens a file. `path` is its desktop entry (Linux) or bundle (macOS): `icon(&app.path, size)` draws it.
@@ -57,6 +59,23 @@ pub struct App {
     pub name: String,
     pub path: PathBuf,
     pub is_default: bool,
+}
+
+/// What connecting to a server asks the user while it mounts (docs/linux-integration.md §11).
+// GVfs asks these on Linux; macOS hands the URI to Finder, which asks them itself.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// A field by GLib's English label (`User`, `Domain`, `Password`) and its default.
+    Field {
+        label: String,
+        default: Option<String>,
+    },
+    /// The server's question, such as an unknown host key, and its answers.
+    Choice {
+        message: String,
+        choices: Vec<String>,
+    },
 }
 
 /// A volume for the sidebar's Locations. `path` is None while it is not mounted.

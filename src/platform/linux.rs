@@ -19,7 +19,8 @@ use crate::platform::icon_theme::Icons;
 pub use crate::platform::inotify::Watcher;
 use crate::platform::mime::{self, Database};
 use crate::platform::{
-    App, ShowRequest, Volume, file_manager1, inotify, mimeapps, search as walk, udisks, xdg,
+    App, Ask, ShowRequest, Volume, file_manager1, gvfs, inotify, mimeapps, search as walk, udisks,
+    xdg,
 };
 use i18n_embed::LanguageLoader;
 use nix::errno::Errno;
@@ -1227,6 +1228,85 @@ pub fn display_name(path: &Path) -> String {
         || crate::localize::tr!("file-system").to_owned(),
         |name| name.to_string_lossy().into_owned(),
     )
+}
+
+// GVfs shows each mount as a folder of its FUSE dir (gvfsd-fuse(1), linux-integration.md §11).
+fn gvfs_root() -> PathBuf {
+    env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", nix::unistd::getuid())))
+        .join("gvfs")
+}
+
+fn gvfs_shares() -> Vec<String> {
+    fs::read_dir(gvfs_root())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Whether Connect to Server can mount: GLib's `gio` is installed and GVfs shows its mounts in its FUSE dir.
+pub fn can_connect() -> bool {
+    installed("gio") && gvfs_root().is_dir()
+}
+
+/// Mounts `uri` through GVfs with `gio mount`, asking `ask` for each field or choice it waits for. The answers go to
+/// its stdin and nowhere else. The share's folder in GVfs's FUSE dir, or None when the user cancelled.
+pub fn connect(
+    uri: &str,
+    ask: &mut dyn FnMut(Ask) -> Option<String>,
+) -> io::Result<Option<PathBuf>> {
+    let before = gvfs_shares();
+    let mut child = Command::new("gio")
+        .args(["mount", uri])
+        // gio's own prompts (User, Domain, Password, Choice) are what `gvfs::waiting_for` reads.
+        .env("LC_ALL", "C")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let (Some(mut stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(io::Error::other("gio mount has no pipes"));
+    };
+    let mut output = String::new();
+    let mut chunk = [0; 1024];
+    loop {
+        let read = stdout.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        output.push_str(&String::from_utf8_lossy(&chunk[..read]));
+        let Some(asked) = gvfs::waiting_for(&output) else {
+            continue;
+        };
+        output.clear();
+        match ask(asked) {
+            Some(answer) => writeln!(stdin, "{answer}")?,
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ok(None);
+            }
+        }
+    }
+    let mut errors = String::new();
+    if let Some(mut stderr) = child.stderr.take() {
+        let _ = stderr.read_to_string(&mut errors);
+    }
+    let mounted = child.wait()?.success() || errors.contains("already mounted");
+    // GVfs adds the folder once the mount is done; give the FUSE dir a moment to list it.
+    for _ in 0..20 {
+        if let Some(share) = gvfs::share_for(uri, &before, &gvfs_shares()).filter(|_| mounted) {
+            return Ok(Some(gvfs_root().join(share)));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(io::Error::other(
+        errors.trim().trim_start_matches("gio: ").to_owned(),
+    ))
 }
 
 pub fn utilities() -> Option<PathBuf> {

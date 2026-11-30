@@ -148,6 +148,8 @@ Keys: Finder's ⌘ is Ctrl on Linux, ⌥ is Alt, and ⌃ is Super.
      icons, then each picture's thumbnail once Fushi has written it to
      `~/.cache/thumbnails/`. A PDF or a video gets one when its thumbnailer
      (`evince-thumbnailer`, `ffmpegthumbnailer`…) and `bwrap` are installed.
+   - [ ] **Connect to Server.** Ctrl+K, type `sftp://user@host/` or an SMB
+     share, Connect: the name and password are asked, and the share opens.
    - [ ] **Volumes.** A USB drive appears under Locations and mounts. Its eject
      button, and File ▸ Eject (Ctrl+E) with the drive itself selected, unmount
      it; with a file of it open in another app, the busy alert offers Force
@@ -181,7 +183,8 @@ Keys: Finder's ⌘ is Ctrl on Linux, ⌥ is Alt, and ⌃ is Super.
 - Types other than pictures get thumbnails only through an installed
   `.thumbnailer`, and only with `bwrap`, which sandboxes it.
 - Content search needs LocalSearch (GNOME); KDE searches names only.
-- No Connect to Server, Network or Bonjour computers: they need GVfs.
+- Connect to Server needs `gio` and GVfs's FUSE folder; no Network or Bonjour
+  computers, and connected shares are not listed in the sidebar yet.
 - A Cut in Nautilus pastes in Fushi as a copy.
 - FileManager1 goes to the file manager that runs first, and the D-Bus start
   opens a window: the windowless start is not on yet.
@@ -206,15 +209,18 @@ BarrierKit checkouts side by side. **Output:** a grim capture per row.
    compiles Skia from source; later ones reuse it.
 3. `./scripts/linux-box.sh start [folder]` runs Fushi in the background;
    `log` prints its output and `stop` ends it.
-4. `./scripts/linux-box.sh shot <file.png>` captures the screen with grim;
+4. `./scripts/linux-box.sh server` starts an SFTP server for Connect to
+   Server at `sftp://root@127.0.0.1:2222/`, with a key made in the box.
+5. `./scripts/linux-box.sh shot <file.png>` captures the screen with grim;
    `keys <wtype args>` types into the focused window, such as
    `keys -M ctrl -k 2 -m ctrl` for Ctrl+2.
-5. `./scripts/linux-box.sh down` stops the container; the machine keeps
+6. `./scripts/linux-box.sh down` stops the container; the machine keeps
    running for its other containers.
 
 The box draws with Mesa's lavapipe (Vulkan on the CPU). It has no system bus
 (no UDisks2, so no volumes), no menu bar (sway shows none), no
-`limitless_*` protocols and no FUSE. Sway floats Fushi's windows: it gives a
+`limitless_*` protocols. Sway floats Fushi's windows: it gives a
 tiled window server-side decorations, and BK then hides the title bar and the
 toolbar. `fushi-dev` runs without SELinux labels and podman's `/proc` masks, so
-that `bwrap` can sandbox thumbnailers in it.
+that `bwrap` can sandbox thumbnailers in it, and with `/dev/fuse` and
+`SYS_ADMIN` in its user namespace, so that GVfs can show its mounts.

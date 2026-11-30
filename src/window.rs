@@ -26,6 +26,7 @@ use torin::prelude::{Area, CursorPoint};
 
 use crate::batch_rename;
 use crate::clipboard;
+use crate::connect;
 use crate::customize;
 use crate::edit_tags;
 use crate::folder::{self, Item};
@@ -734,6 +735,9 @@ impl Component for FinderWindow {
         let go_to_text = use_state(String::new);
         let go_to_row = use_state(|| None::<usize>);
         let go_to_recents = use_app_storage("go_to_folder", Vec::<PathBuf>::new());
+        let connect_shown = use_state(|| false);
+        let connect_address = use_state(String::new);
+        let connecting = use_state(|| None::<String>);
         let dismiss = use_dismiss_window();
         let (quick_look_key, quick_look_steps) = quick_look::use_steps();
         let panels_open = panels::use_open_panels();
@@ -1144,6 +1148,13 @@ impl Component for FinderWindow {
                     row.set(None);
                     shown.set(true);
                 }
+                _ if id == CONNECT_TO_SERVER.id => {
+                    let (mut address, mut busy, mut shown) =
+                        (connect_address, connecting, connect_shown);
+                    address.set(String::new());
+                    busy.set(None);
+                    shown.set(true);
+                }
                 _ if id == QUICK_LOOK.id => menu_quick_look(),
                 _ if id == COMPRESS.id => files.compress(),
                 _ if id == GET_SUMMARY_INFO.id => {
@@ -1389,6 +1400,7 @@ impl Component for FinderWindow {
         );
         use_menu_enabled(DUPLICATE.id, writable);
         use_menu_enabled(GO_TO_FOLDER.id, true);
+        use_menu_enabled(CONNECT_TO_SERVER.id, platform::can_connect());
         use_menu_enabled(COMPRESS.id, writable && real_folder);
         use_menu_enabled(GET_SUMMARY_INFO.id, has_selection);
         use_menu_enabled(SHOW_INSPECTOR.id, true);
@@ -2094,6 +2106,27 @@ impl Component for FinderWindow {
                     }
                     .into_element()
                 }
+            })
+            .sheet(connect_shown, move || {
+                let close = move || {
+                    let mut shown = connect_shown;
+                    shown.set(false);
+                };
+                connect::ConnectPanel {
+                    address: connect_address,
+                    connecting,
+                    done: Callback::new(move |share: Option<PathBuf>| {
+                        close();
+                        if let Some(share) = share {
+                            files.select_in(share, Vec::new());
+                        }
+                    }),
+                    failed: Callback::new(move |message: String| {
+                        close();
+                        files.notice(tr!("operation-failed"), message);
+                    }),
+                }
+                .into_element()
             })
             .alert(files.alert_shown, move || files.alert_view())
     }

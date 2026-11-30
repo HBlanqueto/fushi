@@ -236,12 +236,12 @@ pub fn toolbar(
             has_selection,
             &on_action,
         ))
-        // Linux has no Connect to Server without GIO (linux-integration.md §11), as the Go menu's stays off.
+        // Linux connects through GIO and GVfs (linux-integration.md §11), as the Go menu's item does.
         .toolbar(palette_item(
             CONNECT_TO_SERVER,
             Symbol::Display,
             tr!("toolbar-connect"),
-            false,
+            crate::platform::can_connect(),
             &on_action,
         ))
         .toolbar(palette_item(

@@ -547,6 +547,15 @@ share-item = Share…
 quick-actions = Quick Actions
 customize-quick-actions = Customize…
 go-to-placeholder = Enter a Path
+connect-title = Connect to Server
+connect-address = Server Address
+connect-button = Connect
+connect-connecting = Connecting to “{ $server }”…
+connect-credentials = Enter your name and password for the server “{ $server }”.
+connect-name = Name:
+connect-domain = Domain:
+connect-password = Password:
+connect-failed = There was a problem connecting to the server “{ $server }”.
 cancel-button = Cancel
 folder-not-found = The folder “{ $name }” can’t be found.
 # File ▸ Eject with a volume shown (Finder N57), and a disk in use (NE31).

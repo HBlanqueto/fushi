@@ -16,22 +16,24 @@ in_shell() { in_box nix develop "$SHELL_REF" -c "$@"; }
 
 up() {
 	podman machine list --format '{{.Running}}' | grep -q true || podman machine start
-	# bwrap mounts a private /proc for each thumbnailer, which SELinux's container label and podman's /proc masks forbid.
+	# bwrap mounts a private /proc for each thumbnailer, which SELinux's container label and podman's /proc masks forbid;
+	# GVfs shows its mounts through FUSE, which needs /dev/fuse and SYS_ADMIN in the container's user namespace.
 	podman container exists "$NAME" || podman run -d --init --name "$NAME" -p 127.0.0.1:5902:5900 \
-		--security-opt label=disable --security-opt unmask=ALL \
+		--security-opt label=disable --security-opt unmask=ALL --device /dev/fuse --cap-add SYS_ADMIN \
 		-v "$SRC/fushi":/src/fushi -v "$SRC/barrierkit":/src/barrierkit \
 		-v fushi-nix:/nix -v fushi-cache:/cache -w /src/fushi \
 		-e CARGO_TARGET_DIR=/cache/target -e CARGO_HOME=/cache/cargo \
 		-e NIX_CONFIG="experimental-features = nix-command flakes" \
 		-e XDG_RUNTIME_DIR=/run/user/0 -e WAYLAND_DISPLAY=wayland-1 \
 		-e DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus \
-		-e XDG_DATA_DIRS=$PROFILE/share -e XDG_CURRENT_DESKTOP=sway \
+		-e XDG_DATA_DIRS=$PROFILE/share -e XDG_CURRENT_DESKTOP=sway -e GIO_EXTRA_MODULES=$PROFILE/lib/gio/modules \
 		docker.io/nixos/nix sleep infinity
 	podman start "$NAME" >/dev/null
 	in_box sh -c "command -v sway >/dev/null" || in_box nix profile add \
 		nixpkgs#sway nixpkgs#wayvnc nixpkgs#grim nixpkgs#wtype nixpkgs#dbus nixpkgs#procps \
 		nixpkgs#shared-mime-info nixpkgs#adwaita-icon-theme \
 		nixpkgs#gdk-pixbuf nixpkgs#imagemagick nixpkgs#bubblewrap
+	in_box sh -c "command -v gio >/dev/null" || in_box nix profile add nixpkgs#gvfs nixpkgs#glib.bin nixpkgs#fuse3
 	# The mounts belong to the macOS user; git (and nix's git+file) refuse them otherwise.
 	in_box git config --global --get-all safe.directory | grep -qx '\*' || in_box git config --global --add safe.directory '*'
 	# A container that stopped keeps the old sockets of the bus and sway; without sway running they are stale.
@@ -58,6 +60,18 @@ start)
 	podman exec -d -w /root "$NAME" sh -c "exec nix develop $SHELL_REF -c /cache/target/release/fushi $* >/tmp/fushi.log 2>&1"
 	;;
 stop) in_box pkill -x fushi || true ;;
+# A throwaway SFTP server for Connect to Server: sftp://root@127.0.0.1:2222/ with a key made in the box, no password.
+server)
+	in_box sh -c 'mkdir -p /root/.ssh /var/empty /etc/ssh && touch /etc/ssh/sshd_config &&
+		grep -q "^sshd:" /etc/passwd || echo "sshd:x:74:74::/var/empty:/bin/false" >>/etc/passwd
+		[ -f /etc/ssh/host_key ] || ssh-keygen -q -t ed25519 -N "" -f /etc/ssh/host_key
+		[ -f /root/.ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/id_ed25519
+		cp /root/.ssh/id_ed25519.pub /root/.ssh/authorized_keys
+		# The image locks root ("!"), which sshd refuses even for a key; "*" only has no password.
+		shadow=$(cat /etc/shadow) && printf "%s\n" "${shadow/root:!/root:*}" >/etc/shadow
+		pgrep -x sshd >/dev/null || $(readlink -f $(command -v sshd)) -p 2222 -o ListenAddress=127.0.0.1 -h /etc/ssh/host_key \
+			-o PermitRootLogin=prohibit-password -o "Subsystem sftp internal-sftp"'
+	;;
 log) in_box cat /tmp/fushi.log ;;
 shot) in_box grim - >"${2:?usage: $0 shot <file.png>}" ;;
 # wtype makes a keyboard for each call; the pause lets the window get its keymap and focus before the keys.
@@ -67,5 +81,5 @@ run) shift; in_box "$@" ;;
 shell) shift; in_shell "$@" ;;
 # The machine also runs malaysia-dev, so only the container stops.
 down) podman stop "$NAME" ;;
-*) echo "usage: $0 up|build|start [args]|stop|log|shot <file.png>|keys <wtype args>|sh|run <cmd...>|shell <cmd...>|down" >&2; exit 2 ;;
+*) echo "usage: $0 up|build|start [args]|stop|server|log|shot <file.png>|keys <wtype args>|sh|run <cmd...>|shell <cmd...>|down" >&2; exit 2 ;;
 esac

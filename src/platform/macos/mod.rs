@@ -23,7 +23,7 @@ use objc2_foundation::{
 use crate::folder_style::Adornment;
 use crate::places::{Place, PlaceKind};
 use crate::platform::burst::Burst;
-use crate::platform::{App, ShowRequest, Volume};
+use crate::platform::{App, Ask, ShowRequest, Volume};
 
 pub fn places(home: &Path) -> Vec<Place> {
     [
@@ -252,6 +252,21 @@ pub fn display_name(path: &Path) -> String {
     NSFileManager::defaultManager()
         .displayNameAtPath(&NSString::from_str(path))
         .to_string()
+}
+
+/// Finder connects on macOS, so Connect to Server always can.
+pub fn can_connect() -> bool {
+    true
+}
+
+/// Hands `uri` to Finder's own Connect to Server, which asks for credentials and mounts under /Volumes; nothing is
+/// left for Fushi to open.
+pub fn connect(
+    uri: &str,
+    _ask: &mut dyn FnMut(Ask) -> Option<String>,
+) -> io::Result<Option<PathBuf>> {
+    Command::new("open").arg(uri).status()?;
+    Ok(None)
 }
 
 pub fn utilities() -> Option<PathBuf> {
