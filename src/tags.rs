@@ -61,9 +61,22 @@ impl TagColor {
     /// The dot's 1-point rim: the system color of the same name, gray for gray.
     pub fn rim(self) -> Rgba {
         let dark = bk::theme::resolved().scheme.is_dark();
-        // ctdesign's system colors: red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, brown, gray.
-        let system = [0, 1, 2, 3, 7, 9, 12][self as usize];
-        [SYSTEM_COLORS, SYSTEM_COLORS_DARK][usize::from(dark)][system]
+        [SYSTEM_COLORS, SYSTEM_COLORS_DARK][usize::from(dark)][self.system()]
+    }
+
+    /// A folder's tint: Finder's, the light system color in both schemes, as the folder starts from the light file.
+    pub fn folder_tint(self) -> Rgba {
+        SYSTEM_COLORS[self.system()]
+    }
+
+    /// The color in icon themes' `folder-<color>` (Malaysia, Breeze, Papirus).
+    pub fn theme_name(self) -> &'static str {
+        ["red", "orange", "yellow", "green", "blue", "purple", "grey"][self as usize]
+    }
+
+    // ctdesign's system colors: red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, brown, gray.
+    fn system(self) -> usize {
+        [0, 1, 2, 3, 7, 9, 12][self as usize]
     }
 }
 

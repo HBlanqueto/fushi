@@ -5,8 +5,12 @@ use std::mem::MaybeUninit;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use bk::app::{Publisher, use_defaults, use_dismiss_window, use_menu_action, use_published};
+use bk::app::{
+    COPY, CUT, PASTE, Publisher, use_defaults, use_dismiss_window, use_menu_action, use_published,
+};
+use bk::drag::DragPayload;
 use bk::main_menu::{use_menu_enabled, use_menu_label};
+use bk::pasteboard::Pasteboard;
 use bk::platform::WindowControls;
 use bk::prelude::*;
 use bk::views::feedback::Alert;
@@ -267,8 +271,41 @@ impl Component for InfoWindow {
         use_side_effect(move || {
             let typed = tags::parse(tag_text.read().as_bytes());
             let path = current.peek().clone();
-            if typed != tags::tags(&path) {
-                let _ = tags::set_tags(&path, &typed);
+            if typed != tags::tags(&path) && tags::set_tags(&path, &typed).is_ok() {
+                icons::restyle(&[path]);
+            }
+        });
+        // The header icon takes the selection, and Edit then copies, pastes or cuts the item's own image
+        // (folder-customization.md §3).
+        icons::use_icon_updates();
+        let mut icon_selected = use_state(|| false);
+        let icon_chosen = *icon_selected.read();
+        use_menu_enabled(COPY.id, icon_chosen);
+        use_menu_enabled(
+            PASTE.id,
+            icon_chosen && (path.is_dir() || platform::FILE_ICONS),
+        );
+        use_menu_enabled(CUT.id, icon_chosen && platform::has_custom_icon(&path));
+        use_menu_action(move |id| {
+            let path = current.peek().clone();
+            match id {
+                _ if !*icon_selected.peek() => {}
+                _ if id == PASTE.id => {
+                    if let Some(DragPayload::Image(png)) = Pasteboard::general().paste() {
+                        set_image(&path, Some(&png));
+                    }
+                }
+                _ if id == COPY.id || id == CUT.id => {
+                    if let Some(png) =
+                        icons::icon(&path, 512.0).filter(|bytes| bytes.starts_with(PNG))
+                    {
+                        Pasteboard::general().copy(&DragPayload::Image(png.to_vec()));
+                    }
+                    if id == CUT.id {
+                        set_image(&path, None);
+                    }
+                }
+                _ => {}
             }
         });
         let name_text = use_state(|| file_name(&self.0));
@@ -413,6 +450,11 @@ impl Component for InfoWindow {
                     .width(Size::px(44.0))
                     .height(Size::px(44.0))
                     .center()
+                    .corner_radius(6.0)
+                    .maybe(icon_chosen, |icon| {
+                        icon.background_style(ShapeStyle::Role(Role::SystemFill))
+                    })
+                    .on_press(move |_| icon_selected.set(true))
                     .child(icon),
             )
             .child(
@@ -450,6 +492,7 @@ impl Component for InfoWindow {
             .child(row(tr!("info-modified"), date(modified_at)));
         ScrollView::new()
             .expanded()
+            .on_global_pointer_down(move |_| icon_selected.set_if_modified(false))
             .child(
                 VStack::new()
                     .width(Size::fill())
@@ -545,6 +588,18 @@ impl Component for InfoWindow {
                         false => rename_to(kept.clone()),
                     })
             })
+    }
+}
+
+const PNG: &[u8] = b"\x89PNG";
+
+// A folder's image replaces its symbol or emoji, as Finder's Paste deletes `#S` without asking.
+fn set_image(path: &Path, png: Option<&[u8]>) {
+    if platform::set_custom_icon(path, png).is_ok() {
+        if png.is_some() && path.is_dir() {
+            let _ = platform::set_folder_adornment(path, None);
+        }
+        icons::restyle(&[path.to_path_buf()]);
     }
 }
 

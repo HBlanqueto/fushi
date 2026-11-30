@@ -559,6 +559,11 @@ has them ([xattr.7]).
 - Copies keep the attributes (section 7). On a file system without them, tags
   are lost; Fushi says so once.
 - The sidebar's tag list finds files with the search walk of section 9.
+- Customize Folder keeps a folder's figure or emoji in `user.fushi.folder`; the
+  color is its last color tag. For Dolphin, Nautilus and Nemo, Fushi also
+  names the look in `.directory` `Icon=` and GVfs `metadata::custom-icon-name`
+  (through `gio`), and a folder's own image is `.folder.png` named in both
+  ([folder-customization.md](finder-behavior/folder-customization.md#6-proposal-for-fushi-and-bk)).
 
 ## 9. Search
 

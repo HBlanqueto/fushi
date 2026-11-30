@@ -60,6 +60,8 @@ pub const MOVE_TO_TRASH: Action = Action::new("move-to-trash", || tr!("move-to-t
     .shortcut(named(COMMAND, NamedKey::Backspace));
 pub const EJECT: Action = Action::new("eject", || tr!("eject")).shortcut(keys(COMMAND, 'e'));
 pub const EDIT_TAGS: Action = Action::new("edit-tags", || tr!("edit-tags"));
+/// Finder's button under the tag dots for one folder, where other selections get Tags… (folder-customization.md §1).
+pub const CUSTOMIZE_FOLDER: Action = Action::new("customize-folder", || tr!("customize-folder"));
 pub const PRINT: Action = Action::new("print", || tr!("print")).shortcut(keys(COMMAND, 'p'));
 
 pub const SHOW_CLIPBOARD: Action = Action::new("show-clipboard", || tr!("show-clipboard"));
@@ -375,6 +377,7 @@ pub fn commands() -> Commands {
                 separator(),
                 tag_dots(false),
                 EDIT_TAGS.item(false).with_icon(System(Symbol::Tag)),
+                CUSTOMIZE_FOLDER.item(false).with_icon(System(Symbol::Tag)),
                 separator(),
                 PRINT.item(false).with_icon(System(Symbol::Printer)),
             ],

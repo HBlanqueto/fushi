@@ -24,8 +24,8 @@ use crate::localize::tr;
 use crate::menus::{
     AS_COLUMNS, AS_GALLERY, AS_ICONS, AS_LIST, CLEAN_UP, CLEAN_UP_BY_CREATED, CLEAN_UP_BY_KIND,
     CLEAN_UP_BY_MODIFIED, CLEAN_UP_BY_NAME, CLEAN_UP_BY_SIZE, CLEAN_UP_BY_TAGS, COMPRESS,
-    COPY_PATHNAME, DELETE_IMMEDIATELY, DUPLICATE, DUPLICATE_EXACTLY, EDIT_TAGS, EMPTY_TRASH,
-    GET_INFO, MAKE_ALIAS, MOVE_TO_TRASH, NEW_FOLDER, NEW_FOLDER_WITH_SELECTION, OPEN,
+    COPY_PATHNAME, CUSTOMIZE_FOLDER, DELETE_IMMEDIATELY, DUPLICATE, DUPLICATE_EXACTLY, EDIT_TAGS,
+    EMPTY_TRASH, GET_INFO, MAKE_ALIAS, MOVE_TO_TRASH, NEW_FOLDER, NEW_FOLDER_WITH_SELECTION, OPEN,
     OPEN_IN_NEW_TAB, OPEN_IN_NEW_WINDOW, OPEN_WITH, PASTE_EXACTLY, QUICK_LOOK, RENAME,
     SHOW_INSPECTOR, SHOW_ORIGINAL, SHOW_PACKAGE_CONTENTS, SHOW_VIEW_OPTIONS, SLIDESHOW,
     SNAP_TO_GRID, SORT_BY_CREATED, SORT_BY_KIND, SORT_BY_MODIFIED, SORT_BY_NAME, SORT_BY_NONE,
@@ -834,7 +834,10 @@ fn item_menu(chosen: &[&Item], place: MenuPlace, open_with: Vec<MenuItem>) -> Ve
             .with_icon(MenuIcon::System(Symbol::SquareAndArrowUp)),
         MenuItem::Separator,
         tag_dots(tags),
-        EDIT_TAGS.item(tags),
+        match folder {
+            true => CUSTOMIZE_FOLDER.item(tags),
+            false => EDIT_TAGS.item(tags),
+        },
         MenuItem::Separator,
         MenuItem::submenu(tr!("quick-actions"), vec![customize.with_enabled(false)])
             .with_icon(MenuIcon::System(Symbol::Gear))

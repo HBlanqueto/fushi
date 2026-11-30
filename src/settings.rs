@@ -135,6 +135,8 @@ pub struct Preferences {
     pub split_pane_views: bool,
     pub split_left_view: ViewMode,
     pub split_right_view: ViewMode,
+    /// Settings ▸ Tags «Tint folders based on tags» (`AppleDisableTagBasedIconTinting` inverted).
+    pub tint_folders: bool,
 }
 
 // Finder's defaults on a new account (docs/finder-window.md and Finder Settings).
@@ -168,6 +170,7 @@ impl Default for Preferences {
             search_scope: THIS_COMPUTER,
             open_folders_in_tabs: true,
             split_view: false,
+            tint_folders: true,
             // A new folder opens as icons in a free arrangement; the list and column views sort it by name.
             view_defaults: FolderView::new(
                 ViewMode::Icons,
@@ -258,6 +261,18 @@ impl Preferences {
             })
             .cloned()
             .collect()
+    }
+
+    /// The tags that tint folders, by name: each tag with a color, while folders are tinted.
+    pub fn folder_tints(&self) -> Vec<(String, TagColor)> {
+        match self.tint_folders {
+            true => self
+                .tags
+                .iter()
+                .filter_map(|tag| Some((tag.name.clone(), tag.color?)))
+                .collect(),
+            false => Vec::new(),
+        }
     }
 
     /// The name a File-menu color dot applies: the first tag of that color, else the color's own name.
@@ -1061,16 +1076,17 @@ impl Component for TagsPane {
             .child(
                 rect()
                     .width(Size::flex(1.0))
-                    .opacity(CheckboxStyle::tengen().disabled_opacity)
                     .child(Text::new(tr!("tint-folders"))),
             )
             .child(
-                Switch::new(tr!("tint-folders"), use_state(|| true))
-                    .style(|style| SwitchStyle {
-                        label_position: None,
-                        ..style
-                    })
-                    .disabled(true),
+                Switch::new(
+                    tr!("tint-folders"),
+                    use_app_storage("tint_folders", defaults.tint_folders),
+                )
+                .style(|style| SwitchStyle {
+                    label_position: None,
+                    ..style
+                }),
             );
         let pane_area = areas.read().pane;
         let ghost = dragged.map(|drag| {

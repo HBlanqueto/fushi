@@ -214,7 +214,7 @@ Not shown in this state (in MenuBar.nib, absent from AX):
 | Burn Disc | Grabar disco |  | removed or hidden at runtime | `cmdBurn:` |
 | Show Package Contents | Mostrar contenido del paquete |  | hidden in nib | `cmdShowPackageContents:` |
 | Tags… | Etiquetas… |  | not listed by AX, but the screenshot shows it under the tag dots (disabled) | `cmdEditTags:` |
-| Customize Folder… | Personalizar carpeta… |  | a button inside the tag row (`cmdSetLabel:`) in place of «Etiquetas…» when one folder is selected, so AX lists no menu item ([folder-customization.md](finder-behavior/folder-customization.md)) | `cmdCustomizeFolderPopover:` |
+| Customize Folder… | Personalizar carpeta… |  | a button inside the tag row (`cmdSetLabel:`) in place of «Etiquetas…» when one folder is selected, so AX lists no menu item ([folder-customization.md](finder-behavior/folder-customization.md)); Fushi shows it as the item under the dots and hides Tags… while one folder is selected | `cmdCustomizeFolderPopover:` |
 
 ## 3. Edit (Edición)
 

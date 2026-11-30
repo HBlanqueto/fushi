@@ -69,7 +69,8 @@ the title carries it (`Fix: sidebar loses its selection`). No trailer: no
    macOS menu bar, a callback on an existing control) cannot be prototyped
    from the app. It goes straight into BK; the Fushi commit names it.
 3. **The fewest dependencies possible.** Today: `bk`, `i18n-embed`,
-   `i18n-embed-fl`, `rust-embed`, `libc`, `serde` and `torin`; on macOS only
+   `i18n-embed-fl`, `rust-embed`, `libc`, `serde`, `serde_json` (the icon
+   theme's folder palette) and `torin`; on macOS only
    `objc2`, `objc2-app-kit`, `objc2-foundation` and `block2` (QuickLook's
    thumbnail callback). All of them are already in
    BK's tree. Prefer a crate that

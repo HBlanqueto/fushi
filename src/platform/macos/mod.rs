@@ -20,6 +20,7 @@ use objc2_foundation::{
     NSURLLocalizedTypeDescriptionKey,
 };
 
+use crate::folder_style::Adornment;
 use crate::places::{Place, PlaceKind};
 use crate::platform::burst::Burst;
 use crate::platform::{App, ShowRequest, Volume};
@@ -621,5 +622,225 @@ pub fn set_attribute(path: &Path, name: &str, value: &[u8]) -> std::io::Result<(
         (0, _) => Ok(()),
         (_, error) if value.is_empty() && error.raw_os_error() == Some(libc::ENOATTR) => Ok(()),
         (_, error) => Err(error),
+    }
+}
+
+/// macOS has no icon themes; a Malaysia theme under `$XDG_DATA_DIRS` still draws customized folders, for testing.
+pub fn icon_theme_dirs() -> Vec<PathBuf> {
+    std::env::var_os("XDG_DATA_DIRS")
+        .map(|dirs| {
+            std::env::split_paths(&dirs)
+                .map(|dir| dir.join("icons"))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// macOS draws no theme icon by name.
+pub fn named_icon(_names: &[&str], _size: u32) -> Option<Vec<u8>> {
+    None
+}
+
+// Fushi's record, as on Linux, and Finder's: its JSON, which IconServices reads only beside FinderInfo's custom icon
+// flag (folder-customization.md §4).
+const FOLDER_RECORD: &str = "user.fushi.folder";
+const FINDER_RECORD: &str = "com.apple.icon.folder#S";
+const FINDER_INFO: &str = "com.apple.FinderInfo";
+const HAS_CUSTOM_ICON: u16 = 0x0400;
+
+// The theme's figures that Finder offers a symbol for, by the object drawn (folder-customization.md §5).
+const SYMBOLS: [(&str, &str); 29] = [
+    ("folder-publicshare", "person.2.fill"),
+    ("folder-cloud", "cloud.fill"),
+    ("folder-remote", "globe.americas.fill"),
+    ("folder-games", "gamecontroller.fill"),
+    ("user-home", "house.fill"),
+    ("folder-notes", "pencil"),
+    ("folder-trash", "trash.fill"),
+    ("folder-bookmark", "bookmark.fill"),
+    ("folder-locked", "lock.fill"),
+    ("folder-podcast", "microphone.fill"),
+    ("folder-tar", "shippingbox.fill"),
+    ("folder-documents", "document"),
+    ("folder-book", "book.fill"),
+    ("folder-pictures", "photo"),
+    ("folder-calculate", "calculator.fill"),
+    ("folder-videos", "film.fill"),
+    ("folder-mail", "envelope.fill"),
+    ("folder-root", "gear"),
+    ("folder-paint", "paintpalette.fill"),
+    ("folder-extension", "puzzlepiece.extension.fill"),
+    ("folder-print", "printer.filled.and.paper"),
+    ("user-desktop", "display"),
+    ("folder-temp", "clock.fill"),
+    ("folder-music", "music.note"),
+    ("folder-important", "exclamationmark"),
+    ("folder-git", "arrow.trianglehead.branch"),
+    ("folder-chart", "chart.bar.xaxis.ascending"),
+    ("folder-table", "tablecells"),
+    ("folder-log", "list.bullet"),
+];
+
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+struct FinderFolder {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sym: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    emoji: Option<String>,
+}
+
+fn finder_folder(adornment: &Adornment) -> Option<FinderFolder> {
+    match adornment {
+        Adornment::Figure(name) => {
+            SYMBOLS
+                .iter()
+                .find(|(figure, _)| figure == name)
+                .map(|(_, symbol)| FinderFolder {
+                    sym: Some(symbol.to_string()),
+                    emoji: None,
+                })
+        }
+        Adornment::Emoji(emoji) => Some(FinderFolder {
+            sym: None,
+            emoji: Some(emoji.clone()),
+        }),
+    }
+}
+
+fn from_finder(record: &[u8]) -> Option<Adornment> {
+    let folder: FinderFolder = serde_json::from_slice(record).ok()?;
+    match (folder.sym, folder.emoji) {
+        (_, Some(emoji)) => Some(Adornment::Emoji(emoji)),
+        (Some(symbol), None) => SYMBOLS
+            .iter()
+            .find(|(_, finder)| *finder == symbol)
+            .map(|(figure, _)| Adornment::Figure(figure.to_string())),
+        (None, None) => None,
+    }
+}
+
+pub fn folder_adornment(path: &Path) -> Option<Adornment> {
+    attribute(path, FOLDER_RECORD)
+        .and_then(|value| Adornment::parse(&value))
+        .or_else(|| from_finder(&attribute(path, FINDER_RECORD)?))
+}
+
+/// Writes the folder's figure or emoji in Fushi's record and in Finder's; None removes both.
+pub fn set_folder_adornment(path: &Path, adornment: Option<&Adornment>) -> io::Result<()> {
+    set_attribute(
+        path,
+        FOLDER_RECORD,
+        adornment.map_or("", Adornment::value).as_bytes(),
+    )?;
+    let finder = adornment.and_then(finder_folder);
+    let json = finder
+        .as_ref()
+        .map(serde_json::to_vec)
+        .transpose()
+        .map_err(io::Error::other)?
+        .unwrap_or_default();
+    set_attribute(path, FINDER_RECORD, &json)?;
+    set_custom_icon_flag(path, finder.is_some() || path.join("Icon\r").exists())?;
+    if let Some(path) = path.to_str() {
+        NSWorkspace::sharedWorkspace().noteFileSystemChanged_(&NSString::from_str(path));
+    }
+    Ok(())
+}
+
+fn set_custom_icon_flag(path: &Path, on: bool) -> io::Result<()> {
+    let mut info = attribute(path, FINDER_INFO).unwrap_or_default();
+    info.resize(32, 0);
+    let flags = u16::from_be_bytes([info[8], info[9]]);
+    let flags = match on {
+        true => flags | HAS_CUSTOM_ICON,
+        false => flags & !HAS_CUSTOM_ICON,
+    };
+    info[8..10].copy_from_slice(&flags.to_be_bytes());
+    let empty = info.iter().all(|byte| *byte == 0);
+    set_attribute(path, FINDER_INFO, if empty { &[] } else { &info })
+}
+
+/// Finder's records are what other apps read on macOS: nothing else is named.
+pub fn set_folder_icon_name(_path: &Path, _name: Option<&str>) -> io::Result<()> {
+    Ok(())
+}
+
+/// Whether the item shows an image of its own: the custom icon flag without Finder's symbol record.
+pub fn has_custom_icon(path: &Path) -> bool {
+    let flagged = attribute(path, FINDER_INFO).is_some_and(|info| {
+        info.len() >= 10 && u16::from_be_bytes([info[8], info[9]]) & HAS_CUSTOM_ICON != 0
+    });
+    flagged && attribute(path, FINDER_RECORD).is_none()
+}
+
+/// NSWorkspace gives files images of their own too.
+pub const FILE_ICONS: bool = true;
+
+/// Gives the item an image of its own through NSWorkspace, as Finder's Paste in Get Info; None removes it.
+pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> io::Result<()> {
+    let image = png
+        .map(|png| {
+            NSImage::initWithData(NSImage::alloc(), &objc2_foundation::NSData::with_bytes(png))
+                .ok_or(io::ErrorKind::InvalidData)
+        })
+        .transpose()?;
+    let path_text = NSString::from_str(path.to_str().ok_or(io::ErrorKind::InvalidInput)?);
+    let workspace = NSWorkspace::sharedWorkspace();
+    if !workspace.setIcon_forFile_options(
+        image.as_deref(),
+        &path_text,
+        objc2_app_kit::NSWorkspaceIconCreationOptions::empty(),
+    ) {
+        return Err(io::Error::other("NSWorkspace did not set the icon"));
+    }
+    workspace.noteFileSystemChanged_(&path_text);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finders_record_maps_figures_to_symbols_and_back() {
+        let music = Adornment::Figure("folder-music".into());
+        let json = serde_json::to_vec(&finder_folder(&music).unwrap()).unwrap();
+        assert_eq!(json, br#"{"sym":"music.note"}"#);
+        assert_eq!(from_finder(&json), Some(music));
+        let emoji = Adornment::Emoji("😍".into());
+        let json = serde_json::to_vec(&finder_folder(&emoji).unwrap()).unwrap();
+        assert_eq!(from_finder(&json), Some(emoji));
+        assert!(finder_folder(&Adornment::Figure("folder-code".into())).is_none());
+        assert_eq!(from_finder(br#"{"sym":"dog.fill"}"#), None);
+    }
+
+    #[test]
+    fn a_folders_records_survive_a_round_trip() {
+        let folder = std::env::temp_dir().join(format!("fushi-adornment-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let star = Adornment::Figure("folder-important".into());
+        set_folder_adornment(&folder, Some(&star)).unwrap();
+        assert_eq!(folder_adornment(&folder), Some(star));
+        assert!(attribute(&folder, FINDER_RECORD).is_some());
+        assert!(!has_custom_icon(&folder));
+        set_folder_adornment(&folder, None).unwrap();
+        assert_eq!(folder_adornment(&folder), None);
+        assert_eq!(attribute(&folder, FINDER_INFO), None);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_folders_image_outlasts_its_records_until_it_is_removed() {
+        // A 1 × 1 transparent PNG.
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\nIDATx\x9cc\0\x01\0\0\x05\0\x01\r\n-\xb4\0\0\0\0IEND\xaeB`\x82";
+        let folder = std::env::temp_dir().join(format!("fushi-image-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        set_custom_icon(&folder, Some(PNG)).unwrap();
+        assert!(has_custom_icon(&folder) && folder.join("Icon\r").exists());
+        set_folder_adornment(&folder, None).unwrap();
+        assert!(has_custom_icon(&folder));
+        set_custom_icon(&folder, None).unwrap();
+        assert!(!has_custom_icon(&folder));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

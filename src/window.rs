@@ -22,8 +22,10 @@ use bk::views::feedback::Alert;
 use bk::views::navigation::History;
 use bk::views::split_panes::SplitPanes;
 use bk::views::table::SortOrder;
+use torin::prelude::{Area, CursorPoint};
 
 use crate::batch_rename;
+use crate::customize;
 use crate::folder::{self, Item};
 use crate::go_to;
 use crate::info::{self, Info, Inspector, Summary};
@@ -91,6 +93,12 @@ impl Component for FinderWindow {
             places
         });
         let preferences = use_defaults::<Preferences>(ID);
+        icons::set_tints(preferences.read().folder_tints());
+        // shortcut: Customize Folder points at the last press in the window, near the item, not at the item's icon;
+        // upgrade once BK's collection views report an item's frame.
+        let pressed_at = use_hook(|| Rc::new(std::cell::Cell::new(CursorPoint::default())));
+        let pressing = pressed_at.clone();
+        let customizing = customize::use_customize_folder();
         let recent_tags = use_app_storage("recent_tags", Vec::<String>::new());
         let opened = self.0.clone();
         let start = use_hook(|| {
@@ -957,8 +965,25 @@ impl Component for FinderWindow {
                             Ok(()) => {}
                         }
                     }
+                    icons::restyle(&files.selected());
                     let mut revision = files.revision;
                     *revision.write() += 1;
+                }
+                _ if id == CUSTOMIZE_FOLDER.id => {
+                    if let [folder] = &files.selected()[..] {
+                        let at = pressed_at.get();
+                        let mut customizing = customizing;
+                        customizing.set(Some(customize::Request {
+                            folder: folder.clone(),
+                            color_tags: tags::COLORS
+                                .map(|color| preferences.peek().color_tag_name(color))
+                                .to_vec(),
+                            anchor: Area::new(
+                                (at.x as f32 - 1.0, at.y as f32 - 1.0).into(),
+                                (2.0, 2.0).into(),
+                            ),
+                        }));
+                    }
                 }
                 _ if id == COPY_PATHNAME.id => {
                     let selected = files.selected();
@@ -1277,6 +1302,10 @@ impl Component for FinderWindow {
         // A dot reads "Remove Tag" once every selected item has its tag (N160.1), else "Add" (TG5).
         files.revision.read();
         let selected_paths: Vec<PathBuf> = selected.iter().map(|item| item.path.clone()).collect();
+        let one_folder = matches!(&selected_paths[..], [folder] if customize::offered(folder));
+        use_menu_hidden(EDIT_TAGS.id, one_folder);
+        use_menu_hidden(CUSTOMIZE_FOLDER.id, !one_folder);
+        use_menu_enabled(CUSTOMIZE_FOLDER.id, one_folder && !in_trash);
         for (&color, id) in tags::COLORS.iter().zip(TAG_DOTS) {
             let name = preferences.read().color_tag_name(color);
             use_menu_enabled(id, has_selection && !in_trash);
@@ -1746,6 +1775,9 @@ impl Component for FinderWindow {
         rect()
             .width(Size::fill())
             .height(Size::fill())
+            .on_global_pointer_down(move |event: Event<PointerEventData>| {
+                pressing.set(event.global_location());
+            })
             .child(
                 SplitView::new(sidebar, detail)
                     .style(|style| SplitViewStyle {

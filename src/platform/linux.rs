@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::folder_style::Adornment;
 use crate::localize::tr;
 use crate::places::{Place, PlaceKind};
 use crate::platform::desktop_entry::{self, DesktopEntry};
@@ -183,18 +184,37 @@ impl IconTheme {
                     .map(str::to_owned)
             })
             .unwrap_or_else(|| "hicolor".to_owned());
-        let home = home();
-        let bases = [home.join(".icons"), data_home(&home).join("icons")]
-            .into_iter()
-            .chain(data_dirs().into_iter().map(|dir| dir.join("icons")))
-            .chain([PathBuf::from("/usr/share/pixmaps")])
-            .collect();
         Self {
             name,
-            icons: Icons::new(bases),
+            icons: Icons::new(icon_theme_dirs()),
             found: HashMap::new(),
         }
     }
+
+    fn find(&mut self, names: Vec<String>, size: u32) -> Option<PathBuf> {
+        let IconTheme { name, icons, found } = self;
+        found
+            .entry((names.clone(), size))
+            .or_insert_with(|| {
+                icons.find(
+                    &names.iter().map(String::as_str).collect::<Vec<_>>(),
+                    size,
+                    1,
+                    name,
+                )
+            })
+            .clone()
+    }
+}
+
+/// The icon base dirs, as the Icon Theme spec's lookup searches them.
+pub fn icon_theme_dirs() -> Vec<PathBuf> {
+    let home = home();
+    [home.join(".icons"), data_home(&home).join("icons")]
+        .into_iter()
+        .chain(data_dirs().into_iter().map(|dir| dir.join("icons")))
+        .chain([PathBuf::from("/usr/share/pixmaps")])
+        .collect()
 }
 
 static ICONS: LazyLock<Mutex<IconTheme>> = LazyLock::new(|| Mutex::new(IconTheme::read()));
@@ -299,27 +319,125 @@ pub fn icon(path: &Path, size: u32) -> Option<Vec<u8>> {
         .and_then(|_| {
             DesktopEntry::parse(String::new(), path.to_path_buf(), &read_text(path)?, &[])?.icon
         });
-    let names = match launcher {
-        Some(icon) if Path::new(&icon).is_absolute() => return fs::read(icon).ok(),
-        Some(icon) => vec![icon],
+    let names = match launcher.or_else(|| path.is_dir().then(|| directory_icon(path)).flatten()) {
+        Some(icon) if icon.contains('/') => return fs::read(path.join(icon)).ok(),
+        Some(icon) => [icon].into_iter().chain(icon_names(path)).collect(),
         None => icon_names(path),
     };
-    let file = {
-        let mut theme = lock(&ICONS);
-        let IconTheme { name, icons, found } = &mut *theme;
-        found
-            .entry((names.clone(), size))
-            .or_insert_with(|| {
-                icons.find(
-                    &names.iter().map(String::as_str).collect::<Vec<_>>(),
-                    size,
-                    1,
-                    name,
-                )
-            })
-            .clone()
+    fs::read(lock(&ICONS).find(names, size)?).ok()
+}
+
+/// The first of `names` the icon theme has, `size` pixels square.
+pub fn named_icon(names: &[&str], size: u32) -> Option<Vec<u8>> {
+    let names = names.iter().map(|name| name.to_string()).collect();
+    fs::read(lock(&ICONS).find(names, size)?).ok()
+}
+
+const DIRECTORY: &str = ".directory";
+const DESKTOP_ENTRY: &str = "Desktop Entry";
+// Customize Folder's figure or emoji; the color is the last color tag (folder-customization.md §5).
+const FOLDER_RECORD: &str = "user.fushi.folder";
+const FOLDER_IMAGE: &str = ".folder.png";
+const CUSTOM_IMAGE: &str = "./.folder.png";
+
+// A folder's `.directory` `Icon`, as KIO reads it: a theme name, an absolute path or `./` relative to the folder.
+fn directory_icon(path: &Path) -> Option<String> {
+    let contents = read_text(&path.join(DIRECTORY))?;
+    let groups = xdg::key_file(&contents);
+    xdg::group(&groups, DESKTOP_ENTRY)?
+        .get("Icon")
+        .filter(|icon| !icon.is_empty())
+        .map(str::to_owned)
+}
+
+// Writes `.directory` with `Icon` set or removed; a file left with no key is deleted.
+fn set_directory_icon(path: &Path, icon: Option<&str>) -> io::Result<()> {
+    let file = path.join(DIRECTORY);
+    let contents = read_text(&file).unwrap_or_default();
+    let updated = xdg::set_key(&contents, DESKTOP_ENTRY, "Icon", icon);
+    match updated.lines().any(|line| line.contains('=')) {
+        true => fs::write(file, updated),
+        false if file.exists() => fs::remove_file(file),
+        false => Ok(()),
+    }
+}
+
+// shortcut: GVfs metadata goes through `gio` when it is installed, as its D-Bus service promises no stable
+// interface (folder-customization.md §5); without it Nautilus and Nemo just miss the name.
+fn set_gvfs(path: &Path, key: &str, value: Option<&str>) {
+    let mut gio = Command::new("gio");
+    match value {
+        Some(value) => gio
+            .args(["set", "-t", "string"])
+            .arg(path)
+            .args([key, value]),
+        None => gio.args(["set", "-t", "unset"]).arg(path).arg(key),
     };
-    fs::read(file?).ok()
+    let _ = gio
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+pub fn folder_adornment(path: &Path) -> Option<Adornment> {
+    Adornment::parse(&attribute(path, FOLDER_RECORD)?)
+}
+
+/// Writes the folder's figure or emoji; None removes it.
+pub fn set_folder_adornment(path: &Path, adornment: Option<&Adornment>) -> io::Result<()> {
+    set_attribute(
+        path,
+        FOLDER_RECORD,
+        adornment.map_or("", Adornment::value).as_bytes(),
+    )
+}
+
+/// Names the folder's theme icon for Dolphin (`.directory`) and for Nautilus and Nemo (GVfs); a custom image stays.
+pub fn set_folder_icon_name(path: &Path, name: Option<&str>) -> io::Result<()> {
+    let current = directory_icon(path);
+    if current.as_deref().is_some_and(|icon| icon.contains('/')) || current.as_deref() == name {
+        return Ok(());
+    }
+    set_directory_icon(path, name)?;
+    set_gvfs(path, "metadata::custom-icon-name", name);
+    Ok(())
+}
+
+/// Whether the item shows an image of its own instead of its icon: here a folder's `.directory` image.
+pub fn has_custom_icon(path: &Path) -> bool {
+    directory_icon(path).is_some_and(|icon| icon.contains('/'))
+}
+
+/// Linux keeps a file's image only in GVfs, which KDE lacks: only folders take one.
+pub const FILE_ICONS: bool = false;
+
+/// Gives a folder a PNG of its own, named in `.directory` and GVfs (folder-customization.md §5); None removes it.
+pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> io::Result<()> {
+    if !path.is_dir() {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    let image = path.join(FOLDER_IMAGE);
+    match png {
+        Some(png) => {
+            fs::write(&image, png)?;
+            set_directory_icon(path, Some(CUSTOM_IMAGE))?;
+            set_gvfs(
+                path,
+                "metadata::custom-icon",
+                Some(&bk::portal::file_uri(&image)),
+            );
+        }
+        None => {
+            if directory_icon(path).as_deref() == Some(CUSTOM_IMAGE) {
+                set_directory_icon(path, None)?;
+            }
+            match fs::remove_file(&image) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => set_gvfs(path, "metadata::custom-icon", None),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The mimeapps levels with their desktop entries, read on each call so a new app shows at once.
@@ -969,5 +1087,25 @@ pub fn set_attribute(path: &Path, name: &str, value: &[u8]) -> std::io::Result<(
         (0, _) => Ok(()),
         (_, error) if value.is_empty() && error.raw_os_error() == Some(libc::ENODATA) => Ok(()),
         (_, error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folders_icon_name_and_image_round_trip_through_its_directory_file() {
+        let folder = env::temp_dir().join(format!("fushi-directory-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        set_folder_icon_name(&folder, Some("folder-red")).unwrap();
+        assert_eq!(directory_icon(&folder).as_deref(), Some("folder-red"));
+        set_custom_icon(&folder, Some(b"png")).unwrap();
+        assert!(has_custom_icon(&folder));
+        set_folder_icon_name(&folder, Some("folder-blue")).unwrap();
+        assert_eq!(directory_icon(&folder).as_deref(), Some(CUSTOM_IMAGE));
+        set_custom_icon(&folder, None).unwrap();
+        assert!(!folder.join(DIRECTORY).exists() && !folder.join(FOLDER_IMAGE).exists());
+        fs::remove_dir_all(folder).unwrap();
     }
 }

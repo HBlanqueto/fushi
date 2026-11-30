@@ -1,6 +1,8 @@
 mod bars;
 mod batch_rename;
+mod customize;
 mod folder;
+mod folder_style;
 mod format;
 mod go_to;
 mod icons;
