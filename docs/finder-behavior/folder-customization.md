@@ -23,7 +23,8 @@ Tags themselves are in [feature-catalogue.md](feature-catalogue.md) part D. The 
   - IconServices' own reader, `ISFolderIconConfiguration`, called from a probe.
   - Finder's strings and binary.
   - Source reading for the Linux file managers.
-- Outputs: this document. The captures `00`–`15` are in the `folder-custom/` folder of the sessions' shared notes, not in the repository.
+  - The owner's [malaysia-icon-theme](https://github.com/HBlanqueto/malaysia-icon-theme) and the Malaysia desktop's folder tinting.
+- Outputs: this document. The captures `00`–`16` are in the `folder-custom/` folder of the sessions' shared notes, not in the repository.
 
 ## System
 
@@ -51,6 +52,7 @@ The shared method and the `ax` probe are in [README.md](README.md#method). This 
    - Finder Compress, `ditto -c -k --sequesterRsrc`, `ditto --keepParent` and `zip -ry`, then `ditto -x -k` and `unzip`.
 9. **Settings.** System Settings ▸ Appearance was opened and read by AX, then quit; nothing was changed.
 10. **Linux.** Source of Nautilus 45–51 and main, GVfs, Nemo, Caja, KIO, Dolphin, folder-color-switcher, Costales' folder-color and the icon themes, read at pinned commits. Every Linux fact below cites its source.
+11. **Theme.** `tools/color/build.py`, `Malaysia/folder-palette.json` and the generated folder SVGs of malaysia-icon-theme at `af948bbfa`, and the portal's `folders.rs` on malaysia `main` at `58fe07c`, read without changing either repository. A script counted the palette strings in each folder SVG, matched Finder's 527 symbol names (read again by AX) against the theme's file list from `git ls-files`, and composed a few coloured figure folders with the portal's replacement for capture `16`.
 
 ## 1. Customize Folder
 
@@ -259,78 +261,159 @@ Themes and specs:
 - Adwaita, upstream Yaru and Mint-Y ship none.
 - No cross-desktop custom-icon attribute exists; the freedesktop extended-attribute list has none ([CommonExtendedAttributes](https://wiki.freedesktop.org/CommonExtendedAttributes/)).
 
-**What a Linux Fushi should read**, in this order:
+### The Malaysia icon theme
 
-1. Fushi's own adornment record (below) and the tags.
-2. `.directory` `Icon=` on folders. Fushi already parses desktop entries.
-3. GVfs `metadata::custom-icon`, then `custom-icon-name`. Reading them means parsing the documented tree format ([file-format.txt](https://gitlab.gnome.org/GNOME/gvfs/-/blob/cb179822b57661204d0d821cd0ace3bfaf34b806/metadata/file-format.txt)), because [linux-integration.md](../linux-integration.md) rules out GIO.
+The owner's [malaysia-icon-theme](https://github.com/HBlanqueto/malaysia-icon-theme) is the artwork for this feature (read at `af948bbfa`). Its folders already follow Finder: no outline, one drop shadow, a lit top edge and a figure pressed into the front.
 
-**What it should write:**
-
-| Finder action | Fushi's record | So that other file managers show it |
+| Fact | Value | Source |
 |---|---|---|
-| Colour | the tag, in Fushi's tag store (`user.xdg.tags`), as Finder does | with no symbol or emoji, `.directory` `Icon=folder-<colour>`, as Dolphin's own action does. Map Rojo → `red`, Naranja → `orange`, Amarillo → `yellow`, Verde → `green`, Azul → `blue`, Morado → `violet` (Breeze has no `purple`), Gris → `grey`. |
-| Symbol or emoji | xattr `user.fushi.folder` holding Finder's JSON (`{"sym":…}` / `{"emoji":…}`) | others cannot draw a symbol. Rendering a PNG into the folder and pointing `.directory` and GVfs at it is possible, but it writes a file into the user's folder: the owner's call. |
-| Image icon on a folder | a hidden PNG inside the folder (Finder also keeps it inside, in `Icon\r`) | `.directory` `Icon=./<png>`, and GVfs `metadata::custom-icon` with the same relative path |
-| Image icon on a file | GVfs `metadata::custom-icon`, a `file://` URI to a copy under `$XDG_DATA_HOME/fushi/` | Dolphin has no per-file icon; GTK file managers show it |
+| Template | One shape for every folder: a back panel, a front face, an edge shade and a white highlight line. The viewBox is 64 units, drawn at 128 px, with a `drop` shadow filter. | `tools/color/build.py` `folder()` |
+| Palette | `Malaysia/folder-palette.json` has three entries. **`light`:** back `#7ebee8` → `#6cb5e1`, front `#87ccf2` → `#66b1de`, glyph `#5596bc`, highlight opacity 0.65. **`dark`:** glyph `#123b6c`, highlight 0.35. **`tinted`:** for each of the five colours, an HLS lightness and a share of the tint's saturation, with the tint's hue. | `FOLDER_PALETTE`, `palette()` |
+| Figures | 50 named folders (`FOLDERS`): `folder-music`, `folder-code`, `folder-locked`… Each presses a 16 px stroke figure into the front: `translate(18 21.5) scale(1.75)`, a white copy 0.4 lower at opacity 0.45, then the glyph colour at 0.9. | `FOLDERS`, `emboss()` |
+| Figure placement | Centre at (0.50, 0.555) of the icon, 0.44 of its edge. Finder's symbol sits at (0.50, 0.56) and is about 0.46 (§2). | arithmetic on `emboss()` |
+| Colours | 11 plain `folder-<colour>`: red, orange, yellow, green, cyan, blue, purple, pink, brown, grey, black. All use the `tinted` spec and exist only in `Malaysia`; `Malaysia-Dark` inherits them. | `FOLDER_COLORS` |
+| Dark | `Malaysia-Dark` holds the same 50 figure folders and the plain folder, in the `dark` palette. | `files("dark")` |
+| Not in the theme | Finder's paper sheet in a non-empty folder; emoji. | — |
 
-User xattrs travel with GNU `cp -a`, `mv` and `rsync -X`, not with a plain `cp`, and not to FAT or exFAT (not tested on Linux). Fushi's own copy must carry them: on Linux `std::fs::copy` copies permissions, not xattrs. The same holds for tags today.
+**The desktop already tints folders.** `appearance.icon_color` (System Settings › Appearance «Folder color») is Malaysia's counterpart of macOS «Color de carpetas». It gives one colour to every folder. Source: malaysia `crates/xdg-desktop-portal-malaysia/src/folders.rs` and `docs/configuration/options.md` at `58fe07c`.
+
+1. The portal reads the installed palette.
+2. It replaces the five light colours and the highlight opacity in each of the 52 listed SVGs.
+3. It writes a hidden theme, `~/.local/share/icons/Malaysia-Tinted-<rrggbb>`, and publishes it as `folder-theme`.
+4. The Dock follows `folder-theme`.
+
+**Finder's colours in the theme.** All seven tag colours exist as `folder-<colour>`. The theme uses the older Apple system colours, so three differ from macOS 27's folder tints (§2):
+
+| Colour | Theme | macOS 27 |
+|---|---|---|
+| orange | `#ff9500` | `#ff8d28` |
+| blue | `#007aff` | `#0088ff` |
+| purple | `#af52de` | `#cb30e0` |
+
+Red, yellow, green and grey match or differ by a few units. Dolphin and Breeze name purple `folder-violet`.
+
+**Finder's symbols in the theme.** Of the 527 symbols in Finder's grid:
+
+- **51 match one of 28 figure folders** by the drawn object. Examples:
+  - `folder-music` (music note), `folder-pictures` (photo);
+  - `folder-locked` (closed lock), `folder-mail` (envelope);
+  - `folder-book` (book), `folder-games` (game controller);
+  - `folder-trash`, `folder-cloud`, `folder-language` (globes), `folder-tar` (box);
+  - `user-home` (house), `user-desktop` (display).
+- **47 more have a symbolic icon of the same object name** in `Malaysia/symbolic`: dog, cat, tree, airplane, bus, calendar… These are MacTahoe's filled shapes, not stroke figures, and no stroke source is installed.
+- **33 are in BK's `Symbol`** by SF name.
+- **About 400 have no counterpart.**
+
+The list came from `git ls-files`. This volume is case-insensitive, so five case-clashing names are shadowed on disk, all app symbolics such as `org.gnome.Weather-symbolic.svg`. `git ls-files` still counts them, and no folder icon clashes.
+
+### Composing at draw time
+
+The proposal is that per-folder customization writes no icon files: Fushi composes the folder in memory from the theme and caches it. I checked it against the files:
+
+1. **The replacement is clean.** Each of the 51 folder SVGs in the palette's list holds:
+   - each light colour exactly once;
+   - the glyph colour once, when it has a figure;
+   - `stroke-opacity="0.65"` once.
+2. **Colour plus figure needs no new code.** Take the installed `folder-<figure>.svg` and apply the portal's replacements for the tint: the result is the coloured figure folder, with the figure's stroke in the tinted glyph colour. Capture `16` shows it, drawn with CoreSVG for the preview, without the shadow filter.
+3. **Read the base from the installed `Malaysia` theme**, not from the current theme.
+   - Under a desktop tint the current folders are `Malaysia-Tinted-*`, whose colours are already replaced.
+   - A per-folder tint always starts from the light file, as the portal does. A coloured folder therefore looks the same in both schemes, like `folder-<colour>`.
+   - An uncoloured folder follows the scheme by plain lookup: `Malaysia`, `Malaysia-Dark`, or `folder-theme` under a desktop tint.
+4. **BK draws it already.** `Image::data` takes SVG bytes, and `rasterize_svg` (`crates/bk/src/symbol.rs`) renders them with Skia's `svg::Dom`. The Dock draws these files with the same module, and `build.py` refuses shapes Skia draws wrong (`skia_unsafe()`). The cache key is (icon name, tint, size, scale).
+5. **The palette maths lives once.** `Palette::replacements` already uses `ctdesign::Rgba::to_hsl` and `from_hsl`, so it can move from the portal into `ctdesign`, with a test that every listed icon takes five or six hits. The portal and Fushi both call it.
+6. **An emoji goes over the raster**, as text at 0.32 of the edge, centred on the figure point. It does not go into the SVG: BK's SVG renderer has no font manager (`FontMgr::empty()`), and the theme forbids `<text>`.
+
+Where it fails or falls short:
+
+- **Other icon themes.** Without `folder-palette.json` there is no tint. Fushi falls back to a named `folder-<colour>` or `folder-<figure>` in the current theme (Breeze and Papirus have colours), else the plain folder.
+- **Literal strings.** The replacement depends on how `build.py` writes the colours. A template change breaks every consumer silently; the shared test catches it.
+- **On a coloured folder the figure reads as drawn on, not pressed in.** The `tinted` glyph lightness is 0.22 against a front of 0.66, while Finder's symbol is about 85 % of the face's brightness (§2). Capture `16` shows the difference. It is one palette value, but changing it also changes the desktop tint.
+- **Symbols outside the 50 figures** have no installed stroke source.
+
+### Storage and interoperability
+
+| Value | Fushi's record | What other file managers get |
+|---|---|---|
+| Colour | Nothing new. Finder's colour is the last colour tag, kept in Fushi's tag store (`user.xdg.tags`). | colour only: the name `folder-<colour>` |
+| Figure | xattr `user.fushi.folder`, holding the theme name of the figure folder (`folder-music`) | figure only: the name `folder-<figure>`. Colour and figure: `folder-<colour>`, so they lose the figure. |
+| Emoji | the same xattr, holding the emoji | nothing |
+| Custom image | a hidden PNG inside the folder, named in `.directory` `Icon=./…` and in GVfs `metadata::custom-icon`; a file gets GVfs only | the image |
+
+- **The interop name** goes to two places:
+  - `.directory` `Icon=`, for Dolphin, which writes the same names itself;
+  - GVfs `metadata::custom-icon-name`, for Nautilus (with dash fallback) and Nemo (exact name); Caja ignores it.
+- **What others can show.** A named theme icon is visible to other file managers. A free pair of colour and figure is not, unless the theme shipped every combination, which is what this design avoids.
+- **Theme names, not Apple's.** The record keeps the theme's name, which follows the theme's rule against copying Apple's table of names. Only the macOS body maps the offered figures to Finder's SF names, for the 51 pairs above.
+- **Reading order:**
+  1. `user.fushi.folder` and the tags;
+  2. otherwise `.directory` `Icon=`, GVfs `custom-icon-name` and `custom-icon` from other file managers. A `folder-<x>` name resolves through the theme.
+- **Travel.** User xattrs travel with GNU `cp -a`, `mv` and `rsync -X`, but not with a plain `cp` and not to FAT or exFAT (not tested on Linux).
+
+**The macOS build** has no Malaysia theme installed:
+
+1. It writes Finder's records: `com.apple.icon.folder#S` with the SF name, plus FinderInfo `0x0400`.
+2. `NSWorkspace` draws the folder with macOS's own art. This is the test platform only.
+3. A figure with no SF pair shows only the tint.
+
+### What belongs in the theme, not in Fushi or BK
+
+1. **Figures for the Finder symbols the owner wants.** A `FOLDERS` row and a stroke source in `src/figures` give `folder-<figure>.svg` in both themes, with its interop name. 28 of the 50 figures already match.
+2. **A `folder-violet` alias of `folder-purple`**, for Dolphin's own menu and Breeze's name.
+3. **Optional:** a lighter `tinted` glyph, so a figure on a coloured folder reads as pressed in, as in Finder.
+4. **Optional:** the emboss geometry in `folder-palette.json` (18, 21.5, 1.75, stroke 1.09, the lit copy), if Fushi should press a BK `Symbol` into a folder. The numbers would then live once.
+5. **Optional:** Finder's paper sheet for a non-empty folder, and `FOLDER_COLORS` aligned with macOS 27's tints.
 
 ## 6. Proposal for Fushi and BK
 
-**The folder glyph.** Apple's folder art and SF Symbols are not copied. On Linux the base is the icon theme's `folder` (rule 6 of [AGENTS.md](../../AGENTS.md)). The look is built from four layers:
+**The folder glyph** comes from the Malaysia theme: no new art and no Apple art. It has two layers:
 
-1. Base folder icon, from the theme or `NSWorkspace` for a plain folder.
-2. Tint from the last colour tag. It must keep the shading: a luminance-to-colour ramp, not a flat fill.
-3. Optional white sheet when the folder is not empty.
-4. Adornment, centred at (0.50, 0.56) of the icon:
-   - a symbol in the tint darkened to 85 %, fitted to 0.46 × 0.39 of the edge;
-   - or an emoji at 0.32 of the edge, in full colour.
+1. `folder.svg` or `folder-<figure>.svg` from the installed `Malaysia` theme, with the palette replacement for the tag's colour;
+2. an emoji drawn over the raster, when one is chosen.
 
-**Generic, into BK:**
+**Generic, into BK's tree:**
 
-- **A shading-preserving tint on `Image`.** Today `Template` is a flat `SrcIn` fill that loses shading (`crates/bk/src/symbol.rs` `tint()`), and `IconStyle::Tinted` takes its colour from the theme. The new tint (for example a per-image colour matrix) lives in `Image`'s treatment, inside BK, so it is the exception to owner rule 2 and goes straight to BK.
-- **`Symbol` from an SF name.** The reverse of `system_name()`, so Fushi can read Finder's `{"sym":…}`. A name BK has no path for draws no adornment.
-- **The deboss.** The darker tone is plain colour math. The light inner edge needs an inner shadow; check whether BK has one, and treat it as optional.
-- **Already there:** layering with `overlay(alignment, content)` (`layout/layers.rs`); emoji as text with fontconfig fallback (not yet checked on Wayland).
-- **Later: an emoji picker control.** It needs the Unicode emoji list and CLDR names for search: a data question for the owner's dependency rule.
+- `Palette` and `replacements` move from the portal into `ctdesign`, with the hit-count test. The portal and Fushi share them.
+- Nothing new in `Image`. `Image::data` with SVG bytes and `rasterize_svg` already draw the result. An earlier draft of this document proposed a shading-preserving tint on `Image`; the palette does that job instead.
+- An emoji over an image is an `overlay` of text (`layout/layers.rs`). It is not yet checked on Wayland.
+- Later, an emoji picker control. It needs the Unicode emoji list and CLDR names for search, which is a question for the dependency rule.
 
 **Fushi:**
 
-- The popover layout from §1.
+- The popover from §1. Its grid offers the theme's figure folders, in Finder's group order.
 - The tag-row button that reads «Personalizar carpeta…» for one folder, in the context, File and Action menus.
 - The `AL15` alert.
-- Tag-to-colour mapping and the Settings switch `AppleDisableTagBasedIconTinting` (drawn disabled today).
-- The symbol grid in Finder's seven groups, filled with the symbols BK has.
-- Icon cache invalidation: `icons::icon` keys on `platform::icon_revision()`, which does not change when an xattr changes. Fushi's own writes must bump it, and watched folders must react to attribute changes.
+- The Settings switch `AppleDisableTagBasedIconTinting`, drawn disabled today.
+- Resolution:
+  - tags give the tint;
+  - `user.fushi.folder` gives the figure name or the emoji;
+  - the scheme and `folder-theme` give the base of an uncoloured folder.
+- The cache, and its invalidation. `icons::icon` keys on `platform::icon_revision()`, which does not change when an xattr changes. Fushi's own writes must bump it, and watched folders must react to attribute changes.
+- Copies that keep user xattrs. On Linux `std::fs::copy` drops them, and tags have the same problem today.
 
-**`platform` pair** (one name, two bodies). The JSON parse and the tag-to-colour map are pure logic in a `cfg`-free module with tests.
+**`platform` pair** (one name, two bodies). The JSON and the name maps are pure logic in a `cfg`-free module, with tests.
 
 ```rust
-/// Finder's folder adornment JSON, `{"sym":…}` or `{"emoji":…}`.
-pub fn folder_adornment(path: &Path) -> Option<String>;
+pub enum Adornment { Figure(String), Emoji(String) }
+/// The folder's figure (a theme folder name) or emoji, if any.
+pub fn folder_adornment(path: &Path) -> Option<Adornment>;
 /// `None` removes it.
-pub fn set_folder_adornment(path: &Path, json: Option<&str>) -> std::io::Result<()>;
+pub fn set_folder_adornment(path: &Path, adornment: Option<&Adornment>) -> std::io::Result<()>;
 /// A PNG; `None` removes the custom icon.
 pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> std::io::Result<()>;
 ```
 
-- **macOS bodies:**
-  - `com.apple.icon.folder#S` plus setting or clearing FinderInfo `0x0400`, which Finder requires;
-  - `NSWorkspace setIcon:forFile:options:` for the image.
-
-  Fushi and Finder then read each other's folders on the test platform. `iconForFile` already draws the adornment when the flag is set, so Fushi should compose from the plain folder icon on both platforms to keep one drawing path.
-- **Linux bodies:**
-  - `user.fushi.folder` through the existing `platform::set_attribute`;
-  - the hidden PNG, `.directory` and the GVfs `Set` call, written as §5 says.
+| Function | macOS body | Linux body |
+|---|---|---|
+| `folder_adornment`, `set_folder_adornment` | Finder's `#S` JSON (theme name ↔ SF name) and FinderInfo `0x0400` | `user.fushi.folder` through `platform::set_attribute`, plus the interop name in `.directory` and GVfs |
+| `set_custom_icon` | `NSWorkspace setIcon:forFile:options:` | the hidden PNG, `.directory` and GVfs |
 
 **Omitted or disabled:**
 
 | Part | On Linux | Why |
 |---|---|---|
-| Symbols BK lacks | left out of the grid | SF Symbols artwork cannot ship. |
+| Finder symbols with no theme figure | left out of the grid until the theme adds them | No Apple art; the theme draws the figures. |
 | «Emojis» button | shown disabled until BK has a picker | Linux has no system emoji picker to call. |
-| System Settings «Color de carpetas» | omitted | A macOS system setting, not Finder; on Linux the icon theme decides the folder colour. |
+| «Color de carpetas» | not Fushi's | The desktop's `appearance.icon_color` is the counterpart, owned by Malaysia's System Settings and portal. |
 | Image icon on a file | «Pegar» disabled when GVfs is missing | GVfs is its only Linux store; KDE has none. |
 | Syncing `#S` through iCloud | omitted | An Apple service. |
 
@@ -344,3 +427,4 @@ pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> std::io::Result<()>;
 - Copies to FAT or exFAT: attaching a disk image was denied in this environment.
 - Typing in the emoji search, and keyboard use of the popover.
 - Anything on Linux: §5 comes from reading source.
+- The composition through BK: capture `16` was drawn with macOS's CoreSVG, which skipped the shadow filter. Skia's `svg::Dom` and Fushi were not run on these files.
