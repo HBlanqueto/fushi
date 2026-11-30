@@ -15,7 +15,7 @@ The reader is an engineer who picks Fushi's next feature: views, file operations
 
 ## System
 
-macOS 27.2.1 (26B131), es-419. Statuses are judged against Fushi `2d99426` (parts B and C read `0bcfe0d`; `2d99426` only adds `src/location.rs`, which nothing uses yet) and BarrierKit's `main` at `1c355bda`. BarrierKit's history was rebased: the BK commits cited here are the rebased ones.
+macOS 27.2.1 (26B131), es-419. Statuses are judged against Fushi `2d99426` (parts B and C read `0bcfe0d`; `2d99426` only adds `src/location.rs`, which nothing uses yet), plus the toolbar display modes of `d0bbaf4`, and BarrierKit's `main` at `1c355bda`. BarrierKit's history was rebased: the BK commits cited here are the rebased ones.
 
 ## How it was built
 
@@ -38,10 +38,10 @@ Counted from each part's tables. "Other" is a status that is none of the four: s
 | Part | Rows | done | partial | missing | omit | other |
 |---|---|---|---|---|---|---|
 | A. Menus, shortcuts, `defaults`, Settings | 187 | 89 | 27 | 52 | 11 | 8 |
-| B. Pointer, drags, window chrome | 91 | 14 | 32 | 42 | 3 | 0 |
+| B. Pointer, drags, window chrome | 91 | 15 | 32 | 41 | 3 | 0 |
 | C. Views, view options, panels | 97 | 21 | 31 | 42 | 3 | 0 |
 | D. Search, tags, services, archives, servers, file operations | 99 | 29 | 20 | 41 | 9 | 0 |
-| All parts (rows that two parts share count twice) | 474 | 153 | 110 | 177 | 26 | 8 |
+| All parts (rows that two parts share count twice) | 474 | 154 | 110 | 176 | 26 | 8 |
 
 The tables before this recount held 66 / 20 / 79 / 14 / 8 (A), 23 / 13 / 52 / 3 / 0 (B), 12 / 25 / 60 / 0 / 0 (C) and 21 / 19 / 51 / 8 / 0 (D): drag and drop, search, tags, tabs, the progress window, item menus, the Linux pasteboard and batch rename have landed since. Some rows went down instead, where a closer reading found gaps (drag and drop only in icon and list views, Sort By with four keys).
 
@@ -56,7 +56,7 @@ Ranked by how often a Finder user meets the gap. Each names its rows and its own
 5. **Tags cannot be edited from the toolbar, the keyboard or the item menu, and views do not show them.** The Edit Tags popover and File ▸ Tags… do nothing, there is no tag row in the item menu, no Tags column, and Sort By and Group By ▸ Tags are disabled. Owners: file-ops, views. Rows D3, A1.
 6. **Search has no criteria, tokens or Smart Folders.** No suggestion tokens, `kind:` or `tag:` keywords, + criteria rows or Save, so no `.savedSearch`. Owners: chrome, Linux. Rows D1, D2.
 7. **No Connect to Server (⌘K) or Network (⇧⌘K).** Linux: GVfs/GIO mounts. Owner: Linux. Rows A1, D6.
-8. **Context menus only on items and backgrounds.** None on the sidebar, the path bar (BarrierKit's `PathControl::context_menu` is unused), the toolbar or the title; column view has no background menu. Owners: chrome, views. Rows B1, B4.
+8. **Context menus only on items and backgrounds.** None on the sidebar, the path bar (BarrierKit's `PathControl::context_menu` is unused) or the title (the toolbar's display-mode menu landed in `d0bbaf4`); column view has no background menu. Owners: chrome, views. Rows B1, B4.
 9. **Quick Look is bare.** No full screen (⌥Space), slideshow, index sheet, zoom or title-bar controls, and no PDF, audio or video preview. Owners: views, icons. Rows C1, C4.
 10. **Keyboard gaps.** ⌘↓ on a folder reads as a ⌘-double-click and opens a tab or window (read from the code); column and gallery views have no ⇧-arrow, ⌥-arrow or Home/End; there is no click-to-rename or Tab/⇧Tab. Owner: views. Rows A1, C1.
 11. **Share, Print and Open With ▸ Other… do nothing or are missing.** The toolbar's Share and Edit Tags buttons have no press handler. Owners: file-ops, chrome, Linux. Rows A1, B3, D7.
@@ -442,7 +442,7 @@ Finder resources (read only, this Mac, macOS 27.2.1):
 | «Personalizar barra de herramientas…» (Customize Toolbar…) | View ▸ Customize Toolbar…; ⌃-click the toolbar ▸ Customize Toolbar… | A sheet with the item palette, «Arrastra tus elementos favoritos hasta la barra de herramientas…», «…o arrastra el conjunto predeterminado hasta la barra de herramientas.», a «Mostrar» pop-up and «OK». | [TB]; AppKit `Toolbar.loctable`, `NSToolbarConfigPanel.loctable` | Same in Fushi (pure UI); save in Fushi's config | **missing**: `CUSTOMIZE_TOOLBAR` is built disabled (`menus.rs`) and `window.rs` neither enables nor handles it | chrome |
 | Items in the palette | Customize sheet | Back/Forward, Path, View, Group, Action, Eject, Burn, New Folder, Delete, Connect, Get Info, Search, Quick Look, Share, Edit Tags, AirDrop, Preview (show/hide the Preview pane), Space, Flexible Space, plus the default set. | `LocalizableMerged.strings` TL1–TL45 and TL_HELP_* (ids ACTN, ARNG, BACK, BURN, CNCT, EJCT, INFO, LABL, NFLD, PATH, PTGL, QUIK, SHAR, SRCH, SWCH, TRSH, AirD); AppKit "Space", "Flexible Space" | Burn, AirDrop and iCloud: **Apple-only, omit** | **partial**: a fixed set: Back/Forward, View, Group, Share, Edit Tags, Action, Search (`toolbar.rs`); Share and Edit Tags draw but do nothing (no `on_press`, and `window.rs` handles neither `share` nor `EDIT_TAGS`); the Action menu builds Get Info, Quick Look, Use Groups and Show View Options with `.item(false)` (`action_items`) | chrome |
 | Default set | Drag the default-set strip onto the toolbar in the sheet | Restores Finder's default items. Stored in `NSToolbar Configuration Browser` → `TB Default Item Identifiers`, `TB Item Identifiers`. | AppKit `Toolbar.loctable` "Use Default Set"; `defaults read com.apple.finder` key names | Same in Fushi | **missing** | chrome |
-| Icon and Text / Icon Only / Text Only | ⌃-click the toolbar; the sheet's «Mostrar» pop-up | «Ícono y texto», «Sólo íconos», «Sólo texto»; stored as `TB Display Mode`, `TB Icon Size Mode`, `TB Size Mode`. | AppKit `Toolbar.loctable`; [TB] ("show text with the icons") | Same in Fushi | **missing** | chrome |
+| Icon and Text / Icon Only / Text Only | ⌃-click the toolbar; the sheet's «Mostrar» pop-up | «Ícono y texto», «Sólo íconos», «Sólo texto»; stored as `TB Display Mode`, `TB Icon Size Mode`, `TB Size Mode`. | AppKit `Toolbar.loctable`; [TB] ("show text with the icons") | Same in Fushi | **done** (d0bbaf4, BK 66f40386: the toolbar's secondary-click menu switches Icon and Text, Icon Only and Text Only and keeps the choice across launches; not verified by hand) | chrome |
 | Remove an item from its menu | ⌃-click a toolbar item ▸ «Eliminar elemento» (Remove Item) | Removes that item. | AppKit `Toolbar.loctable` "Remove Item"; [finder-window.md](../finder-window.md) (AX action «Eliminar de la barra de herramientas») | Same in Fushi | **missing** | chrome |
 | Rearrange or remove without the sheet | ⌘-drag a toolbar item along the bar, or off it | Moves the item, or removes it (poof). | [TB] | Same in Fushi | **missing** | chrome |
 | Add a file, folder or app | ⌘-drag it onto the toolbar until the green «+» shows | Adds a button that opens it. | [TB] | Launch through Desktop Entry; store the path | **missing** | chrome |
