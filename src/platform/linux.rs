@@ -205,6 +205,14 @@ pub fn icon_revision() -> u64 {
     ICON_REVISION.load(Ordering::Relaxed)
 }
 
+/// Linux reads the thumbnails other apps cached at once, so no icon changes later.
+pub fn set_icon_waker(_waker: bk::platform::WakeHandle) {}
+
+/// The icons that changed since the last call: none on Linux (a theme change bumps `icon_revision`).
+pub fn changed_icons() -> Vec<(PathBuf, u32)> {
+    Vec::new()
+}
+
 /// The user dirs, home and `/` with their Icon Naming spec names, as Nautilus maps them.
 static SPECIAL_FOLDERS: LazyLock<Vec<(PathBuf, &str)>> = LazyLock::new(|| {
     let home = home();

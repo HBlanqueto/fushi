@@ -70,7 +70,8 @@ the title carries it (`Fix: sidebar loses its selection`). No trailer: no
    from the app. It goes straight into BK; the Fushi commit names it.
 3. **The fewest dependencies possible.** Today: `bk`, `i18n-embed`,
    `i18n-embed-fl`, `rust-embed`, `libc`, `serde` and `torin`; on macOS only
-   `objc2`, `objc2-app-kit` and `objc2-foundation`. All of them are already in
+   `objc2`, `objc2-app-kit`, `objc2-foundation` and `block2` (QuickLook's
+   thumbnail callback). All of them are already in
    BK's tree. Prefer a crate that
    `cargo tree` already shows. Nothing unrelated to a file manager.
 4. **Document everything.** Use subagents or parallel sessions for notes and

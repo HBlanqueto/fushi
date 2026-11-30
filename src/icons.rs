@@ -2,7 +2,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use bk::prelude::{Bytes, Platform};
+use bk::platform::Timers;
+use bk::prelude::{Bytes, Platform, use_hook, use_state};
 
 use crate::platform;
 
@@ -21,11 +22,29 @@ pub fn icon(path: &Path, size: f32) -> Option<Bytes> {
     } else {
         exact.next_power_of_two()
     };
+    let revision = platform::icon_revision();
+    let changed = platform::changed_icons();
     CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        for (path, pixels) in changed {
+            cache.remove(&(path, pixels, revision));
+        }
         cache
-            .borrow_mut()
-            .entry((path.to_path_buf(), pixels, platform::icon_revision()))
+            .entry((path.to_path_buf(), pixels, revision))
             .or_insert_with(|| platform::icon(path, pixels).map(Bytes::from))
             .clone()
     })
+}
+
+/// Draws the caller again when an icon changes off the UI thread, as a thumbnail QuickLook made.
+pub fn use_icon_updates() {
+    let changed = use_state(|| 0u64);
+    use_hook(move || {
+        let waker = Timers::get().wakeup(move || {
+            let mut changed = changed;
+            *changed.write() += 1;
+        });
+        platform::set_icon_waker(waker);
+    });
+    changed.read();
 }

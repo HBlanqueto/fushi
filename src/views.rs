@@ -90,6 +90,7 @@ pub fn content(
     free: Option<Arrangement>,
     place: MenuPlace,
 ) -> Element {
+    icons::use_icon_updates();
     let menu = {
         let (listed, view) = (items.to_vec(), (mode, grouped, free.is_some()));
         Rc::new(move |targets: Vec<usize>| {

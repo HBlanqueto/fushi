@@ -1,14 +1,19 @@
+use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
-use objc2::AnyThread;
+use block2::RcBlock;
+use objc2::rc::{Allocated, Retained};
+use objc2::runtime::{AnyClass, AnyObject};
+use objc2::{AnyThread, msg_send};
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSCalibratedRGBColorSpace, NSColorSpace,
-    NSGraphicsContext, NSWorkspace,
+    NSGraphicsContext, NSImage, NSWorkspace,
 };
 use objc2_foundation::{
     NSDictionary, NSFileManager, NSPoint, NSRect, NSSize, NSString, NSURL,
@@ -38,10 +43,20 @@ pub fn places(home: &Path) -> Vec<Place> {
     .collect()
 }
 
-/// The PNG of the icon Finder shows for `path`, drawn by AppKit `size` pixels square as Finder draws it: the
-/// artwork for that size, scaled with AppKit's own filter.
+/// The PNG of the icon Finder shows for `path`, `size` pixels square: its thumbnail once QuickLook has
+/// made one, as Finder's icon preview, else the artwork for that size, scaled with AppKit's own filter.
 pub fn icon(path: &Path, size: u32) -> Option<Vec<u8>> {
-    let image = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path.to_str()?));
+    if let Some(png) = thumbnail(path, size) {
+        return Some(png);
+    }
+    square_png(
+        &NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path.to_str()?)),
+        size,
+    )
+}
+
+// `image` drawn `size` pixels square, fitted inside with its proportions kept.
+fn square_png(image: &NSImage, size: u32) -> Option<Vec<u8>> {
     let pixels = size as isize;
     // SAFETY: null planes make the bitmap own its pixels, and the color space name is AppKit's constant.
     let bitmap = unsafe {
@@ -64,13 +79,113 @@ pub fn icon(path: &Path, size: u32) -> Option<Vec<u8>> {
     let previous = NSGraphicsContext::currentContext();
     NSGraphicsContext::setCurrentContext(Some(&context));
     let side = f64::from(size);
-    image.drawInRect(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(side, side)));
+    let natural = image.size();
+    let scale = (side / natural.width.max(1.0)).min(side / natural.height.max(1.0));
+    let (width, height) = (natural.width * scale, natural.height * scale);
+    let origin = NSPoint::new((side - width) / 2.0, (side - height) / 2.0);
+    image.drawInRect(NSRect::new(origin, NSSize::new(width, height)));
     NSGraphicsContext::setCurrentContext(previous.as_deref());
     // SAFETY: an empty properties dictionary is valid for PNG.
     let png = unsafe {
         bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
     }?;
     Some(png.to_vec())
+}
+
+#[link(name = "QuickLookThumbnailing", kind = "framework")]
+unsafe extern "C" {}
+
+type IconKey = (PathBuf, u32);
+
+// Thumbnails QuickLook made, by file and size in pixels: None while one is made or when a file has none.
+static THUMBNAILS: LazyLock<Mutex<HashMap<IconKey, Option<Vec<u8>>>>> =
+    LazyLock::new(Mutex::default);
+// The thumbnails made since the window last asked, and how to wake it.
+static MADE: Mutex<Vec<IconKey>> = Mutex::new(Vec::new());
+static ICON_WAKER: Mutex<Option<bk::platform::WakeHandle>> = Mutex::new(None);
+// QLThumbnailGenerationRequestRepresentationTypeThumbnail (QLThumbnailGenerationRequest.h).
+const THUMBNAIL_REPRESENTATION: usize = 1 << 2;
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+// The thumbnail of `path` once QuickLook made it; the first call asks for it. Folders and bundles show
+// their icons, as Finder's.
+fn thumbnail(path: &Path, size: u32) -> Option<Vec<u8>> {
+    let key = (path.to_path_buf(), size);
+    {
+        let mut made = lock(&THUMBNAILS);
+        if let Some(found) = made.get(&key) {
+            return found.clone();
+        }
+        made.insert(key.clone(), None);
+    }
+    if !path.is_dir() {
+        request_thumbnail(key);
+    }
+    None
+}
+
+// Asks QLThumbnailGenerator, in icon mode as Finder's icon preview, for a thumbnail off the UI thread; it
+// lands in THUMBNAILS and wakes the window.
+fn request_thumbnail(key: IconKey) {
+    let (Some(requests), Some(generators)) = (
+        AnyClass::get(c"QLThumbnailGenerationRequest"),
+        AnyClass::get(c"QLThumbnailGenerator"),
+    ) else {
+        return;
+    };
+    let Some(text) = key.0.to_str() else {
+        return;
+    };
+    let url = NSURL::fileURLWithPath(&NSString::from_str(text));
+    let side = f64::from(key.1);
+    let done = RcBlock::new(move |thumbnail: *mut AnyObject, _error: *mut AnyObject| {
+        // SAFETY: QuickLook hands a live QLThumbnailRepresentation or null; its NSImage is a property.
+        let image: Option<Retained<NSImage>> = unsafe { thumbnail.as_ref() }
+            .and_then(|thumbnail| unsafe { msg_send![thumbnail, NSImage] });
+        let png = image.and_then(|image| square_png(&image, key.1));
+        lock(&THUMBNAILS).insert(key.clone(), png);
+        lock(&MADE).push(key.clone());
+        if let Some(waker) = lock(&ICON_WAKER).as_ref() {
+            waker.wake();
+        }
+    });
+    // SAFETY: the selectors and argument types are QuickLookThumbnailing's (QLThumbnailGenerationRequest.h,
+    // QLThumbnailGenerator.h); the generator copies the block.
+    unsafe {
+        let allocated: Allocated<AnyObject> = msg_send![requests, alloc];
+        let request: Option<Retained<AnyObject>> = msg_send![
+            allocated,
+            initWithFileAtURL: &*url,
+            size: NSSize::new(side, side),
+            scale: 1.0f64,
+            representationTypes: THUMBNAIL_REPRESENTATION,
+        ];
+        let Some(request) = request else {
+            return;
+        };
+        let _: () = msg_send![&request, setIconMode: true];
+        let generator: Retained<AnyObject> = msg_send![generators, sharedGenerator];
+        let _: () = msg_send![
+            &generator,
+            generateBestRepresentationForRequest: &*request,
+            completionHandler: &*done,
+        ];
+    }
+}
+
+/// Wakes the window when an icon changes: QuickLook's thumbnails arrive off the UI thread.
+pub fn set_icon_waker(waker: bk::platform::WakeHandle) {
+    *lock(&ICON_WAKER) = Some(waker);
+}
+
+/// The icons that changed since the last call, by file and size in pixels.
+pub fn changed_icons() -> Vec<(PathBuf, u32)> {
+    std::mem::take(&mut *lock(&MADE))
 }
 
 pub fn open(path: &Path) {

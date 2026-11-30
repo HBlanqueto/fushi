@@ -1046,6 +1046,7 @@ name = "fushi"
 version = "0.1.0"
 dependencies = [
  "bk",
+ "block2 0.6.2",
  "crc32fast",
  "flate2",
  "i18n-embed",

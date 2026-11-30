@@ -42,9 +42,10 @@ use macos as sys;
 use std::path::PathBuf;
 
 pub use sys::{
-    Search, Watcher, attribute, computer_name, display_name, eject, hidden_flag, icon,
-    icon_revision, is_package, kind, open, open_with, open_with_apps, places, recents, rename_new,
-    search, serve_file_manager, set_attribute, trash, utilities, watch, watch_volumes,
+    Search, Watcher, attribute, changed_icons, computer_name, display_name, eject, hidden_flag,
+    icon, icon_revision, is_package, kind, open, open_with, open_with_apps, places, recents,
+    rename_new, search, serve_file_manager, set_attribute, set_icon_waker, trash, utilities, watch,
+    watch_volumes,
 };
 
 /// An app that opens a file. `path` is its desktop entry (Linux) or bundle (macOS): `icon(&app.path, size)` draws it.
