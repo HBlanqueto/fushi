@@ -300,7 +300,13 @@ fn cache_home() -> PathBuf {
 
 fn modified_seconds(path: &Path) -> Option<String> {
     let modified = fs::metadata(path).ok()?.modified().ok()?;
-    Some(modified.duration_since(UNIX_EPOCH).ok()?.as_secs().to_string())
+    Some(
+        modified
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .as_secs()
+            .to_string(),
+    )
 }
 
 // Each file, size and mtime asked for this run, so a thumbnail is made once until its file changes.
@@ -437,11 +443,23 @@ static SANDBOX: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
         .success()
         .then_some(bwrap)
 });
-const SYSTEM_DIRS: [&str; 7] = ["/usr", "/etc", "/bin", "/sbin", "/lib", "/lib64", "/nix/store"];
+const SYSTEM_DIRS: [&str; 7] = [
+    "/usr",
+    "/etc",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/nix/store",
+];
 
 fn sandbox(bwrap: &Path, program: &Path) -> Command {
     let mut command = Command::new(bwrap);
-    command.args(SYSTEM_DIRS.iter().flat_map(|dir| ["--ro-bind-try", dir, dir]));
+    command.args(
+        SYSTEM_DIRS
+            .iter()
+            .flat_map(|dir| ["--ro-bind-try", dir, dir]),
+    );
     // A program outside them, as a Nix profile link, is bound at its own path, not resolved: a link into a
     // multi-call binary runs by its name.
     if !SYSTEM_DIRS.iter().any(|dir| program.starts_with(dir)) {
@@ -508,7 +526,10 @@ fn run_thumbnailer(entry: &thumbnails::Thumbnailer, path: &Path, pixels: u32) ->
 
 // The spec's 0700 dirs and 0600 files, written then renamed so a reader never sees half a PNG.
 fn save(dir: &Path, name: &str, png: &[u8]) -> io::Result<()> {
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
     let partial = dir.join(format!("{name}.fushi-{}", std::process::id()));
     fs::OpenOptions::new()
         .write(true)
