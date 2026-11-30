@@ -159,7 +159,8 @@ Keys: Finder's ⌘ is Ctrl on Linux, ⌥ is Alt, and ⌃ is Super.
      `~/.cache/thumbnails/`. A PDF or a video gets one when its thumbnailer
      (`evince-thumbnailer`, `ffmpegthumbnailer`…) and `bwrap` are installed.
    - [ ] **Connect to Server.** Ctrl+K, type `sftp://user@host/` or an SMB
-     share, Connect: the name and password are asked, and the share opens.
+     share, Connect: the name and password are asked, the share opens and
+     shows under Locations; its eject button unmounts it.
    - [ ] **Volumes.** A USB drive appears under Locations and mounts. Its eject
      button, and File ▸ Eject (Ctrl+E) with the drive itself selected, unmount
      it; with a file of it open in another app, the busy alert offers Force
@@ -194,15 +195,14 @@ Keys: Finder's ⌘ is Ctrl on Linux, ⌥ is Alt, and ⌃ is Super.
   `.thumbnailer`, and only with `bwrap`, which sandboxes it.
 - Content search needs LocalSearch (GNOME); KDE searches names only.
 - Connect to Server needs `gio` and GVfs's FUSE folder; no Network or Bonjour
-  computers, and connected shares are not listed in the sidebar yet.
+  computers.
 - A Cut in Nautilus pastes in Fushi as a copy.
 - FileManager1 goes to the file manager that runs first, and the D-Bus start
   opens a window: the windowless start is not on yet.
 - Only the Linux box below has run Fushi so far. There a tag is written but no
   dot shows beside the name.
 - Outside Malaysia, BK draws menus, popovers and tooltips solid, with an
-  outline and a shadow; sheets and alerts have the solid surface and outline
-  but no shadow yet.
+  outline and a shadow, and draws sheets and alerts inside their window.
 
 ### In the Linux box
 

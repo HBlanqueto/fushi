@@ -552,6 +552,7 @@ connect-address = Server Address
 connect-button = Connect
 connect-connecting = Connecting to “{ $server }”…
 connect-credentials = Enter your name and password for the server “{ $server }”.
+connect-password-for = Enter the password for “{ $user }” on “{ $server }”.
 connect-name = Name:
 connect-domain = Domain:
 connect-password = Password:

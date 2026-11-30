@@ -252,8 +252,10 @@ Dolphin uses Qt's `QMimeDatabase`, which reads the same database
   reads its `index.theme`, follows `Inherits`, then `hicolor`.
 - **Fushi.** `src/platform/icon_theme.rs` does the lookup for `platform::icon`.
   The theme name is GTK's `gtk-icon-theme-name` in `settings.ini`, which
-  Malaysia's settings write. The base dirs add `$XDG_DATA_HOME/icons` after
-  `~/.icons`, as GTK does. XPM is skipped: BK decodes only PNG and SVG.
+  Malaysia's settings and KDE Plasma write; else GNOME's GSettings key
+  `org.gnome.desktop.interface icon-theme`, read with `gsettings`; else
+  `Adwaita`, GTK 4's default ([gtk-settings]). The base dirs add
+  `$XDG_DATA_HOME/icons` after `~/.icons`, as GTK does. XPM is skipped: BK decodes only PNG and SVG.
   BK's `use_artwork(path)` loads the chosen file off the main thread with a
   cache (`crates/bk/src/media.rs`).
 - **BK.** Not now: ADR 0081 says the kit does not read the theme. Moving this
@@ -672,12 +674,18 @@ in-process ([baloo-searchstore]). Fushi cannot use it without KDE's library.
    `$XDG_RUNTIME_DIR/gvfs/` ([gvfsd-fuse]), such as
    `sftp:host=example.org,user=ana`, or the one that names the host when it was
    mounted already. The window opens it.
-5. **macOS.** The test platform hands the URI to `open`, so Finder's own sheet
+5. **Show.** Each share folder is a volume: under Locations with an eject
+   button, as the start of the path bar, and named as Finder names a server's
+   volume, an SMB share by its share and the others by their host
+   (`gvfs::share_label`). The volume watcher reads the FUSE dir every 2 s, as a
+   GVfs mount adds no mountinfo line.
+6. **Eject.** `gio mount -u <uri>`, the URI rebuilt from the folder name
+   (`gvfs::share_uri`).
+7. **macOS.** The test platform hands the URI to `open`, so Finder's own sheet
    asks and mounts.
 
-**Not yet.** The favorite servers with + and −, a keyring for passwords, the
-shares under Connected servers in the sidebar, and their eject
-(`gio mount -u <uri>`, the URI rebuilt from the folder name).
+**Not yet.** The favorite servers with + and −, a keyring for passwords, and the
+URI's path inside the share (the window opens the share's top).
 
 ## 12. AirDrop, iCloud and Share
 
@@ -880,6 +888,7 @@ BK's "Who provides what" table ([BK-platform]).
 [tinysparql-endpoint]: https://gnome.pages.gitlab.gnome.org/tinysparql/class.EndpointDBus.html
 [tinysparql-src]: https://gitlab.gnome.org/GNOME/tinysparql/-/blob/main/src/libtinysparql/tracker-endpoint-dbus.c
 [gvfs]: https://gitlab.gnome.org/GNOME/gvfs/-/blob/master/README.md
+[gtk-settings]: https://docs.gtk.org/gtk4/property.Settings.gtk-icon-theme-name.html
 [gvfsd-fuse]: https://man.archlinux.org/man/gvfsd-fuse.1
 [gio-mount]: https://gitlab.gnome.org/GNOME/glib/-/blob/main/gio/gio-tool-mount.c
 [G-unixmounts]: https://gitlab.gnome.org/GNOME/glib/-/blob/main/gio/gunixmounts.c

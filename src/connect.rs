@@ -19,6 +19,12 @@ pub fn server_uri(typed: &str) -> Option<String> {
     }
 }
 
+/// The user a URI names before its host, if any: `ana` in `sftp://ana@nas/`.
+pub fn server_user(uri: &str) -> Option<String> {
+    let authority = uri.split_once("://")?.1.split('/').next()?;
+    Some(authority.rsplit_once('@')?.0.to_owned())
+}
+
 /// The server a URI names, for the sheet's messages: its host without the user or the port.
 pub fn server_name(uri: &str) -> String {
     let authority = uri
@@ -143,6 +149,7 @@ impl Component for Mounting {
             Progress::Asking(Ask::Field { label, default }) => Field {
                 label,
                 default,
+                user: server_user(&self.uri),
                 server: server.clone(),
                 answer: Callback::new(answer),
             }
@@ -186,6 +193,7 @@ impl Component for Mounting {
 struct Field {
     label: String,
     default: Option<String>,
+    user: Option<String>,
     server: String,
     answer: Callback<Option<String>, ()>,
 }
@@ -225,10 +233,14 @@ impl Component for Field {
         };
         VStack::new()
             .spacing(8.0)
-            .child(Text::new(tr!(
-                "connect-credentials",
-                server = self.server.clone()
-            )))
+            .child(Text::new(match (password, &self.user) {
+                (true, Some(user)) => tr!(
+                    "connect-password-for",
+                    user = user.clone(),
+                    server = self.server.clone()
+                ),
+                _ => tr!("connect-credentials", server = self.server.clone()),
+            }))
             .child(
                 rect()
                     .width(Size::fill())
@@ -276,5 +288,10 @@ mod tests {
         );
         assert_eq!(server_name("sftp://ana@nas:2222/home"), "nas");
         assert_eq!(server_name("smb://nas/docs"), "nas");
+        assert_eq!(
+            server_user("sftp://ana@nas:2222/home").as_deref(),
+            Some("ana")
+        );
+        assert_eq!(server_user("smb://nas/docs"), None);
     }
 }

@@ -2643,7 +2643,16 @@ impl Files {
     /// File ▸ Eject and the sidebar's eject button; a disk in use asks to force it, as Finder's alert does.
     fn eject(self, volume: platform::Volume, force: bool) {
         match platform::eject(&volume, force) {
-            Ok(()) => {}
+            // Finder leaves the folders of a volume it ejects; a GVfs share's folder sends no change of its own.
+            Ok(()) => {
+                if volume
+                    .path
+                    .as_ref()
+                    .is_some_and(|root| self.current().starts_with(root))
+                {
+                    self.select_in(home(), Vec::new());
+                }
+            }
             Err(error) if error.kind() == io::ErrorKind::ResourceBusy => {
                 self.alert(Prompt::EjectBusy(volume))
             }

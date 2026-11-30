@@ -57,9 +57,81 @@ pub fn share_for(uri: &str, before: &[String], after: &[String]) -> Option<Strin
         .cloned()
 }
 
+// The keys of a GVfs mount spec folder name: `sftp:host=nas,port=2222,user=ana` gives `sftp` and its pairs.
+fn spec(name: &str) -> Option<(&str, Vec<(&str, &str)>)> {
+    let (kind, keys) = name.split_once(':')?;
+    Some((
+        kind,
+        keys.split(',')
+            .filter_map(|key| key.split_once('='))
+            .collect(),
+    ))
+}
+
+/// The name a share folder shows, as Finder names a server's volume: an SMB share's name, else its host.
+pub fn share_label(name: &str) -> Option<String> {
+    let (_, keys) = spec(name)?;
+    let find = |wanted: &str| {
+        keys.iter()
+            .find(|(key, _)| *key == wanted)
+            .map(|(_, value)| value.to_string())
+    };
+    find("share")
+        .or_else(|| find("host"))
+        .or_else(|| find("server"))
+}
+
+/// The URI `gio mount -u` takes for a share folder: `sftp://ana@nas:2222/`, `smb://nas/docs`.
+pub fn share_uri(name: &str) -> Option<String> {
+    let (kind, keys) = spec(name)?;
+    let find = |wanted: &str| {
+        keys.iter()
+            .find(|(key, _)| *key == wanted)
+            .map(|(_, value)| *value)
+    };
+    let host = find("host").or_else(|| find("server"))?;
+    let user = find("user").map_or_else(String::new, |user| format!("{user}@"));
+    let port = find("port").map_or_else(String::new, |port| format!(":{port}"));
+    let (scheme, path) = match kind {
+        "smb-share" => ("smb", find("share")?.to_owned()),
+        "dav" if find("ssl") == Some("true") => (
+            "davs",
+            find("prefix")
+                .unwrap_or_default()
+                .trim_start_matches('/')
+                .to_owned(),
+        ),
+        "dav" => (
+            "dav",
+            find("prefix")
+                .unwrap_or_default()
+                .trim_start_matches('/')
+                .to_owned(),
+        ),
+        other => (other, String::new()),
+    };
+    Some(format!("{scheme}://{user}{host}{port}/{path}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_share_folder_gives_its_name_and_its_uri() {
+        let sftp = "sftp:host=127.0.0.1,port=2222,user=root";
+        assert_eq!(share_label(sftp).as_deref(), Some("127.0.0.1"));
+        assert_eq!(
+            share_uri(sftp).as_deref(),
+            Some("sftp://root@127.0.0.1:2222/")
+        );
+        let smb = "smb-share:server=nas,share=docs,user=ana";
+        assert_eq!(share_label(smb).as_deref(), Some("docs"));
+        assert_eq!(share_uri(smb).as_deref(), Some("smb://ana@nas/docs"));
+        let dav = "dav:host=example.org,ssl=true,prefix=/files";
+        assert_eq!(share_uri(dav).as_deref(), Some("davs://example.org/files"));
+        assert_eq!(share_label("not a share"), None);
+    }
 
     #[test]
     fn gio_mount_waits_for_a_field_or_a_choice() {

@@ -157,6 +157,22 @@ pub fn places(home: &Path) -> Vec<Place> {
 }
 
 /// The folders of GTK's `settings.ini`, user's first, GTK 4's before GTK 3's.
+// GNOME keeps the theme in GSettings, not in settings.ini.
+fn gnome_icon_theme() -> Option<String> {
+    if !installed("gsettings") {
+        return None;
+    }
+    let output = Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "icon-theme"])
+        .output()
+        .ok()?;
+    let name = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .trim_matches('\'')
+        .to_owned();
+    (output.status.success() && !name.is_empty()).then_some(name)
+}
+
 fn gtk_settings_dirs() -> Vec<PathBuf> {
     std::iter::once(config_home(&home()))
         .chain(config_dirs())
@@ -184,7 +200,9 @@ impl IconTheme {
                     .get("gtk-icon-theme-name")
                     .map(str::to_owned)
             })
-            .unwrap_or_else(|| "hicolor".to_owned());
+            .or_else(gnome_icon_theme)
+            // GTK 4's own default when nothing names a theme; the lookup still ends in hicolor.
+            .unwrap_or_else(|| "Adwaita".to_owned());
         Self {
             name,
             icons: Icons::new(icon_theme_dirs()),
@@ -1040,6 +1058,14 @@ pub fn volumes() -> Vec<Volume> {
             });
         }
     }
+    // A GVfs mount has no mountinfo line of its own: it is a folder of GVfs's FUSE dir (§11).
+    let root = gvfs_root();
+    found.extend(gvfs_shares().into_iter().map(|name| Volume {
+        name: display_name(&root.join(&name)),
+        path: Some(root.join(name)),
+        ejectable: true,
+        id: String::new(),
+    }));
     found
 }
 
@@ -1049,6 +1075,15 @@ pub fn volumes() -> Vec<Volume> {
 pub fn eject(volume: &Volume, force: bool) -> io::Result<()> {
     if volume.id.is_empty() {
         let path = volume.path.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        if let Some(uri) = gvfs_share(path).and_then(|name| gvfs::share_uri(&name)) {
+            let output = Command::new("gio").args(["mount", "-u", &uri]).output()?;
+            return match output.status.success() {
+                true => Ok(()),
+                false => Err(io::Error::other(
+                    String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                )),
+            };
+        }
         let run = |program: &str, flags: &[&str]| -> io::Result<()> {
             let output = Command::new(program).args(flags).arg(path).output()?;
             let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
@@ -1088,17 +1123,29 @@ pub fn watch_volumes(changed: impl Fn(Vec<Volume>) + Send + Sync + 'static) -> i
         let _alive = alive;
         changed(volumes());
         let mut scratch = Vec::new();
+        let mut shares = gvfs_shares();
         loop {
             let mut fds = [
                 PollFd::new(mountinfo.as_fd(), PollFlags::POLLPRI),
                 PollFd::new(stopped.as_fd(), PollFlags::POLLIN),
             ];
-            match poll(&mut fds, PollTimeout::NONE) {
-                Ok(_) | Err(Errno::EINTR) => {}
+            // shortcut: GVfs mounts change no mountinfo line, so its FUSE dir is read every 2 s; watch GVfs's
+            // D-Bus mount tracker instead if that shows in profiles.
+            let ready = match poll(&mut fds, PollTimeout::from(2000u16)) {
+                Ok(ready) => ready,
+                Err(Errno::EINTR) => 0,
                 Err(_) => return,
-            }
+            };
             if fds[1].revents().is_some_and(|events| !events.is_empty()) {
                 return;
+            }
+            if ready == 0 {
+                let now = gvfs_shares();
+                if now != shares {
+                    shares = now;
+                    changed(volumes());
+                }
+                continue;
             }
             // proc(5): the file stays marked until it is read again from the start.
             scratch.clear();
@@ -1233,6 +1280,9 @@ pub fn computer_name() -> String {
 }
 
 pub fn display_name(path: &Path) -> String {
+    if let Some(label) = gvfs_share(path).and_then(|name| gvfs::share_label(&name)) {
+        return label;
+    }
     path.file_name().map_or_else(
         || crate::localize::tr!("file-system").to_owned(),
         |name| name.to_string_lossy().into_owned(),
@@ -1246,6 +1296,11 @@ fn gvfs_root() -> PathBuf {
         .filter(|path| path.is_absolute())
         .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", nix::unistd::getuid())))
         .join("gvfs")
+}
+
+// The share folder `path` is, when it is one of GVfs's FUSE dir.
+fn gvfs_share(path: &Path) -> Option<String> {
+    (path.parent()? == gvfs_root()).then(|| path.file_name()?.to_str().map(str::to_owned))?
 }
 
 fn gvfs_shares() -> Vec<String> {

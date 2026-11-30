@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use bk::app::Shortcut;
 use bk::prelude::*;
 use torin::prelude::Gaps;
 
@@ -128,7 +129,11 @@ impl Component for GoToPanel {
                     .width(Size::fill())
                     .direction(Direction::Horizontal)
                     .main_align(Alignment::End)
-                    .child(Button::new(tr!("cancel-button")).on_press(move |_| close.call(()))),
+                    .child(
+                        Button::new(tr!("cancel-button"))
+                            .keyboard_shortcut(Shortcut::CANCEL_ACTION)
+                            .on_press(move |_| close.call(())),
+                    ),
             )
     }
 }
