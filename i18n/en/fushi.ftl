@@ -181,6 +181,14 @@ moving-items = { $count ->
     [one] Moving “{ $name }” to “{ $folder }”
    *[other] Moving { $count } items to “{ $folder }”
 }
+trashing-items = { $count ->
+    [one] Moving “{ $name }” to “Trash”
+   *[other] Moving { $count } items to “Trash”
+}
+deleting-items = { $count ->
+    [one] Deleting “{ $name }”
+   *[other] Deleting { $count } items
+}
 duplicating-items = { $count ->
     [one] Duplicating “{ $name }” to “{ $folder }”
    *[other] Duplicating { $count } items to “{ $folder }”

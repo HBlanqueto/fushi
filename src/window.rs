@@ -3221,6 +3221,13 @@ impl Files {
             .into_iter()
             .filter(|source| !ops::inside(&folder, source))
             .collect();
+        // A drop on the Trash is Move to Trash, so the trash records each item and Put Back finds it.
+        let trash = platform::places(&home())
+            .into_iter()
+            .any(|place| place.kind == PlaceKind::Trash && place.path == folder);
+        if trash {
+            return self.trash_items(sources);
+        }
         let Some(first) = sources.first() else {
             return;
         };
@@ -3314,11 +3321,30 @@ impl Files {
     }
 
     /// Delete Immediately…: removes the items for good, after Finder's alert, with no Undo.
+    // On a thread listed in the progress window (MT13), so a large delete leaves the window free; Stop ends it
+    // between items.
     fn delete_now(self, paths: &[PathBuf]) {
-        if let Some(error) = paths.iter().find_map(|path| ops::remove_item(path).err()) {
-            self.notice(tr!("operation-failed"), error.to_string());
-        }
-        self.refresh(Vec::new());
+        let Some(first) = paths.first().cloned() else {
+            return;
+        };
+        let (paths, name) = (paths.to_vec(), platform::display_name(&first));
+        let title = tr!("deleting-items", count = paths.len(), name = name.clone());
+        self.background(title, first, move |job| {
+            let error = paths
+                .iter()
+                .take_while(|_| !job.stopped())
+                .find_map(|path| ops::remove_item(path).err())
+                .map(|error| (tr!("operation-failed").to_owned(), error));
+            Finished::Step(
+                Step {
+                    action: "delete",
+                    name,
+                    count: 0,
+                    changes: Vec::new(),
+                },
+                error,
+            )
+        });
     }
 
     /// Opens each selected folder in a window of its own, or a tab of this one, as Open in New Window or Tab; files
@@ -3371,17 +3397,41 @@ impl Files {
     }
 
     fn move_to_trash(self) {
-        self.apply(
-            "move",
-            self.selected(),
-            |_| tr!("trash-failed").to_owned(),
-            |path| {
-                platform::trash(path).map(|trashed| Change::Trashed {
-                    original: path.to_path_buf(),
-                    trashed,
+        self.trash_items(self.selected());
+    }
+
+    /// Move to Trash on a thread listed in the progress window (MT8), which Stop ends between items; one undo step.
+    fn trash_items(self, paths: Vec<PathBuf>) {
+        let Some(first) = paths.first().cloned() else {
+            return;
+        };
+        let name = platform::display_name(&first);
+        let title = tr!("trashing-items", count = paths.len(), name = name.clone());
+        self.background(title, first, move |job| {
+            let mut error = None;
+            let changes: Vec<Change> = paths
+                .iter()
+                .take_while(|_| !job.stopped())
+                .map_while(|path| {
+                    platform::trash(path)
+                        .map(|trashed| Change::Trashed {
+                            original: path.clone(),
+                            trashed,
+                        })
+                        .map_err(|failed| error = Some((tr!("trash-failed").to_owned(), failed)))
+                        .ok()
                 })
-            },
-        );
+                .collect();
+            Finished::Step(
+                Step {
+                    action: "move",
+                    name,
+                    count: changes.len(),
+                    changes,
+                },
+                error,
+            )
+        });
     }
 
     fn put_back(self) {
