@@ -37,7 +37,7 @@ What Accessibility cannot do: hold a modifier, type into a field, or click a row
 
 - **Click:** a pull-down below the button: Ninguno, separator, Nombre, Clase, Aplicación, Fecha de última apertura, Fecha en que se agregó, Fecha de modificación, Fecha de creación, Tamaño, Etiquetas; the current one checked.
 - **⌥ click:** the help text says it changes the sort instead (`TL_HELP_ARNG`). **(not measured)**
-- **Fushi:** the same rows; only Ninguno and Clase work, because Fushi groups by kind only. The ⌥ variant is missing.
+- **Fushi:** the same rows; only Ninguno and Clase work, because Fushi groups by kind only. With ⌥ held (Alt on Linux) a press opens View ▸ Sort By's rows instead (BK `MenuButton::alternate_items`), without a check on the current order.
 
 ## 4. Share
 
@@ -90,4 +90,4 @@ Their behavior comes from their help strings and the menu command each one runs;
 
 ## 9. Secondary click on the bar
 
-Any item without its own menu (Share, Edit Tags, Search) gives the toolbar's menu: Ícono y texto, Sólo íconos, Sólo texto, separator, Personalizar barra de herramientas… ([feature-catalogue.md B3](feature-catalogue.md#b3-toolbar)).
+On empty bar space the toolbar's menu lists Ícono y texto, Sólo íconos, Sólo texto, separator, Personalizar barra de herramientas… ([feature-catalogue.md B3](feature-catalogue.md#b3-toolbar)). On an item AppKit adds «Eliminar elemento» (Remove Item, AppKit `Toolbar.loctable`) above it, which takes the item off the bar; Fushi does the same (BK). The title's path menu also opens on a ⌘-click (Ctrl on Linux). **(not measured: needs a pointer click)**

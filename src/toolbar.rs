@@ -148,7 +148,7 @@ pub fn toolbar(
                         ),
                         ..style
                     })
-                    .child(group_menu(grouped, on_action.clone())),
+                    .child(group_menu(grouped, mode, on_action.clone())),
             )
             .label(tr!("group"))
             .id("group")
@@ -412,13 +412,15 @@ fn group_items(grouped: bool) -> Vec<MenuItem> {
     ]
 }
 
-fn group_menu(grouped: bool, on_action: Callback<String, ()>) -> MenuButton {
+// Holding Option turns Finder's Group menu into Sort By (TL_HELP_ARNG).
+fn group_menu(grouped: bool, mode: ViewMode, on_action: Callback<String, ()>) -> MenuButton {
     MenuButton::system_image(
         tr!("group"),
         Symbol::SquareGrid3x1BelowLineGrid1x2,
         group_items(grouped),
     )
     .menu_indicator(Visibility::Visible)
+    .alternate_items(bare(sort_items(mode == ViewMode::Icons)))
     .on_activate(on_action)
 }
 
