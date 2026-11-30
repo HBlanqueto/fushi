@@ -75,6 +75,9 @@ show-preview-options = Mostrar opciones de vista previa
 menu-go = Ir
 back = Atrás
 back-forward = Atrás/Adelante
+toolbar-delete = Eliminar
+toolbar-connect = Conectar
+toolbar-preview = Vista previa
 forward = Adelante
 enclosing-folder = Carpeta contenedora
 # Menu alternates.

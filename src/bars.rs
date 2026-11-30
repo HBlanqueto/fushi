@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use bk::menu::{CheckState, MenuIcon, MenuItem};
 use bk::path_control::PathControl;
 use bk::prelude::*;
 use bk::views::navigation::History;
@@ -121,6 +122,25 @@ pub fn scope_bar(folder: &Path, in_folder: bool, choose: Callback<bool, ()>) -> 
             true,
         ))
         .into_element()
+}
+
+// Finder's title path menu (macOS 27.2): the folder, checked, then each folder holding it up to the disk, with icons.
+pub fn path_menu(current: &Location) -> Vec<MenuItem> {
+    let Some(path) = current.as_local() else {
+        return Vec::new();
+    };
+    path.ancestors()
+        .filter(|path| !path.as_os_str().is_empty())
+        .enumerate()
+        .map(|(depth, path)| {
+            let row = MenuItem::action(path.to_string_lossy(), platform::display_name(path))
+                .with_check(CheckState::Checkbox(depth == 0));
+            match icons::icon(path, 16.0) {
+                Some(icon) => row.with_icon(MenuIcon::Image(icon)),
+                None => row.with_icon(MenuIcon::System(Symbol::Folder)),
+            }
+        })
+        .collect()
 }
 
 pub fn status_bar(current: &Path, count: usize, icon_size: Option<State<f32>>) -> Element {

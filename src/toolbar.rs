@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use bk::app::Action;
 use bk::buttons::MenuButton;
 use bk::menu::{CheckState, MenuItem};
@@ -39,6 +41,7 @@ pub fn toolbar(
     if !shown {
         return Titlebar::new().title(title);
     }
+    let current = history.read().current().clone();
     Titlebar::new()
         .title(title)
         .with_sidebar(true)
@@ -66,6 +69,7 @@ pub fn toolbar(
                             .on_press(move |_| history.write().forward()),
                     ),
             )
+            .id("back-forward")
             .menu_form(
                 vec![MenuItem::action("back-forward", tr!("back-forward")).with_enabled(false)],
                 on_action.clone(),
@@ -91,6 +95,7 @@ pub fn toolbar(
                     })
                     .child(view_menu(mode, on_action.clone())),
             )
+            .id("view")
             .menu_form(
                 vec![MenuItem::submenu(tr!("view"), view_items(mode))],
                 on_action.clone(),
@@ -110,6 +115,7 @@ pub fn toolbar(
                     .child(group_menu(grouped, on_action.clone())),
             )
             .label(tr!("group"))
+            .id("group")
             .menu_form(
                 vec![MenuItem::submenu(tr!("group-by"), group_items(grouped))],
                 on_action.clone(),
@@ -121,6 +127,7 @@ pub fn toolbar(
                 ToolbarItemPlacement::PrimaryAction,
                 IconButton::new(Symbol::SquareAndArrowUp, tr!("share")).disabled(!has_selection),
             )
+            .id("share")
             .menu_form(
                 vec![MenuItem::action("share", tr!("share")).with_enabled(has_selection)],
                 on_action.clone(),
@@ -131,6 +138,7 @@ pub fn toolbar(
                 ToolbarItemPlacement::PrimaryAction,
                 IconButton::new(Symbol::Tag, tr!("toolbar-edit-tags")).disabled(!has_selection),
             )
+            .id("edit-tags")
             .menu_form(
                 vec![
                     MenuItem::action(EDIT_TAGS.id, tr!("toolbar-edit-tags"))
@@ -144,17 +152,92 @@ pub fn toolbar(
                 ToolbarItemPlacement::PrimaryAction,
                 action_menu(on_action.clone()),
             )
+            .id("action")
             .menu_form(
                 vec![MenuItem::submenu(tr!("action"), action_items())],
-                on_action,
+                on_action.clone(),
             ),
         )
-        .toolbar(ToolbarItem::new(
-            ToolbarItemPlacement::PrimaryAction,
-            ToolbarSearch::new(search, tr!("search"))
-                .collapsed(true)
-                .is_presented(search_presented),
+        .toolbar(palette_item(
+            NEW_FOLDER,
+            Symbol::Folder,
+            tr!("new-folder"),
+            true,
+            &on_action,
         ))
+        .toolbar(palette_item(
+            MOVE_TO_TRASH,
+            Symbol::Trash,
+            tr!("toolbar-delete"),
+            has_selection,
+            &on_action,
+        ))
+        .toolbar(palette_item(
+            CONNECT_TO_SERVER,
+            Symbol::Display,
+            tr!("toolbar-connect"),
+            true,
+            &on_action,
+        ))
+        .toolbar(palette_item(
+            GET_INFO,
+            Symbol::InfoCircle,
+            tr!("get-info"),
+            has_selection,
+            &on_action,
+        ))
+        .toolbar(palette_item(
+            EJECT,
+            Symbol::Eject,
+            tr!("eject"),
+            true,
+            &on_action,
+        ))
+        .toolbar(palette_item(
+            TOGGLE_PREVIEW,
+            Symbol::SidebarRight,
+            tr!("toolbar-preview"),
+            true,
+            &on_action,
+        ))
+        .toolbar(
+            ToolbarItem::new(
+                ToolbarItemPlacement::PrimaryAction,
+                ToolbarSearch::new(search, tr!("search"))
+                    .collapsed(true)
+                    .is_presented(search_presented),
+            )
+            .id("search")
+            .label(tr!("search")),
+        )
+        // Finder's title opens the folder's path, up to the disk, on a secondary click.
+        .title_menu(crate::bars::path_menu(&current), move |path: String| {
+            history.write().push(Location::Local(PathBuf::from(path)))
+        })
+}
+
+// An item of Finder's Customize Toolbar palette that runs one action; it shows once the user adds it.
+fn palette_item(
+    action: Action,
+    symbol: Symbol,
+    label: &'static str,
+    enabled: bool,
+    on_action: &Callback<String, ()>,
+) -> ToolbarItem {
+    let run = on_action.clone();
+    ToolbarItem::new(
+        ToolbarItemPlacement::PrimaryAction,
+        IconButton::new(symbol, label)
+            .disabled(!enabled)
+            .on_press(move |_| run.call(action.id.to_string())),
+    )
+    .id(action.id)
+    .label(label)
+    .shows_by_default(false)
+    .menu_form(
+        vec![MenuItem::action(action.id, label).with_enabled(enabled)],
+        on_action.clone(),
+    )
 }
 
 fn view_items(mode: ViewMode) -> Vec<MenuItem> {

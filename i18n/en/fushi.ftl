@@ -75,6 +75,9 @@ show-preview-options = Show Preview Options
 menu-go = Go
 back = Back
 back-forward = Back/Forward
+toolbar-delete = Delete
+toolbar-connect = Connect
+toolbar-preview = Preview
 forward = Forward
 enclosing-folder = Enclosing Folder
 # Menu alternates.

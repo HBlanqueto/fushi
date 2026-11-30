@@ -463,7 +463,7 @@ pub fn commands() -> Commands {
                 )
                 .with_id(PANEL),
                 separator(),
-                CUSTOMIZE_TOOLBAR.item(false),
+                CUSTOMIZE_TOOLBAR.item(true),
                 separator(),
                 SHOW_VIEW_OPTIONS.item(false),
                 SHOW_PREVIEW_OPTIONS.item(false),

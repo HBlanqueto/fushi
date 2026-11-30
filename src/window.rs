@@ -707,6 +707,7 @@ impl Component for FinderWindow {
             };
             let place = |kind| sidebar::place_of(&menu_places, kind);
             match id {
+                _ if id == CUSTOMIZE_TOOLBAR.id => bk::titlebar::run_customization_palette(),
                 _ if id == SPLIT_VIEW.id => {
                     if preferences.peek().split_view {
                         let (mut split_view, mut focus) = (split_view, focus);
