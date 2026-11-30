@@ -1,0 +1,393 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use bk::portal::{file_path, file_uri};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::localize::tr;
+use crate::platform;
+
+/// Where a window can be: a local folder, a remote one (parsed only, no I/O yet), or one of Finder's virtual places.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Location {
+    Local(PathBuf),
+    Remote(Remote),
+    Recent,
+    Trash,
+    Tag(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Remote {
+    pub scheme: Scheme,
+    /// Percent-encoded, with a lowercase scheme and no trailing slash.
+    pub uri: String,
+}
+
+/// The remote URI schemes GVfs and KIO mount (linux-integration.md §11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Scheme {
+    Smb,
+    Sftp,
+    Ftp,
+    Dav,
+    Davs,
+    Mtp,
+    Archive,
+}
+
+const SCHEMES: [(&str, Scheme); 7] = [
+    ("smb", Scheme::Smb),
+    ("sftp", Scheme::Sftp),
+    ("ftp", Scheme::Ftp),
+    ("dav", Scheme::Dav),
+    ("davs", Scheme::Davs),
+    ("mtp", Scheme::Mtp),
+    ("archive", Scheme::Archive),
+];
+
+// GIO's names for the virtual places, and the forms Fushi used as magic paths before Location.
+const RECENT_URIS: [&str; 3] = ["recent:///", "recent:", "recents:"];
+const TRASH_URIS: [&str; 3] = ["trash:///", "trash:/", "trash:"];
+const TAG: &str = "tag:";
+
+impl Location {
+    /// An absolute path or a URI Fushi knows; relative paths and other schemes are refused.
+    pub fn parse(text: &str) -> Option<Location> {
+        if text.starts_with('/') {
+            return Some(Location::Local(trimmed(Path::new(text))));
+        }
+        if text.starts_with("file://") {
+            return file_path(text).map(|path| Location::Local(trimmed(&path)));
+        }
+        if RECENT_URIS.contains(&text) {
+            return Some(Location::Recent);
+        }
+        if TRASH_URIS.contains(&text) {
+            return Some(Location::Trash);
+        }
+        if let Some(name) = text.strip_prefix(TAG) {
+            return (!name.is_empty()).then(|| Location::Tag(decode(name)));
+        }
+        let (scheme, rest) = text.split_once("://")?;
+        let scheme_name = scheme.to_ascii_lowercase();
+        let (_, scheme) = SCHEMES.iter().find(|(name, _)| *name == scheme_name)?;
+        let mut uri = format!("{scheme_name}://{rest}");
+        while uri.len() > scheme_name.len() + 3 && uri.ends_with('/') {
+            uri.pop();
+        }
+        Some(Location::Remote(Remote {
+            scheme: *scheme,
+            uri,
+        }))
+    }
+
+    pub fn to_uri(&self) -> String {
+        match self {
+            Location::Local(path) => file_uri(path),
+            Location::Remote(remote) => remote.uri.clone(),
+            Location::Recent => RECENT_URIS[0].to_owned(),
+            Location::Trash => TRASH_URIS[0].to_owned(),
+            Location::Tag(name) => format!("{TAG}{}", encode(name)),
+        }
+    }
+
+    /// The name a window's title shows.
+    pub fn display_name(&self) -> String {
+        match self {
+            Location::Local(path) => platform::display_name(path),
+            Location::Recent => tr!("recents").to_owned(),
+            Location::Trash => tr!("trash").to_owned(),
+            Location::Tag(name) => name.clone(),
+            Location::Remote(remote) => self
+                .file_name()
+                .unwrap_or_else(|| remote.authority().to_owned()),
+        }
+    }
+
+    /// The folder that holds this one; none at a root or a virtual place.
+    pub fn parent(&self) -> Option<Location> {
+        match self {
+            Location::Local(path) => path
+                .parent()
+                .map(|parent| Location::Local(parent.to_path_buf())),
+            Location::Remote(remote) => {
+                let cut = remote
+                    .uri
+                    .rfind('/')
+                    .filter(|&cut| cut > remote.root_end())?;
+                Some(Location::Remote(Remote {
+                    scheme: remote.scheme,
+                    uri: remote.uri[..cut].to_owned(),
+                }))
+            }
+            Location::Recent | Location::Trash | Location::Tag(_) => None,
+        }
+    }
+
+    /// The item `name` inside this folder; a virtual place holds no named items.
+    pub fn join(&self, name: &str) -> Option<Location> {
+        match self {
+            Location::Local(path) => Some(Location::Local(path.join(name))),
+            Location::Remote(remote) => Some(Location::Remote(Remote {
+                scheme: remote.scheme,
+                uri: format!("{}/{}", remote.uri, encode(name)),
+            })),
+            Location::Recent | Location::Trash | Location::Tag(_) => None,
+        }
+    }
+
+    /// The last component, decoded; none at a root or a virtual place.
+    pub fn file_name(&self) -> Option<String> {
+        match self {
+            Location::Local(path) => path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned()),
+            Location::Remote(remote) => {
+                let cut = remote
+                    .uri
+                    .rfind('/')
+                    .filter(|&cut| cut >= remote.root_end())?;
+                Some(decode(&remote.uri[cut + 1..]))
+            }
+            Location::Recent | Location::Trash | Location::Tag(_) => None,
+        }
+    }
+
+    pub fn as_local(&self) -> Option<&Path> {
+        match self {
+            Location::Local(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    pub fn is_virtual(&self) -> bool {
+        matches!(self, Location::Recent | Location::Trash | Location::Tag(_))
+    }
+}
+
+impl Remote {
+    /// The byte where the path after `scheme://authority` starts.
+    fn root_end(&self) -> usize {
+        let start = self.uri.find("://").map_or(0, |at| at + 3);
+        self.uri[start..]
+            .find('/')
+            .map_or(self.uri.len(), |at| start + at)
+    }
+
+    fn authority(&self) -> &str {
+        let start = self.uri.find("://").map_or(0, |at| at + 3);
+        &self.uri[start..self.root_end()]
+    }
+}
+
+impl fmt::Display for Location {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(&self.to_uri())
+    }
+}
+
+// Saved as its URI, so a map keyed by Location is a TOML table and a folder name that is not UTF-8 still saves.
+impl Serialize for Location {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Location {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Location::parse(&text)
+            .ok_or_else(|| serde::de::Error::custom(format!("not a location: {text}")))
+    }
+}
+
+/// A folder map saved with path keys before Location (`folder_views`, `folder_positions`), keyed by Location for the
+/// keys that replace them; the old `recents:` path becomes Recent.
+pub fn migrated<V>(old: BTreeMap<PathBuf, V>) -> BTreeMap<Location, V> {
+    old.into_iter()
+        .map(|(path, value)| {
+            let location =
+                Location::parse(&path.to_string_lossy()).unwrap_or(Location::Local(path));
+            (location, value)
+        })
+        .collect()
+}
+
+fn trimmed(path: &Path) -> PathBuf {
+    path.components().collect()
+}
+
+// RFC 3986 unreserved characters and the sub-delimiters GLib keeps; `/` is escaped, as a name holds no separator.
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(
+            |byte| match byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,=:@".contains(&byte) {
+                true => (byte as char).to_string(),
+                false => format!("%{byte:02X}"),
+            },
+        )
+        .collect()
+}
+
+/// Percent-decodes `text`; a `%` not followed by two hex digits stays as it is.
+fn decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let escaped = (bytes[at] == b'%')
+            .then(|| bytes.get(at + 1..at + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+        match escaped {
+            Some(byte) => {
+                out.push(byte);
+                at += 3;
+            }
+            None => {
+                out.push(bytes[at]);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::de::IntoDeserializer;
+    use serde::de::value::{Error, StrDeserializer};
+
+    fn local(path: &str) -> Option<Location> {
+        Some(Location::Local(PathBuf::from(path)))
+    }
+
+    fn remote(scheme: Scheme, uri: &str) -> Option<Location> {
+        Some(Location::Remote(Remote {
+            scheme,
+            uri: uri.to_owned(),
+        }))
+    }
+
+    #[test]
+    fn parse_takes_paths_file_uris_virtual_places_and_remote_uris() {
+        let table = [
+            ("/home/ana", local("/home/ana")),
+            ("/home/ana/", local("/home/ana")),
+            ("/", local("/")),
+            ("file:///home/ana/Mis%20cosas", local("/home/ana/Mis cosas")),
+            ("file:///tmp/a%2Fb", local("/tmp/a/b")),
+            ("file://localhost/tmp/", local("/tmp")),
+            ("file://otro/tmp", None),
+            ("recents:", Some(Location::Recent)),
+            ("recent:///", Some(Location::Recent)),
+            ("trash:///", Some(Location::Trash)),
+            ("tag:Rojo", Some(Location::Tag("Rojo".into()))),
+            (
+                "tag:Mi%20etiqueta",
+                Some(Location::Tag("Mi etiqueta".into())),
+            ),
+            ("tag:", None),
+            ("smb://srv/share/", remote(Scheme::Smb, "smb://srv/share")),
+            ("SFTP://h/x", remote(Scheme::Sftp, "sftp://h/x")),
+            ("smb://", remote(Scheme::Smb, "smb://")),
+            ("smb:///share", remote(Scheme::Smb, "smb:///share")),
+            (
+                "mtp://Pixel/Internal",
+                remote(Scheme::Mtp, "mtp://Pixel/Internal"),
+            ),
+            (
+                "davs://nube/remote.php",
+                remote(Scheme::Davs, "davs://nube/remote.php"),
+            ),
+            (
+                "archive://file%3A%2F%2F%2Fa.zip/d",
+                remote(Scheme::Archive, "archive://file%3A%2F%2F%2Fa.zip/d"),
+            ),
+            ("Documentos", None),
+            ("http://example.com", None),
+            ("", None),
+        ];
+        for (text, expected) in table {
+            assert_eq!(Location::parse(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn to_uri_encodes_and_parses_back() {
+        let table = [
+            (local("/a b/ñ"), "file:///a%20b/%C3%B1"),
+            (Some(Location::Recent), "recent:///"),
+            (Some(Location::Trash), "trash:///"),
+            (
+                Some(Location::Tag("Mi etiqueta".into())),
+                "tag:Mi%20etiqueta",
+            ),
+            (remote(Scheme::Smb, "smb://srv/share"), "smb://srv/share"),
+        ];
+        for (location, uri) in table {
+            let location = location.unwrap();
+            assert_eq!(location.to_uri(), uri);
+            assert_eq!(Location::parse(uri), Some(location));
+        }
+    }
+
+    #[test]
+    fn parent_join_and_file_name_follow_the_path() {
+        assert_eq!(local("/a/b").unwrap().parent(), local("/a"));
+        assert_eq!(local("/").unwrap().parent(), None);
+        let share = remote(Scheme::Smb, "smb://srv/share").unwrap();
+        assert_eq!(share.parent(), None);
+        let folder = share.join("a/b c").unwrap();
+        assert_eq!(
+            folder,
+            remote(Scheme::Smb, "smb://srv/share/a%2Fb%20c").unwrap()
+        );
+        assert_eq!(folder.file_name().as_deref(), Some("a/b c"));
+        assert_eq!(folder.parent(), Some(share.clone()));
+        assert_eq!(share.file_name().as_deref(), Some("share"));
+        assert_eq!(remote(Scheme::Sftp, "sftp://h").unwrap().file_name(), None);
+        assert_eq!(remote(Scheme::Smb, "smb:///share").unwrap().parent(), None);
+        assert_eq!(local("/x").unwrap().join("y z"), local("/x/y z"));
+        assert_eq!(Location::Recent.join("x"), None);
+        assert_eq!(local("/").unwrap().file_name(), None);
+        assert!(Location::Tag("Rojo".into()).is_virtual());
+        assert_eq!(Location::Tag("Rojo".into()).display_name(), "Rojo");
+        assert_eq!(folder.display_name(), "a/b c");
+        assert_eq!(
+            remote(Scheme::Sftp, "sftp://h").unwrap().display_name(),
+            "h"
+        );
+        assert_eq!(local("/x").unwrap().as_local(), Some(Path::new("/x")));
+    }
+
+    #[test]
+    fn percent_coding_keeps_odd_escapes() {
+        assert_eq!(encode("a b/ñ%"), "a%20b%2F%C3%B1%25");
+        assert_eq!(decode("a%20b%2F%C3%B1"), "a b/ñ");
+        assert_eq!(decode("100%zz%2"), "100%zz%2");
+    }
+
+    #[test]
+    fn locations_save_as_their_uri() {
+        let read = |text: &str| {
+            let deserializer: StrDeserializer<Error> = text.into_deserializer();
+            Location::deserialize(deserializer).ok()
+        };
+        assert_eq!(read("file:///a%20b"), local("/a b"));
+        assert_eq!(read("/a b"), local("/a b"));
+        assert_eq!(read("http://x"), None);
+        assert_eq!(local("/a b").unwrap().to_string(), "file:///a%20b");
+    }
+
+    #[test]
+    fn old_folder_maps_move_to_location_keys() {
+        let old = BTreeMap::from([(PathBuf::from("/a"), 1), (PathBuf::from("recents:"), 2)]);
+        let new = migrated(old);
+        assert_eq!(new.get(&Location::Local(PathBuf::from("/a"))), Some(&1));
+        assert_eq!(new.get(&Location::Recent), Some(&2));
+    }
+}

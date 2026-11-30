@@ -6,6 +6,8 @@ mod go_to;
 mod icons;
 mod info;
 mod live;
+#[cfg_attr(not(test), expect(dead_code, reason = "the PathBuf to Location substitution wires it in"))]
+mod location;
 mod localize;
 mod menus;
 mod ops;
