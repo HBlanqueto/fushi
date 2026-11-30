@@ -596,6 +596,7 @@ tint-folders = Tint folders based on tags
 cds-dvds-ios = CDs, DVDs, and Devices
 bonjour-computers = Computers on the network
 show-all-extensions = Show all filename extensions
+on-desktop = On Desktop
 # Settings ▸ Tags (Finder TG13, TG13.1, TG15, TG15.1, TG17; the + / − segments' accessibility names).
 delete-tag-question = { $count ->
     [0] Do you want to delete tag “{ $name }”?

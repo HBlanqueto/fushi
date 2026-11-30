@@ -588,6 +588,7 @@ tint-folders = Teñir las carpetas según las etiquetas
 cds-dvds-ios = Discos CD, discos DVD y dispositivos
 bonjour-computers = Computadoras en la red
 show-all-extensions = Mostrar extensiones de los nombres de archivo
+on-desktop = En el escritorio
 # Settings ▸ Tags (Finder TG13, TG13.1, TG15, TG15.1, TG17; the + / − segments' accessibility names).
 delete-tag-question = { $count ->
     [0] ¿Quieres eliminar la etiqueta “{ $name }”?

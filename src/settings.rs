@@ -1397,9 +1397,8 @@ fn advanced_pane() -> VStack {
             ),
         ))
         .child(row(26.0, 27.0, heading(tr!("keep-folders-on-top"))))
-        // Finder's «On Desktop» sits under this row; Fushi draws no desktop, so the search heading keeps its 34 gap here.
         .child(row(
-            34.0,
+            26.0,
             50.0,
             checkbox(
                 tr!("in-windows-sorting-by-name"),
@@ -1407,6 +1406,7 @@ fn advanced_pane() -> VStack {
                 d.folders_on_top,
             ),
         ))
+        .child(row(34.0, 50.0, unavailable(tr!("on-desktop"), false)))
         .child(row(24.0, 27.0, heading(tr!("when-performing-search"))))
         .child(row(26.0, 50.0, search))
 }
