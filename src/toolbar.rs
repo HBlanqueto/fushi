@@ -1,12 +1,14 @@
 use std::path::PathBuf;
 
-use bk::app::Action;
+use bk::app::{Action, COPY, PASTE};
 use bk::buttons::MenuButton;
-use bk::menu::{CheckState, MenuItem};
+use bk::menu::{CheckState, MenuIcon, MenuItem};
 use bk::prelude::*;
 use bk::views::navigation::History;
 use bk::views::table::Visibility;
+use torin::prelude::Area;
 
+use crate::folder::Item;
 use crate::localize::tr;
 use crate::location::Location;
 use crate::menus::*;
@@ -19,6 +21,25 @@ const GROUP_MENU_WIDTH: f32 = 49.0;
 // Finder's Back/Forward capsule (docs/finder-window.md, toolbar item 1).
 const BACK_FORWARD_WIDTH: f32 = 75.0;
 
+// A history menu's rows: the offset `History::go` takes, after this prefix.
+const HISTORY: &str = "history:";
+/// Share ▸ Mail: Finder's entry through the Email portal (linux-integration.md §12).
+pub const SHARE_MAIL: &str = "share-mail";
+
+/// What the toolbar's menus read from the window.
+pub struct Chosen {
+    pub items: Vec<Item>,
+    /// Open With's apps for the selection.
+    pub open_with: Vec<MenuItem>,
+    /// New items and pastes go into the shown folder.
+    pub writable: bool,
+    pub pasteable: usize,
+    /// The shown folder's name, which Quick Look names while nothing is selected.
+    pub folder: String,
+    /// Where Edit Tags sits, which its popover points at.
+    pub tags_anchor: State<Area>,
+}
+
 // The slot that makes a group of `count` items `width` wide, separators included.
 fn slot_width(style: &ToolGroupStyle, width: f32, count: usize) -> f32 {
     let count = count as f32;
@@ -30,7 +51,7 @@ pub fn toolbar(
     title: String,
     mut history: State<History<Location>>,
     mode: ViewMode,
-    has_selection: bool,
+    chosen: Chosen,
     on_action: Callback<String, ()>,
     shown: bool,
     search: State<String>,
@@ -42,6 +63,16 @@ pub fn toolbar(
         return Titlebar::new().title(title);
     }
     let current = history.read().current().clone();
+    let has_selection = !chosen.items.is_empty();
+    let mut tags_anchor = chosen.tags_anchor;
+    let path_items = crate::bars::path_menu(&current);
+    let back_pages = history_menu(history.read().back_list().iter().rev(), -1);
+    let forward_pages = history_menu(history.read().forward_list().iter(), 1);
+    let go = move |id: String| {
+        if let Some(offset) = id.strip_prefix(HISTORY).and_then(|n| n.parse().ok()) {
+            history.write().go(offset);
+        }
+    };
     Titlebar::new()
         .title(title)
         .with_sidebar(true)
@@ -61,12 +92,14 @@ pub fn toolbar(
                     .child(
                         IconButton::new(Symbol::ChevronLeft, BACK.title())
                             .disabled(!history.read().can_go_back())
-                            .on_press(move |_| history.write().back()),
+                            .on_press(move |_| history.write().back())
+                            .menu(back_pages, go),
                     )
                     .child(
                         IconButton::new(Symbol::ChevronRight, FORWARD.title())
                             .disabled(!history.read().can_go_forward())
-                            .on_press(move |_| history.write().forward()),
+                            .on_press(move |_| history.write().forward())
+                            .menu(forward_pages, go),
                     ),
             )
             .id("back-forward")
@@ -125,18 +158,35 @@ pub fn toolbar(
         .toolbar(
             ToolbarItem::new(
                 ToolbarItemPlacement::PrimaryAction,
-                IconButton::new(Symbol::SquareAndArrowUp, tr!("share")).disabled(!has_selection),
+                MenuButton::system_image(
+                    tr!("share"),
+                    Symbol::SquareAndArrowUp,
+                    share_items(&chosen),
+                )
+                .on_activate(on_action.clone())
+                .disabled(!has_selection),
             )
             .id("share")
             .menu_form(
-                vec![MenuItem::action("share", tr!("share")).with_enabled(has_selection)],
+                vec![
+                    MenuItem::submenu(tr!("share"), share_items(&chosen))
+                        .with_enabled(has_selection),
+                ],
                 on_action.clone(),
             ),
         )
         .toolbar(
             ToolbarItem::new(
                 ToolbarItemPlacement::PrimaryAction,
-                IconButton::new(Symbol::Tag, tr!("toolbar-edit-tags")).disabled(!has_selection),
+                IconButton::new(Symbol::Tag, tr!("toolbar-edit-tags"))
+                    .disabled(!has_selection)
+                    .on_sized(move |event: Event<SizedEventData>| {
+                        tags_anchor.set_if_modified(event.area)
+                    })
+                    .on_press({
+                        let on_action = on_action.clone();
+                        move |_| on_action.call(EDIT_TAGS.id.to_string())
+                    }),
             )
             .id("edit-tags")
             .menu_form(
@@ -150,11 +200,19 @@ pub fn toolbar(
         .toolbar(
             ToolbarItem::new(
                 ToolbarItemPlacement::PrimaryAction,
-                action_menu(on_action.clone()),
+                MenuButton::system_image(
+                    tr!("action"),
+                    Symbol::Ellipsis,
+                    action_items(&chosen, mode, grouped),
+                )
+                .on_activate(on_action.clone()),
             )
             .id("action")
             .menu_form(
-                vec![MenuItem::submenu(tr!("action"), action_items())],
+                vec![MenuItem::submenu(
+                    tr!("action"),
+                    action_items(&chosen, mode, grouped),
+                )],
                 on_action.clone(),
             ),
         )
@@ -172,11 +230,12 @@ pub fn toolbar(
             has_selection,
             &on_action,
         ))
+        // Linux has no Connect to Server without GIO (linux-integration.md §11), as the Go menu's stays off.
         .toolbar(palette_item(
             CONNECT_TO_SERVER,
             Symbol::Display,
             tr!("toolbar-connect"),
-            true,
+            false,
             &on_action,
         ))
         .toolbar(palette_item(
@@ -190,6 +249,32 @@ pub fn toolbar(
             EJECT,
             Symbol::Eject,
             tr!("eject"),
+            true,
+            &on_action,
+        ))
+        .toolbar(
+            ToolbarItem::new(
+                ToolbarItemPlacement::PrimaryAction,
+                MenuButton::system_image(tr!("toolbar-path"), Symbol::Folder, path_items.clone())
+                    .menu_indicator(Visibility::Visible)
+                    .on_activate(move |path: String| {
+                        history.write().push(Location::Local(PathBuf::from(path)))
+                    }),
+            )
+            .id("path")
+            .label(tr!("toolbar-path"))
+            .shows_by_default(false)
+            .menu_form(
+                vec![MenuItem::submenu(tr!("toolbar-path"), path_items)],
+                Callback::new(move |path: String| {
+                    history.write().push(Location::Local(PathBuf::from(path)))
+                }),
+            ),
+        )
+        .toolbar(palette_item(
+            QUICK_LOOK,
+            Symbol::Eye,
+            tr!("quick-look"),
             true,
             &on_action,
         ))
@@ -331,19 +416,128 @@ fn group_menu(grouped: bool, on_action: Callback<String, ()>) -> MenuButton {
     .on_activate(on_action)
 }
 
-// Finder's Action menu (docs/finder-window.md, "Action menu"), without the Apple-only and tag rows.
-fn action_items() -> Vec<MenuItem> {
+// A Back or Forward menu: the pages `step` leads to, nearest first, as Finder lists the folders visited.
+fn history_menu<'a>(pages: impl Iterator<Item = &'a Location>, step: isize) -> Vec<MenuItem> {
+    pages
+        .zip(1..)
+        .map(|(page, distance)| {
+            let row =
+                MenuItem::action(format!("{HISTORY}{}", step * distance), page.display_name());
+            let icon = page
+                .as_local()
+                .and_then(|path| crate::icons::icon(path, 16.0));
+            row.with_icon(icon.map_or(MenuIcon::System(Symbol::Folder), MenuIcon::Image))
+        })
+        .collect()
+}
+
+// Finder's share menu (toolbar-buttons.md §4) without its Apple services: Mail through the Email portal, and Copy.
+fn share_items(chosen: &Chosen) -> Vec<MenuItem> {
+    let files = !chosen.items.is_empty() && chosen.items.iter().all(|item| !item.is_dir);
     vec![
-        NEW_FOLDER.item(true).with_shortcut(""),
+        MenuItem::action(SHARE_MAIL, tr!("share-mail"))
+            .with_enabled(files)
+            .with_icon(MenuIcon::System(Symbol::Envelope)),
         MenuItem::Separator,
-        GET_INFO.item(false).with_shortcut(""),
-        QUICK_LOOK.item(false).with_shortcut(""),
-        MenuItem::Separator,
-        USE_GROUPS.item(false).with_shortcut(""),
-        SHOW_VIEW_OPTIONS.item(false).with_shortcut(""),
+        COPY.item(true)
+            .with_shortcut("")
+            .with_icon(MenuIcon::System(Symbol::DocOnDoc)),
     ]
 }
 
-fn action_menu(on_action: Callback<String, ()>) -> MenuButton {
-    MenuButton::system_image(tr!("action"), Symbol::Ellipsis, action_items()).on_activate(on_action)
+// Finder's Action menu for the selection (toolbar-buttons.md §6), without Import from iPhone and Services.
+fn action_items(chosen: &Chosen, mode: ViewMode, grouped: bool) -> Vec<MenuItem> {
+    let (items, write) = (&chosen.items, chosen.writable);
+    let count = items.len();
+    let name = items
+        .first()
+        .map_or(chosen.folder.clone(), |item| item.display.clone());
+    let folder = matches!(&items[..], [item] if item.is_dir);
+    let mut menu = Vec::new();
+    if count > 1 {
+        let title = tr!("new-folder-with", count = count, name = name.as_str());
+        menu.push(labeled(NEW_FOLDER_WITH_SELECTION.item(write), title));
+    }
+    menu.push(NEW_FOLDER.item(write));
+    match () {
+        _ if items.is_empty() || folder => menu.extend([
+            OPEN_IN_NEW_TAB.item(true),
+            alternate(OPEN_IN_NEW_WINDOW, true),
+        ]),
+        _ => {
+            menu.push(OPEN.item(true));
+            if !chosen.open_with.is_empty() {
+                let apps = MenuItem::submenu(tr!("open-with"), chosen.open_with.clone());
+                menu.push(apps.with_id(OPEN_WITH));
+            }
+        }
+    }
+    if write && chosen.pasteable > 0 {
+        let pasteable = chosen.pasteable;
+        menu.extend([
+            labeled(PASTE.item(true), tr!("paste-items", count = pasteable)),
+            labeled(
+                alternate(PASTE_EXACTLY, true),
+                tr!("paste-items-exactly", count = pasteable),
+            ),
+        ]);
+    }
+    menu.push(MenuItem::Separator);
+    if count > 0 {
+        menu.extend([
+            MOVE_TO_TRASH
+                .item(write)
+                .with_icon(MenuIcon::System(Symbol::Trash)),
+            MenuItem::Separator,
+        ]);
+    }
+    menu.extend([GET_INFO.item(true), alternate(SHOW_INSPECTOR, true)]);
+    if count == 0 {
+        let quick_look = tr!("quick-look-item", name = name.as_str());
+        let pathname = tr!("copy-pathname", count = 1, name = name.as_str());
+        menu.extend([
+            labeled(QUICK_LOOK.item(true), quick_look),
+            labeled(alternate(COPY_PATHNAME, true), pathname),
+        ]);
+    } else {
+        let rename = match count {
+            1 => RENAME.item(write),
+            _ => labeled(RENAME.item(write), tr!("rename-items")),
+        };
+        let compress = tr!(
+            "compress-items",
+            count = if count == 1 { 1 } else { 0 },
+            name = name.as_str()
+        );
+        let pathname = tr!("copy-pathname", count = count, name = name.as_str());
+        menu.extend([
+            rename,
+            labeled(COMPRESS.item(write), compress),
+            DUPLICATE.item(write),
+            alternate(DUPLICATE_EXACTLY, write),
+            MAKE_ALIAS.item(write),
+            QUICK_LOOK.item(true),
+            COPY.item(true),
+            labeled(alternate(COPY_PATHNAME, true), pathname),
+            MenuItem::Separator,
+            tag_dots(write),
+            EDIT_TAGS
+                .item(write)
+                .with_icon(MenuIcon::System(Symbol::Tag)),
+        ]);
+        if folder {
+            menu.push(CUSTOMIZE_FOLDER.item(write));
+        }
+    }
+    menu.extend([
+        MenuItem::Separator,
+        // Finder's gallery shows no groups, so its Use Groups is off.
+        USE_GROUPS.item_with(mode != ViewMode::Gallery, CheckState::Checkbox(grouped)),
+        MenuItem::submenu(tr!("sort-by"), sort_items(false)),
+        SHOW_VIEW_OPTIONS.item(true),
+    ]);
+    if count > 0 {
+        menu.push(SHOW_PREVIEW_OPTIONS.item(false));
+    }
+    bare(menu)
 }

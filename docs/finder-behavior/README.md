@@ -23,6 +23,7 @@ The reader is an engineer who builds Fushi's views, file operations or window ch
 | [get-info.md](get-info.md) | Info window, Inspector and summary window |
 | [folder-customization.md](folder-customization.md) | Customize Folder popover, tag tints, folder symbols and emoji, custom icons, their storage and Linux equivalents |
 | [quick-look.md](quick-look.md) | Quick Look panel |
+| [toolbar-buttons.md](toolbar-buttons.md) | What each toolbar button opens and does: history menus, Share, Edit Tags, Action by selection, Search, palette items |
 | [status-bar.md](status-bar.md) | Status bar text formats and the icon-size slider |
 | [settings.md](settings.md) | Settings window: chrome, size per tab, layout of each tab, tab-switch animation |
 | [view-options.md](view-options.md) | View Options panel (⌘J): window, controls of each view and their frames |

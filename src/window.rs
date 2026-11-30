@@ -27,6 +27,7 @@ use torin::prelude::{Area, CursorPoint};
 use crate::batch_rename;
 use crate::clipboard;
 use crate::customize;
+use crate::edit_tags;
 use crate::folder::{self, Item};
 use crate::go_to;
 use crate::info::{self, Info, Inspector, Summary};
@@ -102,6 +103,8 @@ impl Component for FinderWindow {
         let pressed_at = use_hook(|| Rc::new(std::cell::Cell::new(CursorPoint::default())));
         let pressing = pressed_at.clone();
         let customizing = customize::use_customize_folder();
+        let editing_tags = edit_tags::use_edit_tags();
+        let tags_anchor = use_state(Area::default);
         let recent_tags = use_app_storage("recent_tags", Vec::<String>::new());
         let opened = self.0.clone();
         let start = use_hook(|| {
@@ -1023,6 +1026,32 @@ impl Component for FinderWindow {
                     let mut revision = files.revision;
                     *revision.write() += 1;
                 }
+                _ if id == EDIT_TAGS.id && !files.selected().is_empty() => {
+                    let prefs = preferences.peek();
+                    let color = |name: &String| {
+                        let entry = prefs.tags.iter().find(|tag| tag.name == *name);
+                        (name.clone(), entry.and_then(|tag| tag.color))
+                    };
+                    // The toolbar's button, else the last press: File ▸ Tags… and the overflow menu have no frame.
+                    let anchor = match *tags_anchor.peek() {
+                        area if area.width() > 0.0 => area,
+                        _ => {
+                            let at = pressed_at.get();
+                            Area::new((at.x as f32, at.y as f32).into(), (1.0, 1.0).into())
+                        }
+                    };
+                    let mut editing_tags = editing_tags;
+                    editing_tags.set(Some(edit_tags::Request {
+                        paths: files.selected(),
+                        favorites: prefs.favorite_tags.iter().map(color).collect(),
+                        all: prefs.tags.iter().map(|tag| color(&tag.name)).collect(),
+                        anchor,
+                    }));
+                }
+                _ if id == toolbar::SHARE_MAIL => {
+                    let paths = files.selected();
+                    spawn(async move { bk::portal::compose_email(paths).await });
+                }
                 _ if id == CUSTOMIZE_FOLDER.id => {
                     if let [folder] = &files.selected()[..] {
                         let at = pressed_at.get();
@@ -1860,7 +1889,14 @@ impl Component for FinderWindow {
                     },
                     history,
                     *mode.read(),
-                    has_selection,
+                    toolbar::Chosen {
+                        items: selected.clone(),
+                        open_with: open_with_items(&apps),
+                        writable: real_folder && !in_trash,
+                        pasteable,
+                        folder: platform::display_name(&current),
+                        tags_anchor,
+                    },
                     on_action,
                     *toolbar_shown.read(),
                     search,
@@ -3095,8 +3131,14 @@ impl Files {
 
     /// Opens each selected folder in a window of its own, or a tab of this one, as Open in New Window or Tab; files
     /// open in their app.
+    // Finder's Action menu opens the shown folder while nothing is selected.
     fn open_in_windows(self, open_window: &OpenWindowAction, tabbed: bool) {
-        for path in self.selected() {
+        let selected = self.selected();
+        let paths = match selected.is_empty() {
+            true => vec![self.current()],
+            false => selected,
+        };
+        for path in paths {
             match path.is_dir() {
                 true => open_folder(open_window, Location::Local(path), tabbed),
                 false => platform::open(&path),

@@ -721,7 +721,7 @@ fn hex(color: Rgba) -> String {
 }
 
 // An SVG, so lists that tint their icons keep the color: Finder's dot with its 1-point rim, or a ring without a color.
-fn tag_dot(color: Option<TagColor>, diameter: f32) -> Image {
+pub fn tag_dot(color: Option<TagColor>, diameter: f32) -> Image {
     let radius = (diameter - 1.0) / 2.0;
     match color {
         Some(color) => Image::data(

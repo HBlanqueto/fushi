@@ -130,6 +130,26 @@ pub fn toggle(paths: &[PathBuf], tag: &str) -> io::Result<()> {
         .try_for_each(|(path, tags)| set_tags(path, &tags))
 }
 
+/// The tags every one of `paths` carries, in the first one's order.
+pub fn common(paths: &[PathBuf]) -> Vec<String> {
+    let mut lists = paths.iter().map(|path| tags(path));
+    let first = lists.next().unwrap_or_default();
+    let rest: Vec<Vec<String>> = lists.collect();
+    first
+        .into_iter()
+        .filter(|tag| rest.iter().all(|other| other.contains(tag)))
+        .collect()
+}
+
+/// An item's `own` tags after a field shared by several items went from `before` to `chosen`.
+pub fn merged(own: &[String], before: &[String], chosen: &[String]) -> Vec<String> {
+    let kept = own
+        .iter()
+        .filter(|tag| chosen.contains(tag) || !before.contains(tag));
+    let added = chosen.iter().filter(|tag| !own.contains(tag));
+    kept.chain(added).cloned().collect()
+}
+
 /// Whether every one of `paths` has `tag`: its dot then removes it.
 pub fn all_have(paths: &[PathBuf], tag: &str) -> bool {
     !paths.is_empty()
@@ -230,6 +250,14 @@ pub fn set_comment(path: &Path, comment: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merged_keeps_an_items_own_tags_and_follows_the_shared_field() {
+        let names = |list: &[&str]| list.iter().map(|tag| tag.to_string()).collect::<Vec<_>>();
+        let own = names(&["Rojo", "Trabajo", "Azul"]);
+        let merged = merged(&own, &names(&["Rojo"]), &names(&["Verde"]));
+        assert_eq!(merged, names(&["Trabajo", "Azul", "Verde"]));
+    }
 
     #[test]
     fn parse_trims_and_drops_empty_and_repeated_tags() {

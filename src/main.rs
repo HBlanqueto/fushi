@@ -2,6 +2,7 @@ mod bars;
 mod batch_rename;
 mod clipboard;
 mod customize;
+mod edit_tags;
 mod folder;
 mod folder_style;
 mod format;
