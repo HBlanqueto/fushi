@@ -50,7 +50,8 @@ pub use sys::{
     has_custom_icon, hidden_flag, icon, icon_revision, icon_theme_dirs, is_package, kind,
     last_opened, named_icon, open, open_with, open_with_apps, open_with_other, places, recents,
     rename_new, search, serve_file_manager, set_attribute, set_custom_icon, set_default_app,
-    set_folder_adornment, set_folder_icon_name, thumbnail, trash, utilities, watch, watch_volumes,
+    set_folder_adornment, set_folder_icon_name, show_character_picker, thumbnail, trash, utilities,
+    watch, watch_volumes,
 };
 
 /// An app that opens a file. `path` is its desktop entry (Linux) or bundle (macOS): `icon(&app.path, size)` draws it.

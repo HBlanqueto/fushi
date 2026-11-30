@@ -24,6 +24,8 @@ const GRID_HEIGHT: f32 = 426.0;
 const BUTTON_WIDTH: f32 = 147.0;
 const MORE: f32 = 28.0;
 const MORE_PLUS: f32 = 20.0;
+// Between a chosen emoji and «Emojis» on Finder's button (capture 03).
+const EMOJI_GAP: f32 = 9.0;
 // The «+» menu's ids: a tag's name after this prefix, else an action the window performs.
 const TAG: &str = "tag:";
 /// The «+» menu's «Editar todas las etiquetas…», which opens Settings ▸ Tags.
@@ -92,7 +94,7 @@ impl Component for CustomizeFolder {
         });
         let chosen = use_state(|| figure_index(recorded.peek().as_ref()));
         // A choice that waits for AL15: the folder's own image goes first.
-        let mut waiting = use_state(|| None::<Adornment>);
+        let waiting = use_state(|| None::<Adornment>);
         let alert_shown = use_state(|| false);
 
         let apply = {
@@ -105,24 +107,42 @@ impl Component for CustomizeFolder {
                 }
             }
         };
-        use_side_effect({
+        let choose = {
             let apply = apply.clone();
             let folder = folder.clone();
+            move |adornment: Option<Adornment>| match platform::has_custom_icon(&folder) {
+                true => {
+                    let (mut waiting, mut alert_shown) = (waiting, alert_shown);
+                    waiting.set(adornment);
+                    alert_shown.set(true);
+                }
+                false => apply(adornment),
+            }
+        };
+        use_side_effect({
+            let choose = choose.clone();
             move || {
                 let figure =
                     (*chosen.read()).map(|index| Adornment::Figure(FIGURES[index].0.to_owned()));
-                if figure.is_none() || figure == *recorded.peek() {
-                    return;
-                }
-                match platform::has_custom_icon(&folder) {
-                    true => {
-                        waiting.set(figure);
-                        let mut alert_shown = alert_shown;
-                        alert_shown.set(true);
-                    }
-                    false => apply(figure),
+                if figure.is_some() && figure != *recorded.peek() {
+                    choose(figure);
                 }
             }
+        });
+        // «Emojis» shows a focused field that the system's picker types into, else the user (folder-customization.md
+        // §6); an emoji there replaces the figure.
+        let mut typing_emoji = use_state(|| false);
+        let typed = use_state(String::new);
+        use_side_effect(move || {
+            let Some(emoji @ Adornment::Emoji(_)) = Adornment::parse(typed.read().as_bytes())
+            else {
+                return;
+            };
+            let (mut typed, mut chosen) = (typed, chosen);
+            typed.set(String::new());
+            typing_emoji.set(false);
+            chosen.set(None);
+            choose(Some(emoji));
         });
 
         let applied: Vec<TagColor> = folder_tags
@@ -237,6 +257,10 @@ impl Component for CustomizeFolder {
                 apply(None);
             }
         };
+        let pick_emoji = move |_| {
+            typing_emoji.set(true);
+            platform::show_character_picker();
+        };
         let preview = match icons::icon(&folder, PREVIEW) {
             Some(bytes) => Image::data(bytes),
             None => Image::system(Symbol::Folder),
@@ -278,12 +302,29 @@ impl Component for CustomizeFolder {
                             .disabled(recorded.read().is_none())
                             .on_press(clear),
                     )
-                    // Linux has no system emoji picker to call (folder-customization.md §6).
-                    .child(
-                        Button::new(tr!("folder-emojis"))
+                    .child(match (*typing_emoji.read(), recorded.read().clone()) {
+                        (true, _) => TextField::new(typed, tr!("folder-emojis"))
                             .width(Size::px(BUTTON_WIDTH))
-                            .disabled(true),
-                    ),
+                            .auto_focus(true)
+                            .into_element(),
+                        (false, Some(Adornment::Emoji(emoji))) => Button::new(tr!("folder-emojis"))
+                            .label(move || {
+                                rect()
+                                    .direction(Direction::Horizontal)
+                                    .spacing(EMOJI_GAP)
+                                    .child(Text::new(emoji.clone()))
+                                    .child(Text::new(tr!("folder-emojis")))
+                            })
+                            .width(Size::px(BUTTON_WIDTH))
+                            .on_press(pick_emoji)
+                            .into_element(),
+                        (false, _) => {
+                            Button::system_image(tr!("folder-emojis"), Symbol::FaceSmiling)
+                                .width(Size::px(BUTTON_WIDTH))
+                                .on_press(pick_emoji)
+                                .into_element()
+                        }
+                    }),
             )
             .alert(alert_shown, move || {
                 let (apply, folder) = (apply.clone(), folder.clone());

@@ -375,7 +375,7 @@ Where it fails or falls short:
 - `Palette` and `replacements` move from the portal into `ctdesign`, with the hit-count test. The portal and Fushi share them.
 - Nothing new in `Image`. `Image::data` with SVG bytes and `rasterize_svg` already draw the result. An earlier draft of this document proposed a shading-preserving tint on `Image`; the palette does that job instead.
 - An emoji over an image is an `overlay` of text (`layout/layers.rs`). It is not yet checked on Wayland.
-- Later, an emoji picker control. It needs the Unicode emoji list and CLDR names for search, which is a question for the dependency rule.
+- No emoji picker control in BK: Fushi calls the system's picker through the `platform` pair, as Finder does, and a picker of its own (the Unicode emoji list and CLDR names) is the owner's decision.
 
 **Fushi:**
 
@@ -412,7 +412,7 @@ pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> std::io::Result<()>;
 | Part | On Linux | Why |
 |---|---|---|
 | Finder symbols with no theme figure | left out of the grid until the theme adds them | No Apple art; the theme draws the figures. |
-| «Emojis» button | shown disabled until BK has a picker | Linux has no system emoji picker to call. |
+| «Emojis» picker | the button leaves a focused field to type or paste an emoji into | Malaysia ships no picker Fushi can call without a new dependency; IBus types emoji in that field with its own shortcut. |
 | «Color de carpetas» | not Fushi's | The desktop's `appearance.icon_color` is the counterpart, owned by Malaysia's System Settings and portal. |
 | Image icon on a file | «Pegar» disabled when GVfs is missing | GVfs is its only Linux store; KDE has none. |
 | Syncing `#S` through iCloud | omitted | An Apple service. |
@@ -434,7 +434,7 @@ Verified on macOS 27.2 with the theme at `af948bbfa` under `$XDG_DATA_DIRS`, in 
 
 - The popover points at the last press in the window, near the item, not at its icon: BK's collection views do not report an item's frame yet.
 - The toolbar's Action menu has no tag row in Fushi yet, so it has no «Personalizar carpeta…».
-- The emoji picker and Undo («Deshacer pegado») are not built. The «+» menu checks an applied tag, which Finder's was not measured for, and its «Editar etiquetas…» opens Fushi's Edit Tags, which did not open in the lab at 74f1f32.
+- «Emojis» shows a focused field in its place, with Finder's `face.smiling`, then the chosen emoji, on the button; on macOS it also opens the Character Viewer (`platform::show_character_picker`), not in a popover of its own as Finder's. Undo («Deshacer pegado») is not built. The «+» menu checks an applied tag, which Finder's was not measured for, and its «Editar etiquetas…» opens Fushi's Edit Tags, which did not open in the lab at 74f1f32.
 - A screen reader says a figure's theme name (`folder-music`), not a translated name.
 - Records another app writes show the next time Fushi lists the folder: an item whose status-change time moved draws again (`icons::listed`). Linux lists again at once, as inotify reports attribute changes; macOS's kqueue watch does not, so there the icon changes on the next visit.
 - Fushi's sidebar draws symbols, as Finder's does; how Finder's sidebar shows a customized folder was not measured.

@@ -58,10 +58,36 @@ pub fn icon(path: &Path, size: u32) -> Option<Vec<u8>> {
     {
         return Some(png);
     }
-    square_png(
-        &NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path.to_str()?)),
-        size,
-    )
+    let icon = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path.to_str()?));
+    square_png(&artwork(icon, f64::from(size) / scale, size), size)
+}
+
+// The icon's smallest artwork at least `points` and `pixels` big, as Finder draws a 64 pt icon from the 128 pt
+// artwork where AppKit would pick the 32 pt @2x one, which the generic app icon draws differently (sweep R7).
+fn artwork(icon: Retained<NSImage>, points: f64, pixels: u32) -> Retained<NSImage> {
+    let chosen = icon
+        .representations()
+        .iter()
+        .filter(|rep| rep.size().width >= points && rep.pixelsWide() >= pixels as isize)
+        .min_by(|a, b| {
+            (a.size().width, a.pixelsWide())
+                .partial_cmp(&(b.size().width, b.pixelsWide()))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    let Some(rep) = chosen else {
+        return icon;
+    };
+    let image = NSImage::initWithSize(NSImage::alloc(), rep.size());
+    image.addRepresentation(&rep);
+    image
+}
+
+/// Opens the system's Character Viewer, which types into the focused field, as Finder's «Emojis» does.
+pub fn show_character_picker() {
+    if let Some(main_thread) = objc2::MainThreadMarker::new() {
+        objc2_app_kit::NSApplication::sharedApplication(main_thread)
+            .orderFrontCharacterPalette(None);
+    }
 }
 
 // shortcut: the QLThumbnailMinimumDimension of macOS 27.2's own QuickLook extensions

@@ -649,6 +649,10 @@ pub fn has_custom_icon(path: &Path) -> bool {
 /// Linux keeps a file's image only in GVfs, which KDE lacks: only folders take one.
 pub const FILE_ICONS: bool = false;
 
+/// Malaysia ships no emoji picker Fushi can call, so «Emojis» leaves its field focused to type or paste into, where
+/// IBus types emoji with its own shortcut.
+pub fn show_character_picker() {}
+
 /// Gives a folder a PNG of its own, named in `.directory` and GVfs (folder-customization.md §5); None removes it.
 pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> io::Result<()> {
     if !path.is_dir() {
