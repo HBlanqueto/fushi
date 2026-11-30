@@ -31,9 +31,9 @@ use crate::menus::{
     COPY_PATHNAME, CUSTOMIZE_FOLDER, DELETE_IMMEDIATELY, DUPLICATE, DUPLICATE_EXACTLY, EDIT_TAGS,
     EMPTY_TRASH, GET_INFO, MAKE_ALIAS, MOVE_TO_TRASH, NEW_FOLDER, NEW_FOLDER_WITH_SELECTION, OPEN,
     OPEN_IN_NEW_TAB, OPEN_IN_NEW_WINDOW, OPEN_WITH, PASTE_EXACTLY, QUICK_LOOK, RENAME,
-    SHOW_INSPECTOR, SHOW_ORIGINAL, SHOW_PACKAGE_CONTENTS, SHOW_VIEW_OPTIONS, SLIDESHOW,
-    SNAP_TO_GRID, SORT_BY_CREATED, SORT_BY_KIND, SORT_BY_MODIFIED, SORT_BY_NAME, SORT_BY_NONE,
-    SORT_BY_SIZE, SORT_BY_TAGS, USE_GROUPS, alternate, bare, labeled, sort_items, tag_dots,
+    SHOW_INSPECTOR, SHOW_ORIGINAL, SHOW_PACKAGE_CONTENTS, SLIDESHOW, SNAP_TO_GRID, SORT_BY_CREATED,
+    SORT_BY_KIND, SORT_BY_MODIFIED, SORT_BY_NAME, SORT_BY_NONE, SORT_BY_SIZE, SORT_BY_TAGS,
+    USE_GROUPS, alternate, bare, labeled, sort_items, tag_dots, view_options_item,
 };
 use crate::ops::Rename;
 use crate::{format, icons, info, platform, tags};
@@ -965,7 +965,7 @@ fn background_menu(
             MenuItem::submenu(tr!("clean-up-by"), orders).with_enabled(free),
         ]);
     }
-    menu.push(SHOW_VIEW_OPTIONS.item(true));
+    menu.push(view_options_item());
     bare(menu)
 }
 

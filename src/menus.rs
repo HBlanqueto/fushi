@@ -206,6 +206,15 @@ pub fn labeled(mut item: MenuItem, title: impl Into<Cow<'static, str>>) -> MenuI
     item
 }
 
+/// View Options' item of the Action and context menus, titled Hide while the panel is open, as Finder's.
+pub fn view_options_item() -> MenuItem {
+    let title = match crate::panels::is_open(crate::view_options::ID) {
+        true => tr!("hide-view-options"),
+        false => tr!("show-view-options"),
+    };
+    labeled(SHOW_VIEW_OPTIONS.item(true), title)
+}
+
 /// View ▸ Sort By: None and Snap to Grid only in icon view, as Finder's (docs/finder-behavior/context-menus.md).
 pub fn sort_items(icons: bool) -> Vec<MenuItem> {
     let mut items = match icons {

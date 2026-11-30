@@ -540,7 +540,7 @@ fn action_items(chosen: &Chosen, mode: ViewMode, grouped: bool) -> Vec<MenuItem>
         // Finder's gallery shows no groups, so its Use Groups is off.
         USE_GROUPS.item_with(mode != ViewMode::Gallery, CheckState::Checkbox(grouped)),
         MenuItem::submenu(tr!("sort-by"), sort_items(false)),
-        SHOW_VIEW_OPTIONS.item(true),
+        view_options_item(),
     ]);
     if count > 0 {
         menu.push(SHOW_PREVIEW_OPTIONS.item(false));
