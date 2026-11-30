@@ -976,11 +976,12 @@ impl Component for TagsPane {
             };
         // Finder's small momentary segmented control: + always, − with a tag selected.
         let add_remove = HStack::new()
+            .spacing(0.0)
             .width(Size::px(48.0))
             .height(Size::px(24.0))
             .cross_align(Alignment::Center)
             .corner_radius(6.0)
-            .background_style(ShapeStyle::Role(Role::SystemFill))
+            .background_style(ShapeStyle::Role(Role::ControlBackground))
             .child(segment(
                 Symbol::Plus,
                 tr!("tag-add"),
@@ -1042,7 +1043,8 @@ impl Component for TagsPane {
             .height(Size::px(70.0))
             .padding(Gaps::new_all(1.0))
             .corner_radius(6.0)
-            .background_style(ShapeStyle::Role(Role::Separator))
+            // Finder's box rim reads white at a quarter over the window, as the tertiary label.
+            .background_style(ShapeStyle::Role(Role::TertiaryLabel))
             .on_sized(move |event: Event<SizedEventData>| {
                 let mut known = *areas.peek();
                 known.favorites = event.area;
@@ -1052,13 +1054,14 @@ impl Component for TagsPane {
                 VStack::new()
                     .width(Size::fill())
                     .height(Size::fill())
-                    .padding(Gaps::new(4.0, 0.0, 0.0, 0.0))
+                    .padding(Gaps::new(5.0, 0.0, 0.0, 0.0))
                     .spacing(0.0)
+                    .main_align(Alignment::Start)
                     .cross_align(Alignment::Start)
                     .corner_radius(5.0)
                     .background_style(ShapeStyle::Role(Role::WindowBackground))
-                    .child(row(23.0, 20.0, secondary(tr!("edit-tags"), BODY)))
-                    .child(rect().height(Size::px(19.0)).child(dots))
+                    .child(row(21.0, 20.0, secondary(tr!("edit-tags"), BODY)))
+                    .child(rect().height(Size::px(21.0)).child(dots))
                     .child(
                         rect()
                             .width(Size::fill())
@@ -1072,7 +1075,8 @@ impl Component for TagsPane {
             .padding(Gaps::new(0.0, 16.0, 0.0, 7.0))
             .cross_align(Alignment::Center)
             .corner_radius(12.0)
-            .background_style(ShapeStyle::Role(Role::SystemFill))
+            // Finder's card reads white at 3 % over the window; the faintest fill the kit has.
+            .background_style(ShapeStyle::Role(Role::ControlBackgroundDisabled))
             .child(
                 rect()
                     .width(Size::flex(1.0))
@@ -1170,10 +1174,10 @@ impl Component for TagsPane {
                 }
             })
             .child(row(18.0, 27.0, heading(tr!("show-tags-in-sidebar"))))
-            .child(row(259.0, 20.0, table))
+            .child(row(260.0, 20.0, table))
             .child(row(34.0, 20.0, add_remove))
             .child(row(
-                50.0,
+                49.0,
                 27.0,
                 Text::new(tr!("favorite-tags-hint"))
                     .font(SUBHEADLINE)
