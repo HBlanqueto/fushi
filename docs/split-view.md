@@ -65,8 +65,9 @@ moves or copies them as a drop on any folder does.
 
 ## Limits
 
-- The divider drags between 20 % and 80 % (`split::clamped`). A double click
-  does not centre it yet.
+- The divider drags between 20 % and 80 % (`split::clamped`); a double click
+  centres it, and it takes the accent while the pointer is over it or drags
+  it (BarrierKit's `SplitPanes`).
 - A click in the pane that is not active only activates it; the next click
   acts.
 - The pane that is not active lists local folders only. Recents or a tag
