@@ -41,6 +41,7 @@ use crate::quick_look;
 use crate::settings::Preferences;
 use crate::split::{self, Focus, PaneId, Split};
 use crate::tags;
+use crate::view_options::{self, ViewOptions};
 use crate::views::ViewMode;
 use crate::{ID, bars, icons, panels, platform, sidebar, toolbar, views};
 
@@ -419,15 +420,18 @@ impl Component for FinderWindow {
             let mut snaps_to_grid = snaps_to_grid;
             snaps_to_grid.set_if_modified(view.snaps_to_grid);
         });
-        let view_changed = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
-        use_side_effect(move || {
-            let view = views::FolderView::new(
+        let live_view = move || {
+            views::FolderView::new(
                 *mode.read(),
                 (*sort_order.read(), *arrangement.read()),
                 *icon_size.read(),
                 *grouped.read(),
                 *snaps_to_grid.read(),
-            );
+            )
+        };
+        let view_changed = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
+        use_side_effect(move || {
+            let view = live_view();
             if !view_changed.replace(true) {
                 return;
             }
@@ -439,6 +443,45 @@ impl Component for FinderWindow {
                 let mut folder_views = folder_views;
                 folder_views.write().insert(folder, view);
             }
+        });
+        // View ▸ Show View Options: the panel shows this window's view while it is active, and changes it.
+        let asked = view_options::use_front(move || view_options::Shown {
+            folder: history.read().current().display_name(),
+            view: live_view(),
+            own: folder_views.read().contains_key(history.read().current()),
+        });
+        let applied = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(0u64)));
+        use_side_effect(move || {
+            let (number, Some(change)) = *asked.read() else {
+                return;
+            };
+            if applied.replace(number) == number {
+                return;
+            }
+            let folder = history.peek().current().clone();
+            let mut folder_views = folder_views;
+            let view = match change {
+                view_options::Change::View(view) => view,
+                view_options::Change::Own(true) => {
+                    let view = live_view();
+                    folder_views.write().insert(folder, view);
+                    return;
+                }
+                view_options::Change::Own(false) => {
+                    folder_views.write().remove(&folder);
+                    let pane = split_view.peek().shown.then_some(focus.peek().active);
+                    preferences.peek().default_view(pane)
+                }
+            };
+            let (mut mode, mut sort_order, mut arrangement) = (mode, sort_order, arrangement);
+            let (mut icon_size, mut grouped, mut snaps_to_grid) =
+                (icon_size, grouped, snaps_to_grid);
+            mode.set_if_modified(view.mode);
+            sort_order.set_if_modified(view.sort_order());
+            arrangement.set_if_modified(view.arrangement());
+            icon_size.set_if_modified(view.icon_size);
+            grouped.set_if_modified(view.grouped);
+            snaps_to_grid.set_if_modified(view.snaps_to_grid);
         });
         use_side_effect({
             let mut shown = None::<Location>;
@@ -1040,6 +1083,10 @@ impl Component for FinderWindow {
                     true => dismiss.dismiss_id(info::INSPECTOR_ID),
                     false => open_window.open_value(Inspector),
                 },
+                _ if id == SHOW_VIEW_OPTIONS.id => match panels::is_open(view_options::ID) {
+                    true => dismiss.dismiss_id(view_options::ID),
+                    false => open_window.open_value(ViewOptions),
+                },
                 _ if id == GO_TO_FOLDER.id => {
                     let (mut text, mut row, mut shown) = (go_to_text, go_to_row, go_to_shown);
                     text.set(String::new());
@@ -1258,6 +1305,14 @@ impl Component for FinderWindow {
             match panels_open.read().contains(info::INSPECTOR_ID) {
                 true => tr!("hide-inspector"),
                 false => tr!("show-inspector"),
+            },
+        );
+        use_menu_enabled(SHOW_VIEW_OPTIONS.id, true);
+        use_menu_label(
+            SHOW_VIEW_OPTIONS.id,
+            match panels_open.read().contains(view_options::ID) {
+                true => tr!("hide-view-options"),
+                false => tr!("show-view-options"),
             },
         );
         use_menu_enabled(SHOW_PROGRESS_WINDOW.id, true);

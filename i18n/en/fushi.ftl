@@ -595,6 +595,33 @@ reset-button = Reset
 use-pane-views = Use a different view in each pane
 left-pane-view = Left pane:
 right-pane-view = Right pane:
+# View Options panel, ⌘J (Finder ViewOptionsWindow.strings; LocalizableMerged VO1, VO14–VO21, VO26, N36).
+view-options = View Options
+hide-view-options = Hide View Options
+always-open-in = { $view ->
+    [list] Always open in list view
+    [columns] Always open in column view
+    [gallery] Always open in gallery view
+   *[icons] Always open in icon view
+}
+browse-in = { $view ->
+    [list] Browse in list view
+    [columns] Browse in column view
+    [gallery] Browse in gallery view
+   *[icons] Browse in icon view
+}
+group-by-label = Group By:
+background = Background:
+background-default = Default
+background-color = Color
+background-picture = Picture
+version = Version
+comments = Comments
+resize-columns-to-fit = Resize columns to fit filenames
+thumbnail-small = small thumbnail size
+thumbnail-medium = medium thumbnail size
+thumbnail-large = large thumbnail size
+use-as-defaults = Use as Defaults
 # Rename that changes an extension (Finder RN12, RN14, RN8; RN13 hint; buttons RN19, RN20, RN30, RN21, RN22).
 extension-change-question = Are you sure you want to change the extension from “{ $old }” to “{ $new }”?
 extension-remove-question = Are you sure you want to remove the extension “{ $extension }”?

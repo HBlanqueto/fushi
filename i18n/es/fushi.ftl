@@ -560,12 +560,12 @@ sort-by-label = Ordenar por:
 view-options-for = Vista que se ajusta
 icon-size-label = Tamaño de íconos:
 icon-size-value = { $size } × { $size }
-grid-spacing = Espaciado de cuadrícula:
+grid-spacing = Espaciado de la cuadrícula:
 text-size = Tamaño del texto:
 label-position = Posición de la etiqueta:
 label-bottom = Abajo
 label-right = Derecha
-show-item-info = Mostrar información del elemento
+show-item-info = Mostrar información
 show-icon-preview = Mostrar ícono de vista previa
 icon-size-small = Pequeño
 icon-size-large = Grande
@@ -574,7 +574,7 @@ use-relative-dates = Usar fechas relativas
 calculate-all-sizes = Calcular todos los tamaños
 show-icons = Mostrar íconos
 show-preview-column = Mostrar columna de vista previa
-thumbnail-size = Tamaño de miniaturas:
+thumbnail-size = Tamaño de miniatura:
 show-filename = Mostrar nombre de archivo
 own-views = { $count ->
     [0] Ninguna carpeta tiene ajustes propios: todas usan estos valores.
@@ -590,6 +590,33 @@ reset-button = Restablecer
 use-pane-views = Usar una vista distinta en cada panel
 left-pane-view = Panel izquierdo:
 right-pane-view = Panel derecho:
+# Panel de opciones de visualización, ⌘J (Finder ViewOptionsWindow.strings; LocalizableMerged VO1, VO14–VO21, VO26, N36).
+view-options = Opciones de visualización
+hide-view-options = Ocultar opciones de visualización
+always-open-in = { $view ->
+    [list] Abrir siempre en visualización como lista
+    [columns] Abrir siempre en visualización como columnas
+    [gallery] Abrir siempre en visualización como galería
+   *[icons] Abrir siempre en visualización como íconos
+}
+browse-in = { $view ->
+    [list] Explorar con visualización como lista
+    [columns] Explorar con visualización como columnas
+    [gallery] Explorar con visualización como galería
+   *[icons] Explorar con visualización como íconos
+}
+group-by-label = Agrupar por:
+background = Fondo:
+background-default = Predeterminado
+background-color = Color
+background-picture = Imagen
+version = Versión
+comments = Comentarios
+resize-columns-to-fit = Ajustar tamaño de columnas al nombre de los archivos
+thumbnail-small = tamaño de miniatura pequeño
+thumbnail-medium = tamaño de miniatura mediano
+thumbnail-large = tamaño de miniatura grande
+use-as-defaults = Usar como predeterminado
 # Rename that changes an extension (Finder RN12, RN14, RN8; RN13 hint; buttons RN19, RN20, RN30, RN21, RN22).
 extension-change-question = ¿Quieres cambiar la extensión “{ $old }” por “{ $new }”?
 extension-remove-question = ¿Quieres eliminar la extensión “{ $extension }”?

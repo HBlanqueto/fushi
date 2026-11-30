@@ -23,6 +23,7 @@ mod sidebar;
 mod split;
 mod tags;
 mod toolbar;
+mod view_options;
 mod views;
 mod window;
 mod zip;
@@ -116,6 +117,18 @@ fn main() -> Result<(), RunError> {
                 |_: progress::Progress| progress::ProgressWindow,
             )
             .options(|window| window.size((420, 240))),
+        )
+        .scene(
+            WindowGroup::for_value(
+                view_options::ID,
+                localize::tr!("view-options"),
+                |_: view_options::ViewOptions| view_options::ViewOptionsPanel,
+            )
+            .options(|window| {
+                window
+                    .size((286, 607))
+                    .window_resizability(WindowResizability::ContentSize)
+            }),
         )
         .scene(
             WindowGroup::for_value(

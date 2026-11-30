@@ -1,0 +1,714 @@
+//! View ▸ Show View Options (⌘J): Finder's View Options panel (docs/finder-behavior/view-options.md). One panel
+//! follows the browser window that was active last; each control Fushi's views do not draw yet is disabled.
+
+use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use bk::app::{Publisher, use_defaults, use_dismiss_window, use_menu_action, use_published};
+use bk::choices::RadioGroup;
+use bk::main_menu::{use_menu_enabled, use_menu_label};
+use bk::platform::WindowControls;
+use bk::prelude::*;
+use bk::views::table::SortOrder;
+use torin::prelude::Position;
+
+use crate::ID as APP;
+use crate::bars::ICON_SIZES;
+use crate::localize::tr;
+use crate::menus::{SHOW_VIEW_OPTIONS, SORT_BY_NONE};
+use crate::panels;
+use crate::settings::Preferences;
+use crate::views::{self, FolderView, ViewMode};
+
+pub const ID: &str = "view-options";
+
+/// The value of the panel's scene.
+#[derive(Clone, PartialEq)]
+pub struct ViewOptions;
+
+/// What the active window shows the panel: its folder's name (the panel's title), view, and whether the folder keeps
+/// a view of its own.
+#[derive(Clone, PartialEq)]
+pub struct Shown {
+    pub folder: String,
+    pub view: FolderView,
+    pub own: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Change {
+    View(FolderView),
+    Own(bool),
+}
+
+/// The last change the panel asked, numbered so that the same change asked twice reaches the window twice.
+pub type Asked = (u64, Option<Change>);
+
+type Front = Rc<RefCell<Option<Publisher<Asked>>>>;
+
+thread_local! {
+    static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
+    static PANEL: RefCell<Option<Publisher<Option<Shown>>>> = const { RefCell::new(None) };
+    static FRONT: RefCell<Option<Front>> = const { RefCell::new(None) };
+    static ASKED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The browser window's half: from the moment the window is active until another is, the panel shows what `shown`
+/// returns and asks this window for its changes.
+pub fn use_front(shown: impl Fn() -> Shown + 'static) -> State<Asked> {
+    let front: Front = use_hook(|| Rc::new(RefCell::new(None)));
+    let asked = use_published((0, None), {
+        let front = front.clone();
+        move |publisher| *front.borrow_mut() = Some(publisher)
+    });
+    let status = WindowControls::get().status;
+    let mine = front.clone();
+    // The panel keeps following this window while the panel itself holds the keyboard.
+    use_side_effect(move || {
+        let activated = status.read().activated;
+        let followed = FRONT.with(|current| {
+            let mut current = current.borrow_mut();
+            if activated {
+                *current = Some(mine.clone());
+            }
+            current.as_ref().is_some_and(|it| Rc::ptr_eq(it, &mine))
+        });
+        if followed {
+            let shown = shown();
+            SHOWN.with(|current| *current.borrow_mut() = Some(shown.clone()));
+            PANEL.with(|panel| {
+                if let Some(panel) = panel.borrow().as_ref() {
+                    panel.send(Some(shown));
+                }
+            });
+        }
+    });
+    use_drop(move || {
+        FRONT.with(|current| {
+            let mut current = current.borrow_mut();
+            if current.as_ref().is_some_and(|it| Rc::ptr_eq(it, &front)) {
+                *current = None;
+            }
+        })
+    });
+    asked
+}
+
+fn ask(change: Change) {
+    let number = ASKED.with(|asked| {
+        asked.set(asked.get() + 1);
+        asked.get()
+    });
+    FRONT.with(|front| {
+        if let Some(front) = front.borrow().as_ref()
+            && let Some(publisher) = front.borrow().as_ref()
+        {
+            publisher.send((number, Some(change)));
+        }
+    });
+}
+
+/// The defaults after «Usar como predeterminado» in `view`: that view's options, the default mode unchanged.
+fn adopted(defaults: FolderView, view: FolderView) -> FolderView {
+    let icons = view.mode == ViewMode::Icons;
+    FolderView::new(
+        defaults.mode,
+        match icons {
+            true => (defaults.sort_order(), view.arrangement()),
+            false => (view.sort_order(), defaults.arrangement()),
+        },
+        if icons {
+            view.icon_size
+        } else {
+            defaults.icon_size
+        },
+        view.grouped,
+        if icons {
+            view.snaps_to_grid
+        } else {
+            defaults.snaps_to_grid
+        },
+    )
+}
+
+fn with_sorts(
+    view: FolderView,
+    sort: Option<SortOrder>,
+    arrangement: Option<SortOrder>,
+) -> FolderView {
+    FolderView::new(
+        view.mode,
+        (sort, arrangement),
+        view.icon_size,
+        view.grouped,
+        view.snaps_to_grid,
+    )
+}
+
+fn sort_index(order: Option<SortOrder>) -> Option<usize> {
+    let column = order?.column;
+    views::SORT_MENU
+        .iter()
+        .position(|(_, item)| item.column == column)
+}
+
+/// A control's value: it follows the active window, and each change made here is asked of that window.
+fn use_mirror<T: Clone + PartialEq + Default + 'static>(
+    shown: State<Option<Shown>>,
+    read: fn(&Shown) -> T,
+    change: fn(&Shown, T) -> Change,
+) -> State<T> {
+    let value = use_state(|| shown.peek().as_ref().map(read).unwrap_or_default());
+    use_side_effect(move || {
+        if let Some(shown) = &*shown.read() {
+            let mut value = value;
+            value.set_if_modified(read(shown));
+        }
+    });
+    use_side_effect(move || {
+        let wanted = value.read().clone();
+        if let Some(shown) = &*shown.peek()
+            && read(shown) != wanted
+        {
+            ask(change(shown, wanted));
+        }
+    });
+    value
+}
+
+const MARGIN: f32 = 19.0;
+const POPUP_WIDTH: f32 = 173.0;
+const TEXT_SIZES: [&str; 7] = ["10", "11", "12", "13", "14", "15", "16"];
+
+fn at(x: f32, y: f32, child: impl IntoElement) -> Rect {
+    rect()
+        .position(Position::new_absolute().left(x).top(y))
+        .child(child)
+}
+
+fn line(y: f32, width: f32) -> Rect {
+    at(0.0, y, rect().width(Size::px(width)).child(Divider::new()))
+}
+
+fn label(text: &'static str, enabled: bool) -> Rect {
+    rect()
+        .opacity(if enabled {
+            1.0
+        } else {
+            CheckboxStyle::tengen().disabled_opacity
+        })
+        .child(Text::new(text).font(SUBHEADLINE))
+}
+
+fn check(text: impl Into<Cow<'static, str>>, checked: State<bool>) -> Checkbox {
+    Checkbox::new(text, checked).size(ControlSize::Small)
+}
+
+/// A Finder option the view does not draw yet: disabled, in Finder's default state, storing nothing.
+fn unbacked(text: impl Into<Cow<'static, str>>, checked: bool) -> Checkbox {
+    check(text, use_state(|| checked)).disabled(true)
+}
+
+fn popup(text: &'static str, selection: State<usize>, width: f32) -> PopUpButton {
+    PopUpButton::new(text, selection)
+        .size(ControlSize::Small)
+        .width(Size::px(width))
+}
+
+fn text_size(selected: usize) -> PopUpButton {
+    TEXT_SIZES
+        .iter()
+        .fold(
+            popup(tr!("text-size"), use_state(|| selected), 66.0),
+            |popup, size| popup.item(*size),
+        )
+        .disabled(true)
+}
+
+/// Rows of unbacked checkboxes, 20 apart from `y`, each in its Finder default state.
+fn unbacked_rows(rows: &[(&'static str, bool)], y: f32) -> impl Iterator<Item = Element> {
+    rows.iter()
+        .enumerate()
+        .map(move |(index, (text, checked))| {
+            at(MARGIN, y + 20.0 * index as f32, unbacked(*text, *checked)).into_element()
+        })
+}
+
+/// «Abrir siempre en…» and «Explorar con…», and the line under them.
+fn opens_in(shown: State<Option<Shown>>, mode: ViewMode, width: f32) -> [Element; 3] {
+    let own = use_mirror(shown, |shown| shown.own, |_, own| Change::Own(own));
+    let name = match mode {
+        ViewMode::Icons => "icons",
+        ViewMode::List => "list",
+        ViewMode::Columns => "columns",
+        ViewMode::Gallery => "gallery",
+    };
+    [
+        at(MARGIN, 10.0, check(tr!("always-open-in", view = name), own)).into_element(),
+        at(29.0, 32.0, unbacked(tr!("browse-in", view = name), false)).into_element(),
+        line(54.0, width).into_element(),
+    ]
+}
+
+/// «Agrupar por:», by kind only, as Fushi's views group.
+fn group_by(shown: State<Option<Shown>>, width: f32) -> [Element; 2] {
+    let grouped = use_mirror(
+        shown,
+        |shown| shown.view.grouped as usize,
+        |shown, index| {
+            let mut view = shown.view;
+            view.grouped = index == 1;
+            Change::View(view)
+        },
+    );
+    [
+        at(MARGIN, 66.0, label(tr!("group-by-label"), true)).into_element(),
+        at(
+            width - MARGIN - POPUP_WIDTH,
+            63.0,
+            popup(tr!("group-by-label"), grouped, POPUP_WIDTH)
+                .item(SORT_BY_NONE.title())
+                .separator()
+                .item(tr!("kind")),
+        )
+        .into_element(),
+    ]
+}
+
+/// «Ordenar por:» at `y`: icon view's arrangement, «Ninguno» first; the other views' sort.
+fn sort_by(shown: State<Option<Shown>>, icons: bool, y: f32, width: f32) -> [Element; 2] {
+    let sort = match icons {
+        true => use_mirror(
+            shown,
+            |shown| sort_index(shown.view.arrangement()).map_or(0, |index| index + 1),
+            |shown, index| {
+                let arrangement = index.checked_sub(1).map(|index| views::SORT_MENU[index].1);
+                Change::View(with_sorts(shown.view, shown.view.sort_order(), arrangement))
+            },
+        ),
+        false => use_mirror(
+            shown,
+            |shown| sort_index(shown.view.sort_order()).unwrap_or(0),
+            |shown, index| {
+                let sort = Some(views::SORT_MENU[index].1);
+                Change::View(with_sorts(shown.view, sort, shown.view.arrangement()))
+            },
+        ),
+    };
+    let start = match icons {
+        true => popup(tr!("sort-by-label"), sort, POPUP_WIDTH)
+            .item(SORT_BY_NONE.title())
+            .separator(),
+        false => popup(tr!("sort-by-label"), sort, POPUP_WIDTH),
+    };
+    let items = views::SORT_MENU
+        .iter()
+        .fold(start, |popup, (action, _)| popup.item(action.title()));
+    [
+        at(MARGIN, y + 3.0, label(tr!("sort-by-label"), true)).into_element(),
+        at(width - MARGIN - POPUP_WIDTH, y, items).into_element(),
+    ]
+}
+
+/// «Usar como predeterminado», centered `bottom` above the panel's edge; enabled while it would change the defaults.
+fn use_as_defaults(shown: State<Option<Shown>>, size: (f32, f32)) -> Rect {
+    let preferences = use_defaults::<Preferences>(APP);
+    let stored = use_app_storage("view_defaults", Preferences::default().view_defaults);
+    let defaults = preferences.read().view_defaults;
+    let adopted = shown
+        .read()
+        .as_ref()
+        .map(|shown| adopted(defaults, shown.view));
+    let width = 166.0;
+    at(
+        (size.0 - width) / 2.0,
+        size.1 - 41.0,
+        Button::new(tr!("use-as-defaults"))
+            .size(ControlSize::Small)
+            .width(Size::px(width))
+            .disabled(adopted.is_none_or(|adopted| adopted == defaults))
+            .on_press(move |_| {
+                if let Some(adopted) = adopted {
+                    let mut stored = stored;
+                    stored.set(adopted);
+                }
+            }),
+    )
+}
+
+#[derive(PartialEq)]
+struct IconOptions {
+    shown: State<Option<Shown>>,
+    size: (f32, f32),
+}
+
+impl Component for IconOptions {
+    fn render(&self) -> impl IntoElement {
+        let (shown, size) = (self.shown, self.size);
+        let width = size.0;
+        let opens = opens_in(shown, ViewMode::Icons, width);
+        let groups = group_by(shown, width);
+        let sorts = sort_by(shown, true, 91.0, width);
+        let icon_size = use_mirror(
+            shown,
+            |shown| shown.view.icon_size,
+            |shown, icon_size| {
+                let mut view = shown.view;
+                view.icon_size = icon_size;
+                Change::View(view)
+            },
+        );
+        let spacing = use_state(|| 54.0f32);
+        let slider_width = width - 102.0;
+        let slider = |text: &'static str, value: State<f32>| {
+            Slider::new(text, value).style(move |style: SliderStyle| SliderStyle {
+                width: slider_width,
+                ..style
+            })
+        };
+        let position = use_state(|| 0usize);
+        let background = use_state(|| 0usize);
+        rect()
+            .width(Size::px(width))
+            .height(Size::px(size.1))
+            .children(opens)
+            .children(groups)
+            .children(sorts)
+            .child(line(119.0, width))
+            .child(at(MARGIN, 128.0, label(tr!("icon-size-label"), true)))
+            .child(at(
+                126.0,
+                128.0,
+                Text::new(tr!(
+                    "icon-size-value",
+                    size = (icon_size.read().round() as u32)
+                ))
+                .font(SUBHEADLINE),
+            ))
+            .child(at(
+                43.0,
+                145.0,
+                slider(tr!("icon-size-label"), icon_size)
+                    .range(ICON_SIZES)
+                    .number_of_tick_marks(9),
+            ))
+            .child(at(MARGIN, 173.0, label(tr!("grid-spacing"), false)))
+            .child(at(
+                43.0,
+                190.0,
+                slider(tr!("grid-spacing"), spacing)
+                    .range(1.0..=100.0)
+                    .number_of_tick_marks(8)
+                    .disabled(true),
+            ))
+            .child(line(223.0, width))
+            .child(at(MARGIN, 235.0, label(tr!("text-size"), false)))
+            .child(at(121.0, 232.0, text_size(2)))
+            .child(at(MARGIN, 260.0, label(tr!("label-position"), false)))
+            .child(at(
+                MARGIN,
+                281.0,
+                RadioGroup::new(tr!("label-position"), position)
+                    .size(ControlSize::Small)
+                    .style(|style: RadioGroupStyle| RadioGroupStyle {
+                        axis: Axis::Horizontal,
+                        spacing: 6.0,
+                        ..style
+                    })
+                    .option(tr!("label-bottom"))
+                    .option(tr!("label-right"))
+                    .disabled(true),
+            ))
+            .child(line(303.0, width))
+            .children(unbacked_rows(
+                &[
+                    (tr!("show-item-info"), false),
+                    (tr!("show-icon-preview"), true),
+                ],
+                312.0,
+            ))
+            .child(line(374.0, width))
+            .child(at(MARGIN, 383.0, label(tr!("background"), false)))
+            .child(at(
+                MARGIN,
+                400.0,
+                RadioGroup::new(tr!("background"), background)
+                    .size(ControlSize::Small)
+                    .style(|style: RadioGroupStyle| RadioGroupStyle {
+                        spacing: 2.0,
+                        ..style
+                    })
+                    .option(tr!("background-default"))
+                    .option(tr!("background-color"))
+                    .option(tr!("background-picture"))
+                    .disabled(true),
+            ))
+            .child(line(458.0, width))
+            .child(use_as_defaults(shown, size))
+    }
+}
+
+#[derive(PartialEq)]
+struct ListOptions {
+    shown: State<Option<Shown>>,
+    size: (f32, f32),
+}
+
+impl Component for ListOptions {
+    fn render(&self) -> impl IntoElement {
+        let (shown, size) = (self.shown, self.size);
+        let width = size.0;
+        let opens = opens_in(shown, ViewMode::List, width);
+        let groups = group_by(shown, width);
+        let sorts = sort_by(shown, false, 91.0, width);
+        let icons = use_state(|| 0usize);
+        // Finder's iCloud Status, Last Modified By and Shared By columns are left out (Apple services).
+        let columns = [
+            (tr!("date-modified"), true),
+            (tr!("date-created"), false),
+            (tr!("date-last-opened"), false),
+            (tr!("date-added"), false),
+            (tr!("size"), true),
+            (tr!("kind"), true),
+            (tr!("version"), false),
+            (tr!("comments"), false),
+            (tr!("tags"), false),
+        ];
+        rect()
+            .width(Size::px(width))
+            .height(Size::px(size.1))
+            .children(opens)
+            .children(groups)
+            .children(sorts)
+            .child(line(119.0, width))
+            .child(at(MARGIN, 146.0, label(tr!("icon-size-label"), false)))
+            .child(at(
+                143.0,
+                168.0,
+                RadioGroup::new(tr!("icon-size-label"), icons)
+                    .size(ControlSize::Small)
+                    .style(|style: RadioGroupStyle| RadioGroupStyle {
+                        axis: Axis::Horizontal,
+                        spacing: 29.0,
+                        label_position: None,
+                        ..style
+                    })
+                    .option(tr!("icon-size-small"))
+                    .option(tr!("icon-size-large"))
+                    .disabled(true),
+            ))
+            .child(at(MARGIN, 195.0, label(tr!("text-size"), false)))
+            .child(at(121.0, 192.0, text_size(3)))
+            .child(at(MARGIN, 220.0, label(tr!("show-columns"), false)))
+            .children(unbacked_rows(&columns, 238.0))
+            .child(line(420.0, width))
+            .children(unbacked_rows(
+                &[
+                    (tr!("use-relative-dates"), true),
+                    (tr!("calculate-all-sizes"), false),
+                    (tr!("show-icon-preview"), true),
+                ],
+                429.0,
+            ))
+            .child(line(511.0, width))
+            .child(use_as_defaults(shown, size))
+    }
+}
+
+#[derive(PartialEq)]
+struct ColumnOptions {
+    shown: State<Option<Shown>>,
+    size: (f32, f32),
+}
+
+impl Component for ColumnOptions {
+    fn render(&self) -> impl IntoElement {
+        let (shown, size) = (self.shown, self.size);
+        let width = size.0;
+        rect()
+            .width(Size::px(width))
+            .height(Size::px(size.1))
+            .children(opens_in(shown, ViewMode::Columns, width))
+            .children(group_by(shown, width))
+            .children(sort_by(shown, false, 91.0, width))
+            .child(line(119.0, width))
+            .child(at(MARGIN, 131.0, label(tr!("text-size"), false)))
+            .child(at(121.0, 128.0, text_size(3)))
+            .children(unbacked_rows(
+                &[
+                    (tr!("show-icons"), true),
+                    (tr!("show-icon-preview"), true),
+                    (tr!("show-preview-column"), true),
+                    (tr!("resize-columns-to-fit"), false),
+                ],
+                156.0,
+            ))
+    }
+}
+
+/// Gallery view's thumbnail sizes, as Finder draws them over their radio buttons.
+const THUMBNAILS: [(f32, f32); 3] = [(34.0, 28.0), (50.0, 41.0), (66.0, 54.0)];
+
+#[derive(PartialEq)]
+struct GalleryOptions {
+    shown: State<Option<Shown>>,
+    size: (f32, f32),
+}
+
+impl Component for GalleryOptions {
+    fn render(&self) -> impl IntoElement {
+        let (shown, size) = (self.shown, self.size);
+        let width = size.0;
+        let opens = opens_in(shown, ViewMode::Gallery, width);
+        let sorts = sort_by(shown, false, 63.0, width);
+        let gap = (width - 2.0 * MARGIN - THUMBNAILS.iter().map(|(w, _)| w).sum::<f32>()) / 2.0;
+        let lefts = THUMBNAILS.iter().scan(MARGIN, |left, (w, _)| {
+            let at = *left;
+            *left += w + gap;
+            Some(at)
+        });
+        let titles = [
+            tr!("thumbnail-small"),
+            tr!("thumbnail-medium"),
+            tr!("thumbnail-large"),
+        ];
+        let medium = 1;
+        let thumbnails = lefts
+            .zip(THUMBNAILS)
+            .zip(titles)
+            .enumerate()
+            .flat_map(|(index, ((left, (w, h)), title))| {
+                [
+                    at(
+                        left,
+                        176.0 - h,
+                        rect()
+                            .opacity(CheckboxStyle::tengen().disabled_opacity)
+                            .child(Image::system(Symbol::Photo).size(w)),
+                    )
+                    .into_element(),
+                    at(
+                        left + w / 2.0 - 8.0,
+                        182.0,
+                        RadioGroup::new(
+                            title,
+                            use_state(move || if index == medium { 0 } else { 1 }),
+                        )
+                        .size(ControlSize::Small)
+                        .style(|style: RadioGroupStyle| RadioGroupStyle {
+                            label_position: None,
+                            ..style
+                        })
+                        .option(title)
+                        .disabled(true),
+                    )
+                    .into_element(),
+                ]
+            })
+            .collect::<Vec<_>>();
+        rect()
+            .width(Size::px(width))
+            .height(Size::px(size.1))
+            .children(opens)
+            .children(sorts)
+            .child(line(91.0, width))
+            .child(at(MARGIN, 100.0, label(tr!("thumbnail-size"), false)))
+            .children(thumbnails)
+            .child(line(204.0, width))
+            .children(unbacked_rows(
+                &[
+                    (tr!("show-preview-column"), false),
+                    (tr!("show-icon-preview"), true),
+                    (tr!("show-filename"), false),
+                ],
+                213.0,
+            ))
+            .child(use_as_defaults(shown, size))
+    }
+}
+
+/// The panel's size for `mode` below its title bar, from Finder's AX frames minus its 25-point title bar.
+// shortcut: Finder grew its panel to 344 × 646 before column and gallery view could be seen alone; their heights are
+// the last row plus Finder's bottom margin until a fresh Finder is measured.
+fn natural_size(mode: ViewMode) -> (f32, f32) {
+    match mode {
+        ViewMode::Icons => (286.0, 607.0),
+        ViewMode::List => (286.0, 561.0),
+        ViewMode::Columns => (344.0, 251.0),
+        ViewMode::Gallery => (286.0, 345.0),
+    }
+}
+
+#[derive(PartialEq)]
+pub struct ViewOptionsPanel;
+
+impl Component for ViewOptionsPanel {
+    fn render(&self) -> impl IntoElement {
+        panels::use_panel(ID);
+        let first = SHOWN.with(|shown| shown.borrow().clone());
+        let shown = use_published(first, |publisher| {
+            PANEL.with(|panel| *panel.borrow_mut() = Some(publisher));
+        });
+        use_drop(|| PANEL.with(|panel| *panel.borrow_mut() = None));
+        let dismiss = use_dismiss_window();
+        use_menu_enabled(SHOW_VIEW_OPTIONS.id, true);
+        use_menu_label(SHOW_VIEW_OPTIONS.id, tr!("hide-view-options"));
+        use_menu_action(move |id| {
+            if id == SHOW_VIEW_OPTIONS.id {
+                dismiss.dismiss();
+            }
+        });
+        let controls = WindowControls::get();
+        use_side_effect(move || {
+            if let Some(shown) = &*shown.read() {
+                controls.set_title(shown.folder.clone());
+            }
+        });
+        let mode = shown
+            .read()
+            .as_ref()
+            .map_or(ViewMode::Icons, |shown| shown.view.mode);
+        // Finder's panel grows to fit each view it shows and never shrinks while it is open.
+        let largest = use_state(move || natural_size(mode));
+        use_side_effect(move || {
+            let mode = shown
+                .read()
+                .as_ref()
+                .map_or(ViewMode::Icons, |shown| shown.view.mode);
+            let (natural, mut largest) = (natural_size(mode), largest);
+            let grown = *largest.peek();
+            largest.set_if_modified((grown.0.max(natural.0), grown.1.max(natural.1)));
+        });
+        let size = *largest.read();
+        match mode {
+            ViewMode::Icons => IconOptions { shown, size }.into_element(),
+            ViewMode::List => ListOptions { shown, size }.into_element(),
+            ViewMode::Columns => ColumnOptions { shown, size }.into_element(),
+            ViewMode::Gallery => GalleryOptions { shown, size }.into_element(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn use_as_defaults_takes_the_views_own_options_and_keeps_the_default_mode() {
+        let defaults = Preferences::default().view_defaults;
+        let by_size = Some(views::SORT_MENU[3].1);
+        let list = FolderView::new(ViewMode::List, (by_size, None), 200.0, true, true);
+        let from_list = adopted(defaults, list);
+        assert_eq!(from_list.mode, defaults.mode);
+        assert_eq!(from_list.sort_order(), by_size);
+        assert_eq!(from_list.icon_size, defaults.icon_size);
+        assert!(from_list.grouped && !from_list.snaps_to_grid);
+        let icons = FolderView::new(ViewMode::Icons, (None, by_size), 200.0, false, true);
+        let from_icons = adopted(defaults, icons);
+        assert_eq!(from_icons.arrangement(), by_size);
+        assert_eq!(from_icons.sort_order(), defaults.sort_order());
+        assert_eq!(from_icons.icon_size, 200.0);
+        assert_eq!(adopted(from_icons, icons), from_icons);
+    }
+}

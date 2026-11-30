@@ -25,6 +25,7 @@ The reader is an engineer who builds Fushi's views, file operations or window ch
 | [quick-look.md](quick-look.md) | Quick Look panel |
 | [status-bar.md](status-bar.md) | Status bar text formats and the icon-size slider |
 | [settings.md](settings.md) | Settings window: chrome, size per tab, layout of each tab, tab-switch animation |
+| [view-options.md](view-options.md) | View Options panel (⌘J): window, controls of each view and their frames |
 
 ## Inputs and outputs
 
