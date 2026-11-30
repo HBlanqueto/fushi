@@ -459,6 +459,9 @@ fn item_image(item: &Item, size: f32) -> Image {
 pub struct FolderView {
     pub mode: ViewMode,
     sort: Option<(usize, bool)>,
+    /// Icon view's own Sort By; `None` is the free arrangement a new folder starts with.
+    #[serde(default)]
+    arrangement: Option<(usize, bool)>,
     pub icon_size: f32,
     pub grouped: bool,
     /// Sort By ▸ Snap to Grid, which only a free arrangement (Sort By None) uses.
@@ -467,16 +470,19 @@ pub struct FolderView {
 }
 
 impl FolderView {
+    /// `sorts` holds the list and column views' sort and icon view's arrangement.
     pub fn new(
         mode: ViewMode,
-        sort: Option<SortOrder>,
+        sorts: (Option<SortOrder>, Option<SortOrder>),
         icon_size: f32,
         grouped: bool,
         snaps_to_grid: bool,
     ) -> Self {
+        let stored = |order: Option<SortOrder>| order.map(|order| (order.column, order.ascending));
         Self {
             mode,
-            sort: sort.map(|order| (order.column, order.ascending)),
+            sort: stored(sorts.0),
+            arrangement: stored(sorts.1),
             icon_size,
             grouped,
             snaps_to_grid,
@@ -485,6 +491,11 @@ impl FolderView {
 
     pub fn sort_order(&self) -> Option<SortOrder> {
         self.sort
+            .map(|(column, ascending)| SortOrder { column, ascending })
+    }
+
+    pub fn arrangement(&self) -> Option<SortOrder> {
+        self.arrangement
             .map(|(column, ascending)| SortOrder { column, ascending })
     }
 }
@@ -508,16 +519,21 @@ fn position_key(item: &Item) -> String {
         .unwrap_or_default()
 }
 
-/// View ▸ Clean Up: each item to its nearest free cell; `None` when the folder was never arranged
-/// by hand, which already lies on the grid.
-pub fn clean_up(items: &[Item], positions: &Positions, pitch: (f32, f32)) -> Option<Positions> {
+/// View ▸ Clean Up, or Clean Up Selection: each `cleaned` item to its nearest free cell, the rest
+/// staying; `None` when the folder was never arranged by hand, which already lies on the grid.
+pub fn clean_up(
+    items: &[Item],
+    positions: &Positions,
+    cleaned: &[usize],
+    pitch: (f32, f32),
+) -> Option<Positions> {
     let names: Vec<String> = items.iter().map(position_key).collect();
     let cells: Vec<(f32, f32)> = names
         .iter()
         .map(|name| positions.get(name).copied())
         .collect::<Option<_>>()?;
-    let cleaned = collection::clean_up(&cells, pitch);
-    Some(names.into_iter().zip(cleaned).collect())
+    let cells = collection::clean_up(&cells, cleaned, pitch);
+    Some(names.into_iter().zip(cells).collect())
 }
 
 /// View ▸ Clean Up By's items and the Sort By order each lays the icons out in.
@@ -1139,10 +1155,14 @@ mod tests {
     fn clean_up_needs_every_items_position() {
         let items = [item("a", false, 1, 1), item("b", false, 1, 1)];
         let overlapping = Positions::from([("a".into(), (1.0, 0.0)), ("b".into(), (1.2, 0.1))]);
-        let cleaned = clean_up(&items, &overlapping, (112.0, 112.0)).unwrap();
+        let pitch = (112.0, 112.0);
+        let cleaned = clean_up(&items, &overlapping, &[0, 1], pitch).unwrap();
         assert_eq!((cleaned["a"], cleaned["b"]), ((1.0, 0.0), (2.0, 0.0)));
+        // Clean Up Selection moves only the selected item.
+        let selected = clean_up(&items, &overlapping, &[0], pitch).unwrap();
+        assert_eq!((selected["a"], selected["b"]), ((0.0, 0.0), (1.2, 0.1)));
         let missing = Positions::from([("a".into(), (1.0, 0.0))]);
-        assert_eq!(clean_up(&items, &missing, (112.0, 112.0)), None);
+        assert_eq!(clean_up(&items, &missing, &[0, 1], pitch), None);
     }
 
     #[test]

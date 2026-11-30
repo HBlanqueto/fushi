@@ -113,6 +113,8 @@ impl Component for FinderWindow {
                 ascending: true,
             })
         });
+        // Icon view's Sort By is its own, as Finder keeps one per view; a new folder's is None (free).
+        let arrangement = use_state(|| None::<SortOrder>);
         let sidebar_shown = use_state(|| true);
         let preview_shown = use_state(|| false);
         let path_bar_shown = use_state(|| true);
@@ -143,6 +145,14 @@ impl Component for FinderWindow {
             _ => home.clone(),
         };
         let found = crate::live::use_search(search.read().clone(), scope);
+        // The shown view's order, Name A to Z as None: switching views lists again only when it differs.
+        let listed_order = use_memo(move || {
+            let order = match *mode.read() {
+                ViewMode::Icons => *arrangement.read(),
+                _ => *sort_order.read(),
+            };
+            order.filter(|order| order.column != views::NAME || !order.ascending)
+        });
         let items = use_memo(move || {
             revision.read();
             let folder = history.read().current().clone();
@@ -171,10 +181,9 @@ impl Component for FinderWindow {
             } else {
                 folder::list(&folder, *show_hidden.read()).unwrap_or_default()
             };
-            views::sort(&mut items, *sort_order.read());
-            let by_name = sort_order
-                .read()
-                .is_none_or(|order| order.column == views::NAME);
+            let order = *listed_order.read();
+            views::sort(&mut items, order);
+            let by_name = order.is_none_or(|order| order.column == views::NAME);
             if preferences.read().folders_on_top && by_name {
                 items.sort_by_key(|item| !item.is_dir);
             }
@@ -265,6 +274,8 @@ impl Component for FinderWindow {
                 let (mut icon_size, mut grouped) = (icon_size, grouped);
                 mode.set_if_modified(view.mode);
                 sort_order.set_if_modified(view.sort_order());
+                let mut arrangement = arrangement;
+                arrangement.set_if_modified(view.arrangement());
                 icon_size.set_if_modified(view.icon_size);
                 grouped.set_if_modified(view.grouped);
                 let mut snaps_to_grid = snaps_to_grid;
@@ -275,7 +286,7 @@ impl Component for FinderWindow {
         use_side_effect(move || {
             let view = views::FolderView::new(
                 *mode.read(),
-                *sort_order.read(),
+                (*sort_order.read(), *arrangement.read()),
                 *icon_size.read(),
                 *grouped.read(),
                 *snaps_to_grid.read(),
@@ -589,20 +600,29 @@ impl Component for FinderWindow {
                     grouped.set(on);
                 }
                 _ if id == SORT_BY_NONE.id || id == SNAP_TO_GRID.id => {
-                    let (mut sort_order, mut snaps_to_grid) = (sort_order, snaps_to_grid);
-                    sort_order.set(None);
+                    let (mut arrangement, mut snaps_to_grid) = (arrangement, snaps_to_grid);
+                    arrangement.set(None);
                     snaps_to_grid.set(id == SNAP_TO_GRID.id);
                 }
-                _ if id == CLEAN_UP.id || views::is_clean_up_by(id) => {
+                _ if id == CLEAN_UP.id
+                    || id == CLEAN_UP_SELECTION.id
+                    || views::is_clean_up_by(id) =>
+                {
                     let folder = history.peek().current().clone();
                     let mut folder_positions = folder_positions;
                     let stored = folder_positions.peek().get(&folder).cloned();
                     let listed = items.peek();
                     let (pitch, columns) =
                         views::icon_grid(*icon_size.peek(), content_size.peek().0);
-                    let arranged = match id == CLEAN_UP.id {
-                        true => views::clean_up(&listed, &stored.unwrap_or_default(), pitch),
-                        false => Some(views::clean_up_by(id, &listed, columns)),
+                    let cleaned: Vec<usize> = match id == CLEAN_UP.id {
+                        true => (0..listed.len()).collect(),
+                        false => selection.peek().clone(),
+                    };
+                    let arranged = match views::is_clean_up_by(id) {
+                        false => {
+                            views::clean_up(&listed, &stored.unwrap_or_default(), &cleaned, pitch)
+                        }
+                        true => Some(views::clean_up_by(id, &listed, columns)),
                     };
                     if let Some(arranged) = arranged {
                         folder_positions
@@ -613,8 +633,11 @@ impl Component for FinderWindow {
                     }
                 }
                 _ if views::sort_for(id).is_some() => {
-                    let mut sort_order = sort_order;
-                    sort_order.set(views::sort_for(id));
+                    let mut sorted = match *mode.peek() {
+                        ViewMode::Icons => arrangement,
+                        _ => sort_order,
+                    };
+                    sorted.set(views::sort_for(id));
                 }
                 _ if id == TOGGLE_SIDEBAR.id => sidebar_shown.toggle(),
                 _ if id == TOGGLE_PREVIEW.id => {
@@ -1082,12 +1105,20 @@ impl Component for FinderWindow {
         use_menu_checked(USE_GROUPS.id, *grouped.read());
         use_menu_checked(AS_GALLERY.id, *mode.read() == ViewMode::Gallery);
         let icons = *mode.read() == ViewMode::Icons;
-        let free = icons && sort_order.read().is_none() && !*grouped.read();
+        let shown_sort = match icons {
+            true => *arrangement.read(),
+            false => *sort_order.read(),
+        };
+        let free = icons && shown_sort.is_none() && !*grouped.read();
         use_submenu_items(SORT_BY, sort_items(icons));
         use_menu_checked(SORT_BY_NONE.id, free && !*snaps_to_grid.read());
         use_menu_checked(SNAP_TO_GRID.id, free && *snaps_to_grid.read());
         let arrangeable = free && !items.read().is_empty();
         use_menu_enabled(CLEAN_UP.id, arrangeable);
+        use_menu_enabled(
+            CLEAN_UP_SELECTION.id,
+            arrangeable && !selection.read().is_empty(),
+        );
         use_menu_enabled(CLEAN_UP_BY, arrangeable);
         for (action, _) in views::CLEAN_UP_ORDERS {
             use_menu_enabled(action.id, arrangeable);
@@ -1096,9 +1127,7 @@ impl Component for FinderWindow {
             use_menu_enabled(action.id, true);
             use_menu_checked(
                 action.id,
-                sort_order
-                    .read()
-                    .is_some_and(|sorted| sorted.column == order.column),
+                shown_sort.is_some_and(|sorted| sorted.column == order.column),
             );
         }
         use_menu_enabled(TOGGLE_PREVIEW.id, *mode.read() != ViewMode::Columns);
@@ -1166,7 +1195,7 @@ impl Component for FinderWindow {
         let searching = !search.read().is_empty();
         // Sort By None in icon view is Finder's free arrangement; groups and search results stay arranged.
         let free_arrangement = (*mode.read() == ViewMode::Icons
-            && sort_order.read().is_none()
+            && arrangement.read().is_none()
             && !*grouped.read()
             && !searching)
             .then(|| {

@@ -82,6 +82,9 @@ Measured on 2026-11-27 in a lab folder at 104 pt icons, from AX item frames.
 3. Sort By «Nombre» arranges the grid; back to «Ninguno», every item returns to its free position. Closing and reopening the window keeps them.
 4. «Alinear» (Clean Up) moves each item to its nearest free cell. Of two overlapping items one stays and the other takes the free cell left of it in the same row.
 5. The positions are kept in grid cells: at 56 pt icons (slider 20) the items kept their cells, gaps included, at the 112 × 104 pitch.
+6. A new folder opens free: View ▸ Sort By is «Ninguno» (AppleScript `arrangement`: not arranged; `com.apple.finder` `StandardViewSettings` icon view `arrangeBy = none`), laid out once by name. Sort By belongs to each view: the list view keeps its own sort column. Measured 2026-11-29 with synthetic drags in a lab window.
+7. Sorted by «Nombre», a drag inside the window does nothing: the icon snaps back, onto empty space or onto a plain file, and the folder stays arranged.
+8. A drag held near the bottom of the scroll area scrolls it: at 20 pt above the edge the view scrolled, at 23 pt it did not (40-file lab folder, 1.5 s holds).
 
 ### Arranged grid (justified)
 
