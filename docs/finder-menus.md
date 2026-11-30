@@ -530,6 +530,23 @@ Menu bar title x=430, width 59. Open menu frame: x=425, y=31, 360×93 pt.
 | 2 | Mac User Guide | Manual de uso de la Mac | ⌘? | action |  |
 | 3 | Tips for Your Mac | Consejos para tu Mac |  | action |  |
 
+## Left out of Fushi
+
+Finder items Fushi does not show, and why (sweep of 2026-11-30, chrome rows
+C16 and C18 in `fushi-lab/README.md`). Alternates never show on Linux, where
+dbusmenu has none.
+
+| Menu | Item | Why |
+|---|---|---|
+| File | Always Open With (hold ⌥) | BK has no submenu alternates; Get Info ▸ Open with ▸ «Cambiar todo…» sets the default app. |
+| File | Compress with options (hold ⌥) | Its options sheet is not built. |
+| File | Add to Dock (hold ⇧) | No dock offers an interface to add to on Linux. |
+| File | Manage Shared File… | iCloud. |
+| Go | Select Startup Disk (hold ⇧) | It selects the startup disk on the Desktop, which Fushi does not draw. |
+| Go | Library (hold ⌥) | Linux splits it into `~/.config`, `~/.local/share` and `~/.cache`. |
+| Go | AirDrop, iCloud Drive, Shared | Apple services. |
+| Window | Cycle Through Windows above Remove Window from Set | AppKit inserts its Stage Manager item right after Arrange in Front; Finder's item comes first because it is AppKit's private `_cycleWindows:`. Fushi's is the kit's own action, so the two trade places. |
+
 ## Linux extras
 
 Items Finder does not have, which Fushi adds only while the setting that turns
