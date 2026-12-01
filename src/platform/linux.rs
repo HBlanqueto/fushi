@@ -1003,6 +1003,16 @@ pub fn recents() -> Vec<PathBuf> {
         .collect()
 }
 
+/// Finder's Date Added: no Linux file system records when an item entered its folder (linux-integration.md §8).
+pub fn date_added(_path: &Path) -> Option<SystemTime> {
+    None
+}
+
+/// Finder's Version column: Linux keeps no version on a file or a launcher (`Version=` is the spec's).
+pub fn version(_path: &Path) -> Option<String> {
+    None
+}
+
 /// Finder's Last Opened: when an app last used `path`, as GTK records it in `recently-used.xbel`; none
 /// for an item no app recorded (a file's access time changes whenever anything reads it).
 pub fn last_opened(path: &Path) -> Option<SystemTime> {

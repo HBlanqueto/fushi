@@ -54,6 +54,7 @@ pub use sys::{
     show_character_picker, thumbnail, trash, utilities, watch, watch_volumes,
 };
 pub use sys::{this_computer, this_computer_labels};
+pub use sys::{date_added, version};
 
 /// An app that opens a file. `path` is its desktop entry (Linux) or bundle (macOS): `icon(&app.path, size)` draws it.
 #[derive(Clone, Debug, PartialEq)]

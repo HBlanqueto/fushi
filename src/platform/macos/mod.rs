@@ -640,6 +640,29 @@ pub fn last_opened(path: &Path) -> Option<std::time::SystemTime> {
     (seconds >= 0.0).then(|| std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(seconds))
 }
 
+/// Finder's Date Added column: Spotlight's `kMDItemDateAdded`.
+pub fn date_added(path: &Path) -> Option<std::time::SystemTime> {
+    let url = file_url(path)?;
+    let item = NSMetadataItem::initWithURL(NSMetadataItem::alloc(), &url)?;
+    let date = item
+        .valueForAttribute(&NSString::from_str("kMDItemDateAdded"))?
+        .downcast::<NSDate>()
+        .ok()?;
+    let seconds = date.timeIntervalSince1970();
+    (seconds >= 0.0).then(|| std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(seconds))
+}
+
+/// Finder's Version column: Spotlight's `kMDItemVersion`, an app's version.
+pub fn version(path: &Path) -> Option<String> {
+    let url = file_url(path)?;
+    let item = NSMetadataItem::initWithURL(NSMetadataItem::alloc(), &url)?;
+    let version = item
+        .valueForAttribute(&NSString::from_str("kMDItemVersion"))?
+        .downcast::<NSString>()
+        .ok()?;
+    Some(version.to_string())
+}
+
 // shortcut: an mdfind child, unsorted; upgrade to NSMetadataQuery sorted by kMDItemLastUsedDate when Recents needs Finder's order.
 /// Finder's Recents: the files Spotlight saw opened in the last 30 days.
 pub fn recents() -> Vec<PathBuf> {

@@ -162,6 +162,22 @@ impl Component for FinderWindow {
         let snaps_to_grid = use_state(|| false);
         // View ▸ Show View Options: the folder's options for each view.
         let view_settings = use_state(view_options::Options::default);
+        // View Options' «Mostrar columnas» and the list header's menu edit the folder's hidden list columns.
+        let list_hidden =
+            use_state(|| view_options::hidden_columns(view_settings.peek().list_columns));
+        use_side_effect(move || {
+            let mut list_hidden = list_hidden;
+            list_hidden.set_if_modified(view_options::hidden_columns(
+                view_settings.read().list_columns,
+            ));
+        });
+        use_side_effect(move || {
+            let shown = view_options::shown_mask(&list_hidden.read());
+            if view_settings.peek().list_columns != shown {
+                let mut view_settings = view_settings;
+                view_settings.write().list_columns = shown;
+            }
+        });
         let sort_order = use_state(|| {
             Some(SortOrder {
                 column: views::NAME,
@@ -399,6 +415,13 @@ impl Component for FinderWindow {
                 .get(&folder)
                 .copied()
                 .unwrap_or(preferences.read().default_view(Some(other)))
+        });
+        let other_list_hidden = use_state(Vec::<usize>::new);
+        use_side_effect(move || {
+            let mut other_list_hidden = other_list_hidden;
+            other_list_hidden.set_if_modified(view_options::hidden_columns(
+                other_view.read().options.list_columns,
+            ));
         });
         let other_items = use_memo(move || {
             revision.read();
@@ -1917,6 +1940,7 @@ impl Component for FinderWindow {
             view_settings
                 .read()
                 .with_columns(preferences.read().column_view),
+            list_hidden,
         );
         // Finder's scope bar stands under the toolbar while a search shows its results.
         let content = match searching {
@@ -2027,6 +2051,7 @@ impl Component for FinderWindow {
                         },
                         Callback::new(|_: Area| ()),
                         view.options.with_columns(preferences.read().column_view),
+                        other_list_hidden,
                     ))
                     // The pane that is not active dims its bars, as Finder's inactive window does.
                     .safe_area_bar(

@@ -53,11 +53,28 @@ pub const NAME: usize = 0;
 pub const DATE_MODIFIED: usize = 1;
 pub const SIZE: usize = 2;
 pub const KIND: usize = 3;
+// The columns View Options' «Mostrar columnas» adds, after the four a folder's stored sort already names.
+pub const DATE_CREATED: usize = 4;
+pub const DATE_LAST_OPENED: usize = 5;
+pub const DATE_ADDED: usize = 6;
+pub const VERSION: usize = 7;
+pub const COMMENTS: usize = 8;
+pub const TAGS: usize = 9;
 
 // Finder's list view, measured at its 16 pt icons: 20 pt rows; Date Modified, Size and Kind start
 // 181, 97 and 121 wide, and Name takes the rest (docs/finder-behavior/list-view.md).
 const LIST_ROW_HEIGHT: f32 = 20.0;
-const LIST_COLUMN_WIDTHS: [(usize, f32); 3] = [(DATE_MODIFIED, 181.0), (SIZE, 97.0), (KIND, 121.0)];
+const LIST_COLUMN_WIDTHS: [(usize, f32); 9] = [
+    (DATE_MODIFIED, 181.0),
+    (SIZE, 97.0),
+    (KIND, 121.0),
+    (DATE_CREATED, 181.0),
+    (DATE_LAST_OPENED, 200.0),
+    (DATE_ADDED, 181.0),
+    (VERSION, 75.0),
+    (COMMENTS, 300.0),
+    (TAGS, 100.0),
+];
 // Finder's Kind cell at its default width: 115 pt less 6 pt of inset on each side.
 const KIND_TEXT_WIDTH: f32 = 103.0;
 // Finder's column view, measured: 245 pt columns and rows 22 pt apart; the preview column's content is 203 pt
@@ -119,6 +136,7 @@ pub fn content(
     place: MenuPlace,
     selection_frame: Callback<Area, ()>,
     options: Options,
+    list_hidden: State<Vec<usize>>,
 ) -> Element {
     let menu = {
         let (listed, view) = (items.to_vec(), (mode, grouped, free.is_some()));
@@ -164,7 +182,7 @@ pub fn content(
         }
         ViewMode::List => {
             let menu = menu.clone();
-            let view = list_view(items, selection, open, sort_order, options)
+            let view = list_view(items, selection, open, sort_order, options, list_hidden)
                 .on_selection_frame(selection_frame)
                 .draggable(drag_payload(items))
                 .drag_preview(drag_preview(items, TableStyle::tengen().icon_size))
@@ -559,8 +577,50 @@ pub fn sort(items: &mut [Item], order: Option<SortOrder>) {
             let sorted: Vec<Item> = order.iter().map(|&index| items[index].clone()).collect();
             items.clone_from_slice(&sorted);
         }
+        DATE_CREATED | DATE_LAST_OPENED | DATE_ADDED => {
+            let dates: Vec<Option<SystemTime>> =
+                items.iter().map(|item| column_date(item, column)).collect();
+            sort_by_keys(items, &dates, ordered);
+        }
+        VERSION | COMMENTS | TAGS => {
+            let texts: Vec<String> = items
+                .iter()
+                .map(|item| column_text(item, column).to_lowercase())
+                .collect();
+            sort_by_keys(items, &texts, ordered);
+        }
         _ if !ascending => items.reverse(),
         _ => {}
+    }
+}
+
+fn sort_by_keys<K: Ord>(items: &mut [Item], keys: &[K], ordered: impl Fn(Ordering) -> Ordering) {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by(|&a, &b| ordered(keys[a].cmp(&keys[b])));
+    let sorted: Vec<Item> = order.iter().map(|&index| items[index].clone()).collect();
+    items.clone_from_slice(&sorted);
+}
+
+/// A date column's value for `item`: when it was made, last opened or added to its folder.
+fn column_date(item: &Item, column: usize) -> Option<SystemTime> {
+    match column {
+        DATE_MODIFIED => item.modified,
+        DATE_CREATED => std::fs::metadata(&item.path)
+            .and_then(|metadata| metadata.created())
+            .ok(),
+        DATE_LAST_OPENED => platform::last_opened(&item.path),
+        DATE_ADDED => platform::date_added(&item.path),
+        _ => None,
+    }
+}
+
+/// A text column's value for `item`: its version, Finder comment or tag names.
+fn column_text(item: &Item, column: usize) -> String {
+    match column {
+        VERSION => platform::version(&item.path).unwrap_or_default(),
+        COMMENTS => tags::comment(&item.path),
+        TAGS => item.tags.join(", "),
+        _ => String::new(),
     }
 }
 
@@ -1097,7 +1157,9 @@ fn list_view(
     open: impl Fn(Vec<usize>) + 'static,
     sort_order: State<Option<SortOrder>>,
     options: Options,
+    hidden: State<Vec<usize>>,
 ) -> Table {
+    let shown = |column: usize| !hidden.read().contains(&column);
     let sizes: Rc<Vec<String>> = Rc::new(
         items
             .iter()
@@ -1120,11 +1182,28 @@ fn list_view(
             .iter()
             .zip(sizes.iter())
             .map(|(item, size)| {
+                // A hidden column's cells are left empty: its dates and texts cost a read per item.
+                let dated = |column| match shown(column) {
+                    true => {
+                        column_date(item, column).map_or_else(|| tr!("no-size").to_string(), date)
+                    }
+                    false => String::new(),
+                };
+                let text = |column| match shown(column) {
+                    true => column_text(item, column),
+                    false => String::new(),
+                };
                 vec![
                     item.display.clone(),
                     item.modified.map(date).unwrap_or_default(),
                     size.clone(),
                     finder_kind(item, KIND_TEXT_WIDTH),
+                    dated(DATE_CREATED),
+                    dated(DATE_LAST_OPENED),
+                    dated(DATE_ADDED),
+                    text(VERSION),
+                    text(COMMENTS),
+                    text(TAGS),
                 ]
             })
             .collect(),
@@ -1144,7 +1223,18 @@ fn list_view(
         .fold(
             Table::new(
                 tr!("contents"),
-                [tr!("name"), tr!("date-modified"), tr!("size"), tr!("kind")],
+                [
+                    tr!("name"),
+                    tr!("date-modified"),
+                    tr!("size"),
+                    tr!("kind"),
+                    tr!("date-created"),
+                    tr!("date-last-opened"),
+                    tr!("date-added"),
+                    tr!("version"),
+                    tr!("comments"),
+                    tr!("tags"),
+                ],
             ),
             |table, (column, width)| table.column_width(column, width),
         )
@@ -1161,6 +1251,15 @@ fn list_view(
         .rows((*rows).clone())
         .cell(DATE_MODIFIED, secondary(DATE_MODIFIED))
         .cell(KIND, secondary(KIND))
+        .cell(DATE_CREATED, secondary(DATE_CREATED))
+        .cell(DATE_LAST_OPENED, secondary(DATE_LAST_OPENED))
+        .cell(DATE_ADDED, secondary(DATE_ADDED))
+        .cell(VERSION, secondary(VERSION))
+        .cell(COMMENTS, secondary(COMMENTS))
+        .cell(TAGS, secondary(TAGS))
+        // View Options' «Mostrar columnas» and the header's menu edit the same hidden columns; Name always shows.
+        .column_customization(hidden)
+        .disabled_customization(NAME)
         .icons(
             items
                 .iter()

@@ -37,6 +37,8 @@ pub struct Options {
     pub list_text_size: f32,
     pub relative_dates: bool,
     pub list_icon_preview: bool,
+    /// List view's «Mostrar columnas»: bit `n` shows column `n` (`views::DATE_MODIFIED` …); Name always shows.
+    pub list_columns: u16,
     /// Column view's four are the app's, as Finder's `StandardViewOptions > ColumnViewOptions`: never kept per
     /// folder; the window takes them from `ColumnView` before drawing (`with_columns`).
     #[serde(skip)]
@@ -60,6 +62,23 @@ pub struct ColumnView {
     pub icons: bool,
     pub icon_preview: bool,
     pub preview: bool,
+}
+
+/// List view's columns, Name included.
+const LIST_COLUMNS: usize = 10;
+
+/// The list columns `shown` hides, as BK's `Table::column_customization` keeps them.
+pub fn hidden_columns(shown: u16) -> Vec<usize> {
+    (1..LIST_COLUMNS)
+        .filter(|column| shown & (1 << column) == 0)
+        .collect()
+}
+
+/// The mask of the list columns shown when `hidden` are hidden.
+pub fn shown_mask(hidden: &[usize]) -> u16 {
+    (1..LIST_COLUMNS)
+        .filter(|column| !hidden.contains(column))
+        .fold(0, |shown, column| shown | (1 << column))
 }
 
 impl Default for ColumnView {
@@ -96,6 +115,14 @@ impl Default for Options {
             list_text_size: 13.0,
             relative_dates: true,
             list_icon_preview: true,
+            list_columns: shown_mask(&[
+                views::DATE_CREATED,
+                views::DATE_LAST_OPENED,
+                views::DATE_ADDED,
+                views::VERSION,
+                views::COMMENTS,
+                views::TAGS,
+            ]),
             column_text_size: 13.0,
             column_icons: true,
             column_icon_preview: true,
@@ -348,15 +375,6 @@ fn check_rows(rows: Vec<Checkbox>, y: f32) -> impl Iterator<Item = Element> {
         .map(move |(index, row)| at(MARGIN, y + 20.0 * index as f32, row).into_element())
 }
 
-/// Rows of unbacked checkboxes, 20 apart from `y`, each in its Finder default state.
-fn unbacked_rows(rows: &[(&'static str, bool)], y: f32) -> impl Iterator<Item = Element> {
-    rows.iter()
-        .enumerate()
-        .map(move |(index, (text, checked))| {
-            at(MARGIN, y + 20.0 * index as f32, unbacked(*text, *checked)).into_element()
-        })
-}
-
 /// «Abrir siempre en…» and «Explorar con…», and the line under them.
 fn opens_in(shown: State<Option<Shown>>, mode: ViewMode, width: f32) -> [Element; 3] {
     let own = use_mirror(shown, |shown| shown.own, |_, own| Change::Own(own));
@@ -598,17 +616,39 @@ impl Component for ListOptions {
         let relative = option_mirror!(shown, relative_dates);
         let preview = option_mirror!(shown, list_icon_preview);
         // Finder's iCloud Status, Last Modified By and Shared By columns are left out (Apple services).
+        let shown_columns = option_mirror!(shown, list_columns);
+        // Finder's «Mostrar columnas», in its order: one checkbox per column bit of the folder's options.
         let columns = [
-            (tr!("date-modified"), true),
-            (tr!("date-created"), false),
-            (tr!("date-last-opened"), false),
-            (tr!("date-added"), false),
-            (tr!("size"), true),
-            (tr!("kind"), true),
-            (tr!("version"), false),
-            (tr!("comments"), false),
-            (tr!("tags"), false),
-        ];
+            (views::DATE_MODIFIED, tr!("date-modified")),
+            (views::DATE_CREATED, tr!("date-created")),
+            (views::DATE_LAST_OPENED, tr!("date-last-opened")),
+            (views::DATE_ADDED, tr!("date-added")),
+            (views::SIZE, tr!("size")),
+            (views::KIND, tr!("kind")),
+            (views::VERSION, tr!("version")),
+            (views::COMMENTS, tr!("comments")),
+            (views::TAGS, tr!("tags")),
+        ]
+        .map(|(column, title)| {
+            let bit = 1u16 << column;
+            let checked = use_state(|| *shown_columns.peek() & bit != 0);
+            use_side_effect(move || {
+                let mut checked = checked;
+                checked.set_if_modified(*shown_columns.read() & bit != 0);
+            });
+            use_side_effect(move || {
+                let mask = *shown_columns.peek();
+                let next = match *checked.read() {
+                    true => mask | bit,
+                    false => mask & !bit,
+                };
+                if next != mask {
+                    let mut shown_columns = shown_columns;
+                    shown_columns.set(next);
+                }
+            });
+            check(title, checked)
+        });
         rect()
             .width(Size::px(width))
             .height(Size::px(size.1))
@@ -633,8 +673,8 @@ impl Component for ListOptions {
             ))
             .child(at(MARGIN, 195.0, label(tr!("text-size"), true)))
             .child(at(121.0, 192.0, text_size(text)))
-            .child(at(MARGIN, 220.0, label(tr!("show-columns"), false)))
-            .children(unbacked_rows(&columns, 238.0))
+            .child(at(MARGIN, 220.0, label(tr!("show-columns"), true)))
+            .children(check_rows(columns.into(), 238.0))
             .child(line(420.0, width))
             .children(check_rows(
                 vec![
@@ -851,6 +891,24 @@ impl Component for ViewOptionsPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_columns_round_trip_and_start_as_finders() {
+        let shown = Options::default().list_columns;
+        assert_eq!(
+            hidden_columns(shown),
+            vec![
+                views::DATE_CREATED,
+                views::DATE_LAST_OPENED,
+                views::DATE_ADDED,
+                views::VERSION,
+                views::COMMENTS,
+                views::TAGS
+            ]
+        );
+        assert_eq!(shown_mask(&hidden_columns(shown)), shown);
+        assert_eq!(hidden_columns(shown_mask(&[])), Vec::<usize>::new());
+    }
 
     #[test]
     fn grid_spacing_and_list_rows_follow_finders_measurements() {
