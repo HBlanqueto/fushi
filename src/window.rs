@@ -1490,15 +1490,16 @@ impl Component for FinderWindow {
                 _ if id == MOVE_TO_TRASH.id => files.move_to_trash(),
                 _ if id == EMPTY_TRASH_NOW.id => {
                     if let Some(trash) = menu_trash.clone() {
-                        files.empty_trash(&trash);
+                        files.empty_trash(all_trashes(trash, &volumes.peek()));
                     }
                 }
                 _ if id == EMPTY_TRASH.id => {
                     if let Some(trash) = menu_trash.clone() {
+                        let trashes = all_trashes(trash, &volumes.peek());
                         if preferences.peek().warn_before_emptying_trash {
-                            files.alert(Prompt::EmptyTrash(trash));
+                            files.alert(Prompt::EmptyTrash(trashes));
                         } else {
-                            files.empty_trash(&trash);
+                            files.empty_trash(trashes);
                         }
                     }
                 }
@@ -1862,7 +1863,11 @@ impl Component for FinderWindow {
         );
         use_menu_enabled(
             EMPTY_TRASH.id,
-            trash_folder.as_deref().is_some_and(trash::has_items),
+            trash_folder.clone().is_some_and(|home| {
+                all_trashes(home, &volumes.read())
+                    .iter()
+                    .any(|files| trash::has_items(files))
+            }),
         );
         use_menu_enabled(COPY.id, has_selection);
         use_menu_enabled(COPY_AS_LINK.id, has_selection);
@@ -2823,7 +2828,8 @@ fn links(paths: &[PathBuf]) -> DragPayload {
 
 #[derive(Clone, PartialEq)]
 enum Prompt {
-    EmptyTrash(PathBuf),
+    /// The home trash's `files/` and each volume trash's.
+    EmptyTrash(Vec<PathBuf>),
     Notice(String, String),
     DeleteImmediately(Vec<PathBuf>),
     /// Show Original on a link whose original is gone (Finder's N6): Delete Alias or Fix Alias….
@@ -3026,6 +3032,17 @@ fn enclosing(location: &Location, volumes: &[Volume]) -> Option<Location> {
         true => Some(Location::Computer),
         false => location.parent(),
     }
+}
+
+/// The home trash's `files/` and this user's trash on each mounted volume, which Empty Trash empties together.
+fn all_trashes(home: PathBuf, volumes: &[Volume]) -> Vec<PathBuf> {
+    let tops: Vec<PathBuf> = volumes
+        .iter()
+        .filter_map(|volume| volume.path.clone())
+        .collect();
+    std::iter::once(home)
+        .chain(trash::volume_trashes(&tops))
+        .collect()
 }
 
 /// The menu id a Control-digit runs: ⌃1–⌃7 the File menu's tag dots, ⌃0 the removal of every tag.
@@ -3562,7 +3579,9 @@ impl Files {
                 }),
             Prompt::EmptyTrash(trash) => warning(tr!("empty-trash-question"), tr!("cannot-undo"))
                 .destructive()
-                .confirm(tr!("empty-trash-button"), move |_| self.empty_trash(&trash)),
+                .confirm(tr!("empty-trash-button"), move |_| {
+                    self.empty_trash(trash.clone())
+                }),
             Prompt::Notice(title, message) => warning(title, message)
                 .confirm(tr!("ok"), |_| {})
                 .single_button(),
@@ -4475,17 +4494,17 @@ impl Files {
         );
     }
 
-    fn empty_trash(mut self, trash: &Path) {
+    fn empty_trash(mut self, trashes: Vec<PathBuf>) {
         // A step that would put back an erased item could bring back another one trashed under its name.
         self.undo.write().retain(|step| !step.trashes());
         self.redo.write().retain(|step| !step.trashes());
         EMPTYING.store(true, Ordering::Relaxed);
-        let trash = trash.to_path_buf();
-        self.background(
-            tr!("emptying-trash").to_owned(),
-            trash.to_path_buf(),
-            move |_| Finished::Emptied(trash::empty(&trash)),
-        );
+        let Some(first) = trashes.first().cloned() else {
+            return;
+        };
+        self.background(tr!("emptying-trash").to_owned(), first, move |_| {
+            Finished::Emptied(trashes.iter().try_for_each(|files| trash::empty(files)))
+        });
     }
 
     fn emptied(self, emptied: io::Result<()>) {

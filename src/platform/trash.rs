@@ -275,6 +275,21 @@ pub fn purge(files: &Path, cutoff: &str) {
     }
 }
 
+/// The `files/` folder of each trash of this user on the volumes mounted at `tops` (Trash spec 1.0:
+/// `$topdir/.Trash/$uid` or `$topdir/.Trash-$uid`), which Empty Trash empties with the home trash.
+pub fn volume_trashes(tops: &[PathBuf]) -> Vec<PathBuf> {
+    let uid = user().to_string();
+    tops.iter()
+        .flat_map(|top| {
+            [
+                top.join(".Trash").join(&uid).join("files"),
+                top.join(format!(".Trash-{uid}")).join("files"),
+            ]
+        })
+        .filter(|files| files.is_dir())
+        .collect()
+}
+
 /// Whether a trash folder holds anything; Finder's own `.DS_Store` in `~/.Trash` does not count.
 pub fn has_items(files: &Path) -> bool {
     fs::read_dir(files).is_ok_and(|mut entries| {
@@ -383,6 +398,24 @@ mod tests {
         assert_eq!(original(&trash.join("files/a")), None);
         assert_eq!(original(&dir.join("plain")), None);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn volume_trashes_finds_this_users_trash_on_each_volume() {
+        let (a, b) = (scratch("volume-a"), scratch("volume-b"));
+        let uid = user();
+        fs::create_dir_all(a.join(format!(".Trash-{uid}/files"))).unwrap();
+        fs::create_dir_all(b.join(format!(".Trash/{uid}/files"))).unwrap();
+        let found = volume_trashes(&[a.clone(), b.clone(), PathBuf::from("/nowhere")]);
+        assert_eq!(
+            found,
+            vec![
+                a.join(format!(".Trash-{uid}/files")),
+                b.join(format!(".Trash/{uid}/files"))
+            ]
+        );
+        fs::remove_dir_all(a).unwrap();
+        fs::remove_dir_all(b).unwrap();
     }
 
     #[test]
