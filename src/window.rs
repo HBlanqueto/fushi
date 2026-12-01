@@ -901,7 +901,7 @@ impl Component for FinderWindow {
                         .as_local()
                         .map(Path::to_path_buf);
                     if let Some(folder) = other {
-                        files.transfer_to(files.selected(), folder, id == PANEL_MOVE.id);
+                        files.transfer_to(files.selected(), folder, id == PANEL_MOVE.id, false);
                     }
                 }
                 _ if id == PANEL_OPEN.id => {
@@ -1033,7 +1033,8 @@ impl Component for FinderWindow {
                     shown.set(true);
                 }
                 _ if id == RENAME.id => files.start_renaming(),
-                _ if id == DUPLICATE.id => files.duplicate(),
+                _ if id == DUPLICATE.id => files.duplicate(false),
+                _ if id == DUPLICATE_EXACTLY.id => files.duplicate(true),
                 _ if id == MAKE_ALIAS.id => files.make_alias(),
                 _ if id == SHOW_ORIGINAL.id => files.show_original(),
                 _ if id == COPY.id => {
@@ -1162,8 +1163,8 @@ impl Component for FinderWindow {
                     let mut revision = files.revision;
                     *revision.write() += 1;
                 }
-                _ if id == PASTE.id => files.paste(false),
-                _ if id == MOVE_ITEM_HERE.id => files.paste(true),
+                _ if id == PASTE.id => files.paste(false, false),
+                _ if id == MOVE_ITEM_HERE.id => files.paste(true, false),
                 _ if id == MOVE_TO_TRASH.id && menu_trash.as_ref() == Some(&files.current()) => {
                     files.put_back()
                 }
@@ -1265,7 +1266,7 @@ impl Component for FinderWindow {
                         files.alert(Prompt::DeleteImmediately(selected));
                     }
                 }
-                _ if id == PASTE_EXACTLY.id => files.paste(false),
+                _ if id == PASTE_EXACTLY.id => files.paste(false, true),
                 _ if id.starts_with(OPEN_WITH_APP) => {
                     let app = id[OPEN_WITH_APP.len()..]
                         .parse::<usize>()
@@ -1453,6 +1454,7 @@ impl Component for FinderWindow {
             },
         );
         use_menu_enabled(DUPLICATE.id, writable);
+        use_menu_enabled(DUPLICATE_EXACTLY.id, writable);
         use_menu_enabled(GO_TO_FOLDER.id, true);
         use_menu_enabled(CONNECT_TO_SERVER.id, platform::can_connect());
         use_menu_enabled(COMPRESS.id, writable && real_folder);
@@ -2278,6 +2280,8 @@ enum Choice {
 #[derive(Clone, Debug, PartialEq)]
 struct Transfer {
     moving: bool,
+    /// Paste Exactly: copies keep the owner and group of their originals.
+    exact: bool,
     folder: PathBuf,
     left: Vec<PathBuf>,
     changes: Vec<Change>,
@@ -2494,13 +2498,19 @@ fn place_left(
 }
 
 /// Copies `from` beside itself under Finder's copy name ("name copy", then "name copy 2").
-fn duplicate_one(from: &Path, job: &Job) -> io::Result<Change> {
+fn duplicate_one(from: &Path, job: &Job, exact: bool) -> io::Result<Change> {
     let (name, is_dir) = name_and_kind(from)?;
     let parent = from.parent().ok_or(io::ErrorKind::InvalidInput)?;
     ops::create_free(
         parent,
         |n| ops::renamed(&name, is_dir, n, copy_stem),
-        |to| ops::copy_item_counted(from, to, &|bytes| job.advance(bytes)),
+        |to| {
+            ops::copy_item_counted(from, to, &|bytes| job.advance(bytes))?;
+            match exact {
+                true => ops::keep_owner(from, to),
+                false => Ok(()),
+            }
+        },
     )
     .map(Change::Created)
 }
@@ -2515,10 +2525,13 @@ fn place(
 ) -> io::Result<()> {
     let (name, is_dir) = name_and_kind(from)?;
     let here = from.parent() == Some(transfer.folder.as_path());
-    let moving = transfer.moving;
+    let (moving, exact) = (transfer.moving, transfer.exact);
     let put = |to: &Path| match moving {
         true => ops::move_item(from, to),
-        false => ops::copy_item_counted(from, to, keep_going),
+        false => ops::copy_item_counted(from, to, keep_going).and_then(|()| match exact {
+            true => ops::keep_owner(from, to),
+            false => Ok(()),
+        }),
     };
     let placed = |to: PathBuf| match moving {
         true => Change::Moved(from.to_path_buf(), to),
@@ -3037,7 +3050,8 @@ impl Files {
         );
     }
 
-    fn duplicate(self) {
+    /// Duplicate, or Duplicate Exactly (`exact`), which keeps the owner and group as Finder's ⌥⇧ alternate.
+    fn duplicate(self, exact: bool) {
         let paths = self.selected();
         let Some(first) = paths.first() else {
             return;
@@ -3056,7 +3070,7 @@ impl Files {
                 .iter()
                 .take_while(|_| !job.stopped())
                 .map_while(|from| {
-                    duplicate_one(from, job)
+                    duplicate_one(from, job, exact)
                         .map_err(|failed| {
                             error = Some((tr!("duplicate-failed").to_owned(), failed))
                         })
@@ -3270,15 +3284,15 @@ impl Files {
     }
 
     /// Edit ▸ Paste copies the board's items here, Move Item Here (`moving`) moves them.
-    fn paste(self, moving: bool) {
+    fn paste(self, moving: bool, exact: bool) {
         let Some(sources) = Pasteboard::general().paste::<Vec<PathBuf>>() else {
             return;
         };
-        self.transfer_to(sources, self.current(), moving);
+        self.transfer_to(sources, self.current(), moving, exact);
     }
 
     /// Copies or moves `sources` into `folder` as Paste does, asking about taken names in the progress window.
-    fn transfer_to(self, sources: Vec<PathBuf>, folder: PathBuf, moving: bool) {
+    fn transfer_to(self, sources: Vec<PathBuf>, folder: PathBuf, moving: bool, exact: bool) {
         if sources.is_empty() {
             return;
         }
@@ -3294,6 +3308,7 @@ impl Files {
             .unwrap_or_default();
         self.transfer(Transfer {
             moving,
+            exact,
             folder,
             left: sources,
             changes: Vec::new(),
@@ -3341,6 +3356,7 @@ impl Files {
             ),
             operation => self.transfer(Transfer {
                 moving: operation == views::DropOperation::Move,
+                exact: false,
                 folder,
                 left: sources,
                 changes: Vec::new(),
@@ -3809,6 +3825,7 @@ mod tests {
     fn transfer(folder: &Path, moving: bool) -> Transfer {
         Transfer {
             moving,
+            exact: false,
             folder: folder.to_path_buf(),
             left: Vec::new(),
             changes: Vec::new(),

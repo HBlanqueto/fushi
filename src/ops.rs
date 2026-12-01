@@ -215,6 +215,24 @@ fn copy_chunks(
     }
 }
 
+/// Gives the copy `to`, and all it holds, the owner and group of `from`, as Finder's Duplicate and Paste Exactly; where
+/// the system refuses the owner (only root may give a file away) the group is kept if the user belongs to it.
+// shortcut: Finder asks for an administrator to keep another owner; ask polkit (pkexec chown) when that matters.
+pub fn keep_owner(from: &Path, to: &Path) -> io::Result<()> {
+    let source = fs::symlink_metadata(from)?;
+    let owned = std::os::unix::fs::lchown(to, Some(source.uid()), Some(source.gid()));
+    if owned.is_err() {
+        let _ = std::os::unix::fs::lchown(to, None, Some(source.gid()));
+    }
+    if source.is_dir() {
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            keep_owner(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
 /// What a Finder merge of folder `from` into folder `into` copies: the items `into` lacks, looking inside the folders
 /// both hold; `None` when a file both hold differs in size or date, where Finder offers only Stop or Replace
 /// (https://support.apple.com/guide/mac-help/organize-files-with-folders-mh26885/mac).
@@ -558,6 +576,23 @@ mod tests {
         redo.revert().unwrap();
         assert_eq!(crate::tags::tags(&file), after);
         fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn keep_owner_walks_a_copied_folder() {
+        let dir = std::env::temp_dir().join(format!("fushi-exact-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("from/inner")).unwrap();
+        fs::write(dir.join("from/inner/a"), "a").unwrap();
+        copy_item_counted(&dir.join("from"), &dir.join("to"), &|_| true).unwrap();
+        keep_owner(&dir.join("from"), &dir.join("to")).unwrap();
+        let (from, to) = (
+            fs::metadata(dir.join("from/inner/a")).unwrap(),
+            fs::metadata(dir.join("to/inner/a")).unwrap(),
+        );
+        assert_eq!((from.uid(), from.gid()), (to.uid(), to.gid()));
+        assert_eq!(from.permissions(), to.permissions());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
