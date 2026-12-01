@@ -149,6 +149,11 @@ impl Component for FinderWindow {
         let selection = use_state(Vec::<usize>::new);
         let column_path = use_state(Vec::<usize>::new);
         let column_space = use_state(|| None::<Vec<usize>>);
+        // The browser's whole path: the columns from the volume root, then `column_path` in the window's folder.
+        let browser_path = use_state(Vec::<usize>::new);
+        // A folder chosen in column view opens in column view, then and through Back and Forward, as Finder's
+        // browser keeps its view.
+        let browsing = use_hook(|| Rc::new(RefCell::new(HashSet::<PathBuf>::new())));
         // Once here, not in `views::content`, which Split View calls a second time only while it shows.
         icons::use_icon_updates();
         let expanded = use_state(HashSet::<PathBuf>::new);
@@ -425,6 +430,7 @@ impl Component for FinderWindow {
         let reset_seen = use_hook(|| {
             std::rc::Rc::new(std::cell::Cell::new(preferences.peek().folder_views_reset))
         });
+        let restoring = browsing.clone();
         use_side_effect(move || {
             let folder = history.read().current().clone();
             let preferences = preferences.read();
@@ -433,6 +439,12 @@ impl Component for FinderWindow {
             {
                 let mut folder_views = folder_views;
                 folder_views.write().clear();
+            }
+            if folder
+                .as_local()
+                .is_some_and(|folder| restoring.borrow().contains(folder))
+            {
+                return;
             }
             // While each Split View pane has its own view, the active pane's folder takes that pane's.
             let pane = split_view.read().shown.then_some(focus.read().active);
@@ -693,15 +705,61 @@ impl Component for FinderWindow {
                         .collect(),
                     _ => paths,
                 };
-                selection.set(
-                    listed
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, item)| paths.contains(&item.path))
-                        .map(|(index, _)| index)
-                        .collect(),
-                );
+                let chosen: Vec<usize> = listed
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| paths.contains(&item.path))
+                    .map(|(index, _)| index)
+                    .collect();
+                if let ([only], ViewMode::Columns) = (&chosen[..], *mode.peek()) {
+                    let mut column_path = column_path;
+                    column_path.set(vec![*only]);
+                }
+                selection.set(chosen);
                 reveal.set(None);
+            }
+        });
+        let column_chain = use_memo(move || {
+            let listing = (*sort_order.read(), *show_hidden.read());
+            match (*mode.read(), history.read().current().as_local()) {
+                (ViewMode::Columns, Some(folder)) => views::column_chain(folder, listing),
+                _ => Vec::new(),
+            }
+        });
+        use_side_effect(move || {
+            let prefix = views::chain_prefix(&column_chain.read());
+            let mut browser_path = browser_path;
+            browser_path.set_if_modified([prefix, column_path.read().clone()].concat());
+        });
+        // A choice in a column above the window's folder moves the window, as Finder's shows the chosen folder,
+        // or a chosen file's folder with the file chosen.
+        use_side_effect(move || {
+            let path = browser_path.read().clone();
+            let chain = column_chain.peek();
+            let prefix = views::chain_prefix(&chain);
+            if let Some(inside) = path.strip_prefix(&prefix[..]) {
+                let mut column_path = column_path;
+                column_path.set_if_modified(inside.to_vec());
+                return;
+            }
+            let Some((&row, column)) = path.split_last() else {
+                return;
+            };
+            let chosen = (prefix.starts_with(column))
+                .then(|| chain.get(column.len()))
+                .flatten()
+                .and_then(|(items, _)| items.get(row));
+            let shown = match chosen {
+                Some(item) if item.is_dir => Some((item.path.clone(), Vec::new())),
+                Some(item) => item
+                    .path
+                    .parent()
+                    .map(|folder| (folder.to_path_buf(), vec![item.path.clone()])),
+                None => None,
+            };
+            if let Some((folder, paths)) = shown {
+                browsing.borrow_mut().insert(folder.clone());
+                files.select_in(folder, paths);
             }
         });
         let tag_root = home.clone();
@@ -1838,7 +1896,8 @@ impl Component for FinderWindow {
             Callback::new(move |index| files.start_renaming_at(index)),
             *icon_size.read(),
             sort_order,
-            (column_path, column_space),
+            column_space,
+            (browser_path, &column_chain.read()),
             *show_hidden.read(),
             (&current, expanded, *content_size.read()),
             *grouped.read(),
@@ -1944,7 +2003,8 @@ impl Component for FinderWindow {
                         Callback::new(move |_: usize| activate(other)),
                         view.icon_size,
                         other_sort,
-                        (other_column_path, other_column_space),
+                        other_column_space,
+                        (other_column_path, &[]),
                         *show_hidden.read(),
                         (&path, other_expanded, (0.0, 0.0)),
                         view.grouped,

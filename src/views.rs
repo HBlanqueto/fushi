@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Read;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -107,7 +108,8 @@ pub fn content(
     on_start_rename: Callback<usize, ()>,
     icon_size: f32,
     sort_order: State<Option<SortOrder>>,
-    (column_path, column_space): (State<Vec<usize>>, State<Option<Vec<usize>>>),
+    column_space: State<Option<Vec<usize>>>,
+    columns: (State<Vec<usize>>, &[ChainLevel]),
     show_hidden: bool,
     (current, expanded, content_size): (&Path, State<HashSet<PathBuf>>, (f32, f32)),
     grouped: bool,
@@ -234,35 +236,45 @@ pub fn content(
         ViewMode::Columns => {
             let listing = (*sort_order.read(), show_hidden);
             let (shown, listed) = (items.to_vec(), items.to_vec());
-            let view = column_view(items, column_path, listing, options)
+            // The browser's paths start at the volume's column; the window's own folder is `prefix`.
+            let prefix = chain_prefix(columns.1);
+            let (opening, editing) = (prefix.clone(), prefix.clone());
+            let view = column_view(items, columns, listing, options)
                 .on_selection_frame(selection_frame)
-                .primary_action(move |path: Vec<usize>| match path[..] {
-                    [index] => open(vec![index]),
-                    _ => {
-                        if let Some(item) =
-                            item_at(&shown, &path, listing).filter(|item| !item.is_dir)
-                        {
-                            platform::open(&item.path);
+                .primary_action(
+                    move |path: Vec<usize>| match path.strip_prefix(&opening[..]) {
+                        Some(&[index]) => open(vec![index]),
+                        Some(path) => {
+                            if let Some(item) =
+                                item_at(&shown, path, listing).filter(|item| !item.is_dir)
+                            {
+                                platform::open(&item.path);
+                            }
                         }
-                    }
-                })
+                        None => {}
+                    },
+                )
                 // The first column is the window's own items; past it the window acts where the browser points
                 // (`column_target`), and `column_space` keeps the column whose empty space was clicked.
                 .context_menu(
                     move |column: Vec<usize>, row: Option<usize>| {
+                        // shortcut: no menu in the columns above the window's folder; add one per item there.
+                        let Some(column) = column.strip_prefix(&prefix[..]) else {
+                            return Vec::new();
+                        };
                         let mut space = column_space;
-                        space.set(row.is_none().then(|| column.clone()));
+                        space.set(row.is_none().then(|| column.to_vec()));
                         match (column.is_empty(), row) {
                             (true, row) => menu(row.into_iter().collect()),
                             // shortcut: no Open With past the first column, whose apps the window looks up by index.
                             (false, Some(row)) => {
-                                item_at(&listed, &[&column[..], &[row]].concat(), listing)
+                                item_at(&listed, &[column, &[row]].concat(), listing)
                                     .map_or_else(Vec::new, |item| {
                                         item_menu(&[&item], place, Vec::new())
                                     })
                             }
                             (false, None) => {
-                                item_at(&listed, &column, listing).map_or_else(Vec::new, |folder| {
+                                item_at(&listed, column, listing).map_or_else(Vec::new, |folder| {
                                     let has_items = !self::listed(&folder.path, listing).is_empty();
                                     background_menu((mode, grouped, false), has_items, place)
                                 })
@@ -272,7 +284,7 @@ pub fn content(
                     on_action,
                 );
             match editor {
-                Some((index, editor)) => view.editing(vec![index], editor),
+                Some((index, editor)) => view.editing([editing, vec![index]].concat(), editor),
                 None => view,
             }
             .into_element()
@@ -1175,25 +1187,29 @@ fn list_view(
 }
 
 // Only the folders on the selected path are read, so a column fills when it opens.
+fn column_node(item: &Item, options: Options) -> TreeNode {
+    let node = TreeNode::new(item.display.clone());
+    let icon_size = TableStyle::tengen().icon_size;
+    // View Options' «Mostrar íconos» off: the names move to where the icons were.
+    match options.column_icons {
+        true => node.icon(view_image(item, icon_size, options.column_icon_preview)),
+        false => node,
+    }
+    .expandable(is_folder(item))
+    .tag_dots(tags::dots(&item.tags))
+}
+
 fn column_nodes(
     items: &[Item],
     path: &[usize],
     listing: Listing,
     options: Options,
 ) -> Vec<TreeNode> {
-    let icon_size = TableStyle::tengen().icon_size;
     items
         .iter()
         .enumerate()
         .map(|(index, item)| {
-            let node = TreeNode::new(item.display.clone());
-            // View Options' «Mostrar íconos» off: the names move to where the icons were.
-            let node = match options.column_icons {
-                true => node.icon(view_image(item, icon_size, options.column_icon_preview)),
-                false => node,
-            }
-            .expandable(is_folder(item))
-            .tag_dots(tags::dots(&item.tags));
+            let node = column_node(item, options);
             match path.split_first() {
                 Some((&chosen, rest)) if chosen == index && is_folder(item) => {
                     column_nodes(&listed(&item.path, listing), rest, listing, options)
@@ -1204,6 +1220,58 @@ fn column_nodes(
             }
         })
         .collect()
+}
+
+// The columns above the window's folder hold only the folder on its path open; its column holds `path`.
+fn chain_nodes(
+    chain: &[ChainLevel],
+    items: &[Item],
+    path: &[usize],
+    (listing, options): (Listing, Options),
+) -> Vec<TreeNode> {
+    let Some(((level, chosen), rest)) = chain.split_first() else {
+        return column_nodes(items, path, listing, options);
+    };
+    level
+        .iter()
+        .enumerate()
+        .map(|(index, item)| match index == *chosen {
+            true => chain_nodes(rest, items, path, (listing, options))
+                .into_iter()
+                .fold(column_node(item, options), TreeNode::child),
+            false => column_node(item, options),
+        })
+        .collect()
+}
+
+/// A folder's items in a column above the window's folder, and which of them leads down to it.
+pub type ChainLevel = (Vec<Item>, usize);
+
+/// The folders from `folder`'s volume root down to its parent, each listed as the window lists, with the index
+/// of the folder below it: Finder's column view has a column for each (docs/finder-behavior/column-view.md).
+pub fn column_chain(folder: &Path, listing: Listing) -> Vec<ChainLevel> {
+    let Ok(device) = fs::metadata(folder).map(|metadata| metadata.dev()) else {
+        return Vec::new();
+    };
+    let mut chain: Vec<_> = folder
+        .ancestors()
+        .zip(folder.ancestors().skip(1))
+        .take_while(|(_, parent)| {
+            fs::metadata(parent).is_ok_and(|metadata| metadata.dev() == device)
+        })
+        .map_while(|(child, parent)| {
+            let items = listed(parent, listing);
+            let index = items.iter().position(|item| item.path == child)?;
+            Some((items, index))
+        })
+        .collect();
+    chain.reverse();
+    chain
+}
+
+/// The browser path of the window's own folder in `column_chain`'s columns.
+pub fn chain_prefix(chain: &[ChainLevel]) -> Vec<usize> {
+    chain.iter().map(|(_, index)| *index).collect()
 }
 
 // How the window lists a folder: its sort order and whether hidden items show.
@@ -1711,44 +1779,47 @@ fn information(rows: [(&'static str, Option<String>); 3]) -> Element {
 
 fn column_view(
     items: &[Item],
-    column_path: State<Vec<usize>>,
+    (browser_path, chain): (State<Vec<usize>>, &[ChainLevel]),
     listing: Listing,
     options: Options,
 ) -> Browser {
-    let path = column_path.read().clone();
+    let prefix = chain_prefix(chain);
+    let path = browser_path.read().clone();
+    let inside = path.strip_prefix(&prefix[..]).unwrap_or_default();
+    let nodes = chain_nodes(chain, items, inside, (listing, options));
     let items = items.to_vec();
-    let browser = Browser::new(
-        tr!("contents"),
-        column_nodes(&items, &path, listing, options),
-    )
-    .style(move |style| OutlineViewStyle {
-        column_width: BROWSER_COLUMN_WIDTH,
-        row_height: BROWSER_ROW_HEIGHT,
-        font: Font {
-            size: options.column_text_size as u32,
-            ..style.font
-        },
-        ..style
-    })
-    .selection(column_path)
-    .prefers_default_focus(true);
+    let browser = Browser::new(tr!("contents"), nodes)
+        .style(move |style| OutlineViewStyle {
+            column_width: BROWSER_COLUMN_WIDTH,
+            row_height: BROWSER_ROW_HEIGHT,
+            font: Font {
+                size: options.column_text_size as u32,
+                ..style.font
+            },
+            ..style
+        })
+        .selection(browser_path)
+        .prefers_default_focus(true);
     if !options.column_preview {
         return browser;
     }
     browser.preview(move |path| {
-        item_at(&items, &path, listing).map_or_else(
-            || rect().into_element(),
-            |item| {
-                ScrollView::new()
-                    .expanded()
-                    .child(preview(
-                        std::slice::from_ref(&item),
-                        (PREVIEW_SIZE, COLUMN_PICTURE),
-                        f32::INFINITY,
-                    ))
-                    .into_element()
-            },
-        )
+        let inside = path.strip_prefix(&prefix[..]);
+        inside
+            .and_then(|path| item_at(&items, path, listing))
+            .map_or_else(
+                || rect().into_element(),
+                |item| {
+                    ScrollView::new()
+                        .expanded()
+                        .child(preview(
+                            std::slice::from_ref(&item),
+                            (PREVIEW_SIZE, COLUMN_PICTURE),
+                            f32::INFINITY,
+                        ))
+                        .into_element()
+                },
+            )
     })
 }
 
@@ -1945,6 +2016,27 @@ mod tests {
         assert_eq!((selected["a"], selected["b"]), ((0.0, 0.0), (1.2, 0.1)));
         let missing = Positions::from([("a".into(), (1.0, 0.0))]);
         assert_eq!(clean_up(&items, &missing, &[0, 1], pitch), None);
+    }
+
+    #[test]
+    fn column_chain_lists_each_folder_above_with_the_one_below_chosen() {
+        let root = std::env::temp_dir().join(format!("fushi-chain-{}", std::process::id()));
+        let folder = root.join("b").join("c");
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir(root.join("a")).unwrap();
+        let listing = (None, false);
+        let chain = column_chain(&folder, listing);
+        let [.., (above_b, b), (above_c, c)] = &chain[..] else {
+            panic!("no folders above");
+        };
+        assert_eq!(above_b[*b].path, root.join("b"));
+        assert_eq!(
+            (above_c.len(), above_c[*c].path.clone()),
+            (1, folder.clone())
+        );
+        // The chain ends at the volume's root: its first folder's own parent is on another volume, or none.
+        assert_eq!(chain_prefix(&chain).len(), chain.len());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
