@@ -230,7 +230,13 @@ BarrierKit checkouts side by side. **Output:** a grim capture per row.
 5. `./scripts/linux-box.sh shot <file.png>` captures the screen with grim;
    `keys <wtype args>` types into the focused window, such as
    `keys -M ctrl -k 2 -m ctrl` for Ctrl+2.
-6. `./scripts/linux-box.sh down` stops the container; the machine keeps
+6. `./scripts/linux-box.sh check <fushi-tree> <barrierkit-tree>` runs what
+   Linux CI runs, `cargo fmt --check`, `cargo clippy -- -D warnings` and
+   `cargo test`, on copies of two trees, such as `git archive` exports of
+   HEAD. It exits non-zero on the first failure. The copies are removed when
+   it ends; the target dir `/cache/check-target` stays, so a warm run takes
+   about 90 s. It leaves running sessions in the box alone.
+7. `./scripts/linux-box.sh down` stops the container; the machine keeps
    running for its other containers.
 
 The box draws with Mesa's lavapipe (Vulkan on the CPU). It has no system bus

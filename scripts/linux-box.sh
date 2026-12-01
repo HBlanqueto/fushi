@@ -51,8 +51,26 @@ up() {
 	echo "vnc://127.0.0.1:5902"
 }
 
+# What CI runs on Linux, on copies of two trees (a Fushi and a BarrierKit export, for example). Only the copies go
+# when it ends: the target dir stays so the next run is warm.
+check() {
+	usage="usage: $0 check <fushi-tree> <barrierkit-tree>"
+	fushi=$(cd "${1:?$usage}" && pwd)
+	bk=$(cd "${2:?$usage}" && pwd)
+	dir=/check.$$
+	trap 'podman exec "$NAME" rm -rf "$dir"' EXIT
+	podman exec "$NAME" mkdir -p "$dir/fushi/.cargo" "$dir/barrierkit"
+	tar -C "$fushi" --exclude ./target --exclude ./.git -cf - . | podman exec -i "$NAME" tar -xf - -C "$dir/fushi"
+	tar -C "$bk" --exclude ./target --exclude ./.git -cf - . | podman exec -i "$NAME" tar -xf - -C "$dir/barrierkit"
+	printf '[patch."https://github.com/HBlanqueto/barrierkit"]\nbk = { path = "%s/barrierkit/crates/bk" }\n' "$dir" |
+		podman exec -i "$NAME" sh -c "cat >$dir/fushi/.cargo/config.toml"
+	podman exec -w "$dir/fushi" -e CARGO_TARGET_DIR=/cache/check-target "$NAME" nix develop "$SHELL_REF" -c \
+		sh -c 'cargo fmt --check && cargo clippy -- -D warnings && cargo test'
+}
+
 case "${1:-}" in
 up) up ;;
+check) shift; check "$@" ;;
 build) in_shell cargo build --release ;;
 # Fushi runs in the background inside the dev shell; its output goes to /tmp/fushi.log in the box.
 start)
