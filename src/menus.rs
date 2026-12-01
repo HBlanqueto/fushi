@@ -284,6 +284,9 @@ pub const DESELECT_ALL: Action =
     Action::new("deselect-all", || tr!("deselect-all")).shortcut(keys(OPTION_COMMAND, 'a'));
 pub const SEARCH_BY_NAME: Action = Action::new("search-by-name", || tr!("search-by-name"))
     .shortcut(keys(CONTROL_SHIFT_COMMAND, 'f'));
+// shortcut: Compress with Password stays disabled until Fushi writes AES ZIPs (a crypto crate or the system's 7z).
+pub const COMPRESS_PASSWORD: Action =
+    Action::new("compress-password", || tr!("compress-with-password"));
 pub const CLEAN_UP_SELECTION: Action =
     Action::new("clean-up-selection", || tr!("clean-up-selection"));
 pub const ENCLOSING_FOLDER_ALONE: Action =
@@ -372,6 +375,7 @@ pub fn commands() -> Commands {
                 alternate(GET_SUMMARY_INFO, false),
                 RENAME.item(false),
                 COMPRESS.item(false),
+                alternate(COMPRESS_PASSWORD, false),
                 DUPLICATE.item(false),
                 alternate(DUPLICATE_EXACTLY, false),
                 MAKE_ALIAS.item(false),

@@ -28,12 +28,13 @@ use crate::localize::tr;
 use crate::menus::{
     AS_COLUMNS, AS_GALLERY, AS_ICONS, AS_LIST, CLEAN_UP, CLEAN_UP_BY_CREATED, CLEAN_UP_BY_KIND,
     CLEAN_UP_BY_MODIFIED, CLEAN_UP_BY_NAME, CLEAN_UP_BY_SIZE, CLEAN_UP_BY_TAGS, COMPRESS,
-    COPY_PATHNAME, CUSTOMIZE_FOLDER, DELETE_IMMEDIATELY, DUPLICATE, DUPLICATE_EXACTLY, EDIT_TAGS,
-    EMPTY_TRASH, GET_INFO, MAKE_ALIAS, MOVE_TO_TRASH, NEW_FOLDER, NEW_FOLDER_WITH_SELECTION, OPEN,
-    OPEN_IN_NEW_TAB, OPEN_IN_NEW_WINDOW, OPEN_WITH, PASTE_EXACTLY, QUICK_LOOK, RENAME,
-    SHOW_INSPECTOR, SHOW_ORIGINAL, SHOW_PACKAGE_CONTENTS, SLIDESHOW, SNAP_TO_GRID, SORT_BY_CREATED,
-    SORT_BY_KIND, SORT_BY_MODIFIED, SORT_BY_NAME, SORT_BY_NONE, SORT_BY_SIZE, SORT_BY_TAGS,
-    USE_GROUPS, alternate, bare, labeled, sort_items, tag_dots, view_options_item,
+    COMPRESS_PASSWORD, COPY_PATHNAME, CUSTOMIZE_FOLDER, DELETE_IMMEDIATELY, DUPLICATE,
+    DUPLICATE_EXACTLY, EDIT_TAGS, EMPTY_TRASH, GET_INFO, MAKE_ALIAS, MOVE_TO_TRASH, NEW_FOLDER,
+    NEW_FOLDER_WITH_SELECTION, OPEN, OPEN_IN_NEW_TAB, OPEN_IN_NEW_WINDOW, OPEN_WITH, PASTE_EXACTLY,
+    QUICK_LOOK, RENAME, SHOW_INSPECTOR, SHOW_ORIGINAL, SHOW_PACKAGE_CONTENTS, SLIDESHOW,
+    SNAP_TO_GRID, SORT_BY_CREATED, SORT_BY_KIND, SORT_BY_MODIFIED, SORT_BY_NAME, SORT_BY_NONE,
+    SORT_BY_SIZE, SORT_BY_TAGS, USE_GROUPS, alternate, bare, labeled, sort_items, tag_dots,
+    view_options_item,
 };
 use crate::ops::Rename;
 use crate::view_options::Options;
@@ -904,6 +905,8 @@ fn item_menu(chosen: &[&Item], place: MenuPlace, open_with: Vec<MenuItem>) -> Ve
         let generic = if one { count } else { 0 };
         let title = tr!("compress-items", count = generic, name = name.as_str());
         menu.push(labeled(COMPRESS.item(write), title));
+        let title = tr!("compress-password", count = generic, name = name.as_str());
+        menu.push(labeled(alternate(COMPRESS_PASSWORD, false), title));
     }
     menu.extend([
         DUPLICATE.item(write),

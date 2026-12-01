@@ -528,6 +528,13 @@ compress-items = { $count ->
     [one] Comprimir “{ $name }”
    *[other] Comprimir { $count } elementos
 }
+# Compress with Password (N168.1_V1–V3), disabled.
+compress-with-password = Comprimir con contraseña…
+compress-password = { $count ->
+    [0] Comprimir con contraseña…
+    [one] Comprimir “{ $name }” con contraseña…
+   *[other] Comprimir { $count } elementos con contraseña…
+}
 archive-name = Archivo
 compress-failed = No se pudieron comprimir los elementos.
 # Quick Look's generic layout.
