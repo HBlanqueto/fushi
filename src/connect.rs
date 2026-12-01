@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
 
-use bk::app::{Shortcut, use_published};
+use bk::app::{Shortcut, use_app_storage, use_published};
+use bk::buttons::MenuButton;
+use bk::menu::MenuItem;
 use bk::prelude::*;
 use torin::prelude::Gaps;
 
@@ -45,7 +47,22 @@ pub struct ConnectPanel {
     pub connecting: State<Option<String>>,
     pub done: Callback<Option<PathBuf>, ()>,
     pub failed: Callback<String, ()>,
+    /// «Explorar»: the sheet closes and the window shows the Network place.
+    pub browse: Callback<(), ()>,
 }
+
+/// How many recent servers the address's clock menu keeps.
+const RECENT_SERVERS: usize = 10;
+
+/// `uri` first in `list`, once, keeping at most `limit`: the recent servers after a connection.
+fn remembered(list: &[String], uri: &str, limit: usize) -> Vec<String> {
+    std::iter::once(uri.to_owned())
+        .chain(list.iter().filter(|known| *known != uri).cloned())
+        .take(limit)
+        .collect()
+}
+
+const CLEAR_RECENTS: &str = "clear-recent-servers";
 
 impl Component for ConnectPanel {
     fn render(&self) -> impl IntoElement {
@@ -58,30 +75,144 @@ impl Component for ConnectPanel {
             .into_element();
         }
         let (address, connecting, done) = (self.address, self.connecting, self.done.clone());
+        // shortcut: an address counts as recent when Fushi connects to it, not once the mount succeeds.
+        let recents = use_app_storage("recent_servers", Vec::<String>::new());
+        let favorites = use_app_storage("favorite_servers", Vec::<String>::new());
+        let chosen = use_state(|| None::<usize>);
         let connect = move || {
             if let Some(uri) = server_uri(&address.peek()) {
+                let next = remembered(&recents.peek(), &uri, RECENT_SERVERS);
+                let mut recents = recents;
+                recents.set(next);
                 let mut connecting = connecting;
                 connecting.set(Some(uri));
             }
         };
         let submit = connect;
+        // Finder's clock menu beside the address: the recent servers, then «Vaciar servidores recientes…».
+        let recent_items: Vec<MenuItem> = recents
+            .read()
+            .iter()
+            .enumerate()
+            .map(|(index, uri)| MenuItem::action(format!("recent:{index}"), uri.clone()))
+            .chain([
+                MenuItem::Separator,
+                MenuItem::action(CLEAR_RECENTS, tr!("connect-clear-recents"))
+                    .with_enabled(!recents.read().is_empty()),
+            ])
+            .collect();
+        let pick_recent = move |id: String| {
+            let (mut address, mut recents) = (address, recents);
+            match id
+                .strip_prefix("recent:")
+                .and_then(|index| index.parse::<usize>().ok())
+            {
+                Some(index) => {
+                    if let Some(uri) = recents.peek().get(index).cloned() {
+                        address.set(uri);
+                    }
+                }
+                // shortcut: Finder asks first (MN3); this clears at once.
+                None if id == CLEAR_RECENTS => recents.set(Vec::new()),
+                None => {}
+            }
+        };
+        let listed = favorites.read().clone();
+        let rows: Vec<Element> = listed
+            .iter()
+            .enumerate()
+            .map(|(index, uri)| {
+                let picked = *chosen.read() == Some(index);
+                let (shown, uri) = (uri.clone(), uri.clone());
+                rect()
+                    .width(Size::fill())
+                    .padding(Gaps::new(2.0, 6.0, 2.0, 6.0))
+                    .corner_radius(4.0)
+                    .maybe(picked, |row| {
+                        row.background_style(ShapeStyle::Role(Role::SelectedContent))
+                    })
+                    .on_press(move |_| {
+                        let (mut address, mut chosen) = (address, chosen);
+                        chosen.set(Some(index));
+                        address.set(uri.clone());
+                    })
+                    .child(Text::new(shown))
+                    .into_element()
+            })
+            .collect();
+        let browse = self.browse.clone();
         VStack::new()
             .width(Size::px(460.0))
             .spacing(8.0)
             .child(Text::new(tr!("connect-title")))
             .child(
-                TextField::new(self.address, tr!("connect-address"))
+                HStack::new()
                     .width(Size::fill())
-                    .auto_focus(true)
-                    .on_submit(move |_: String| submit()),
+                    .spacing(6.0)
+                    .child(
+                        TextField::new(self.address, tr!("connect-address"))
+                            .width(Size::flex(1.0))
+                            .auto_focus(true)
+                            .on_submit(move |_: String| submit()),
+                    )
+                    .child(
+                        MenuButton::system_image(
+                            tr!("connect-recents"),
+                            Symbol::Clock,
+                            recent_items,
+                        )
+                        .on_activate(Callback::new(pick_recent)),
+                    ),
+            )
+            .child(Text::new(tr!("connect-favorites")))
+            .child(
+                ScrollView::new()
+                    .width(Size::fill())
+                    .height(Size::px(120.0))
+                    .child(VStack::new().width(Size::fill()).children(rows)),
+            )
+            .child(
+                HStack::new()
+                    .spacing(4.0)
+                    .child(
+                        IconButton::new(Symbol::Plus, tr!("connect-add")).on_press(move |_| {
+                            let mut favorites = favorites;
+                            if let Some(uri) = server_uri(&address.peek())
+                                && !favorites.peek().contains(&uri)
+                            {
+                                favorites.write().push(uri);
+                            }
+                        }),
+                    )
+                    .child(
+                        IconButton::new(Symbol::Minus, tr!("connect-remove"))
+                            .disabled(chosen.read().is_none())
+                            .on_press(move |_| {
+                                let (mut favorites, mut chosen) = (favorites, chosen);
+                                if let Some(index) = chosen
+                                    .peek()
+                                    .filter(|&index| index < favorites.peek().len())
+                                {
+                                    favorites.write().remove(index);
+                                }
+                                chosen.set(None);
+                            }),
+                    ),
             )
             .child(buttons(
-                Button::new(tr!("cancel-button"))
-                    .keyboard_shortcut(Shortcut::CANCEL_ACTION)
-                    .on_press(move |_| done.call(None)),
-                Button::new(tr!("connect-button"))
-                    .keyboard_shortcut(Shortcut::DEFAULT_ACTION)
-                    .on_press(move |_| connect()),
+                Button::new(tr!("connect-browse")).on_press(move |_| browse.call(())),
+                HStack::new()
+                    .spacing(8.0)
+                    .child(
+                        Button::new(tr!("cancel-button"))
+                            .keyboard_shortcut(Shortcut::CANCEL_ACTION)
+                            .on_press(move |_| done.call(None)),
+                    )
+                    .child(
+                        Button::new(tr!("connect-button"))
+                            .keyboard_shortcut(Shortcut::DEFAULT_ACTION)
+                            .on_press(move |_| connect()),
+                    ),
             ))
             .into_element()
     }
@@ -277,6 +408,13 @@ fn buttons(leading: impl IntoElement, trailing: impl IntoElement) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_connected_to_goes_first_in_the_recents_once() {
+        let list = vec!["smb://a".to_owned(), "smb://b".to_owned()];
+        assert_eq!(remembered(&list, "smb://b", 10), ["smb://b", "smb://a"]);
+        assert_eq!(remembered(&list, "smb://c", 2), ["smb://c", "smb://a"]);
+    }
 
     #[test]
     fn a_typed_address_becomes_a_uri_and_a_server_name() {

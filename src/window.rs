@@ -2769,6 +2769,11 @@ impl Component for FinderWindow {
                         close();
                         files.notice(tr!("operation-failed"), message);
                     }),
+                    browse: Callback::new(move |()| {
+                        close();
+                        let mut history = history;
+                        history.write().push(Location::Network);
+                    }),
                 }
                 .into_element()
             })
