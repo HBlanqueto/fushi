@@ -330,6 +330,12 @@ pub fn display_name(path: &Path) -> String {
 /// Finder browses the network on macOS, so Fushi's Network place is Linux's alone (finder-menus.md, «Left out»).
 pub const BROWSES_NETWORK: bool = false;
 
+/// Finder's ⌥⌘⌫: the kit's Control is the Mac's Command.
+pub const DELETE_IMMEDIATELY_SHORTCUT: bk::app::Shortcut = bk::app::Shortcut::new(
+    bk::prelude::Modifiers::CONTROL.union(bk::prelude::Modifiers::ALT),
+    bk::app::ShortcutKey::Named(bk::prelude::NamedKey::Backspace),
+);
+
 /// Finder browses the network on macOS; Fushi lists nothing there.
 pub fn network_items() -> Vec<(String, String)> {
     Vec::new()

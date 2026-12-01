@@ -267,7 +267,7 @@ pub const SLIDESHOW: Action =
     Action::new("slideshow", || tr!("slideshow")).shortcut(keys(OPTION_COMMAND, 'y'));
 pub const DELETE_IMMEDIATELY: Action =
     Action::new("delete-immediately", || tr!("delete-immediately"))
-        .shortcut(named(OPTION_COMMAND, NamedKey::Backspace));
+        .shortcut(platform::DELETE_IMMEDIATELY_SHORTCUT);
 pub const EJECT_CONTROL: Action =
     Action::new("eject-control", || tr!("eject")).shortcut(keys(CONTROL_COMMAND, 'e'));
 pub const EJECT_OPTION: Action =

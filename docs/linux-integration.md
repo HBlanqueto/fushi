@@ -216,6 +216,11 @@ is `user-trash` or `user-trash-full` ([icon-naming]), as COSMIC does
    Trash dialog, Get Info on the Trash). The spec says SHOULD.
 8. Watch every `info/` with inotify for the Trash window and the full or empty
    icon.
+9. Delete Immediately takes Shift+Delete, the key of Nautilus and Dolphin
+   (`platform::DELETE_IMMEDIATELY_SHORTCUT`). Finder's ⌥⌘⌫ would be
+   Ctrl+Alt+Backspace, which Malaysia's compositor takes to end the session.
+   macOS keeps ⌥⌘⌫. A focused text field keeps Backspace and Delete under any
+   modifier (BK's Linux seat), so neither deletes a file while a name is edited.
 
 **BK.** Yes. It is `NSWorkspace.recycle` and `FileManager.trashItem`, which
 BK's gap list marks absent (`docs/research/appkit-gap.md`).

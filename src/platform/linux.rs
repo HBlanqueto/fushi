@@ -1453,6 +1453,13 @@ fn gvfs_shares() -> Vec<String> {
 /// Fushi shows a Network place: GVfs's `network:///`.
 pub const BROWSES_NETWORK: bool = true;
 
+/// Delete Immediately takes Shift+Delete, as Nautilus and Dolphin do: Finder's ⌥⌘⌫ would be Ctrl+Alt+Backspace, which
+/// ends a Malaysia session (linux-integration.md, «Trash»).
+pub const DELETE_IMMEDIATELY_SHORTCUT: bk::app::Shortcut = bk::app::Shortcut::new(
+    bk::prelude::Modifiers::SHIFT,
+    bk::app::ShortcutKey::Named(bk::prelude::NamedKey::Delete),
+);
+
 /// The places GVfs finds on the network (`network:///`): each one's name and the URI that opens it, in gio's order.
 /// It waits for `gio`, so it runs off the UI thread; no GVfs, no gio or nothing found gives an empty list.
 pub fn network_items() -> Vec<(String, String)> {
