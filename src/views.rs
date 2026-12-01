@@ -288,6 +288,12 @@ pub fn content(
             // The browser's paths start at the volume's column; the window's own folder is `prefix`.
             let prefix = chain_prefix(columns.2);
             let (opening, editing, renaming) = (prefix.clone(), prefix.clone(), prefix.clone());
+            // shortcut: the columns above the window's folder neither drag nor take drops; their paths name no item here.
+            let (dragging, accepting, dropping) = (
+                (prefix.clone(), items.to_vec()),
+                (prefix.clone(), items.to_vec()),
+                (prefix.clone(), items.to_vec(), current.to_path_buf()),
+            );
             let view = column_view(items, columns, listing, options)
                 .on_selection_frame(selection_frame)
                 // shortcut: only the window's own column renames, as the window renames by its items' indexes.
@@ -296,6 +302,39 @@ pub fn content(
                         on_start_rename.call(index);
                     }
                 })
+                .draggable(move |paths: Vec<Vec<usize>>| {
+                    let (prefix, items) = &dragging;
+                    DragPayload::Files(
+                        paths
+                            .iter()
+                            .filter_map(|path| {
+                                item_at(items, path.strip_prefix(&prefix[..])?, listing)
+                            })
+                            .map(|item| item.path)
+                            .collect(),
+                    )
+                })
+                .drop_destination(
+                    move |path: Vec<usize>| {
+                        let (prefix, items) = &accepting;
+                        path.strip_prefix(&prefix[..])
+                            .and_then(|inside| item_at(items, inside, listing))
+                            .is_some_and(|item| item.is_dir && !platform::is_package(&item.path))
+                    },
+                    move |(dropped, target): (Vec<PathBuf>, Vec<usize>)| {
+                        let (prefix, items, here) = &dropping;
+                        let folder = match target.strip_prefix(&prefix[..]) {
+                            Some([]) => Some(here.clone()),
+                            Some(inside) => item_at(items, inside, listing)
+                                .filter(|item| item.is_dir)
+                                .map(|item| item.path),
+                            None => None,
+                        };
+                        if let Some(folder) = folder {
+                            drop_into.call((dropped, folder));
+                        }
+                    },
+                )
                 .primary_action(
                     move |path: Vec<usize>| match path.strip_prefix(&opening[..]) {
                         Some(&[index]) => open(vec![index]),
