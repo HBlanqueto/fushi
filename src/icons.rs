@@ -16,6 +16,7 @@ type Key = (PathBuf, u32, u64);
 
 thread_local! {
     static CACHE: RefCell<HashMap<Key, Option<Bytes>>> = RefCell::new(HashMap::new());
+    static KINDS: RefCell<HashMap<Key, Option<Bytes>>> = RefCell::new(HashMap::new());
     static FIGURES: RefCell<HashMap<(String, u32), Option<Bytes>>> = RefCell::new(HashMap::new());
     static THUMBNAILS_ARRIVED: Cell<u64> = const { Cell::new(0) };
     // The tags that tint a folder, by name; none while Settings ▸ Tags turns folder tints off.
@@ -51,9 +52,25 @@ pub fn icon(path: &Path, size: f32) -> Option<Bytes> {
                 style(path)
                     .filter(|_| !platform::is_package(path))
                     .and_then(|style| styled(&style, pixels))
-                    .or_else(|| platform::icon(path, pixels))
+                    .or_else(|| platform::icon(path, pixels, true))
                     .map(Bytes::from)
             })
+            .clone()
+    })
+}
+
+/// A file's kind icon, never its thumbnail: View Options' «Mostrar ícono de vista previa» off. A folder is drawn as
+/// `icon` draws it.
+pub fn kind_icon(path: &Path, size: f32) -> Option<Bytes> {
+    if path.is_dir() {
+        return icon(path, size);
+    }
+    let pixels = pixels(size);
+    KINDS.with(|kinds| {
+        kinds
+            .borrow_mut()
+            .entry((path.to_path_buf(), pixels, platform::icon_revision()))
+            .or_insert_with(|| platform::icon(path, pixels, false).map(Bytes::from))
             .clone()
     })
 }

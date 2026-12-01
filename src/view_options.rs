@@ -11,6 +11,7 @@ use bk::main_menu::{use_menu_enabled, use_menu_label};
 use bk::platform::WindowControls;
 use bk::prelude::*;
 use bk::views::table::SortOrder;
+use serde::{Deserialize, Serialize};
 use torin::prelude::Position;
 
 use crate::ID as APP;
@@ -22,6 +23,48 @@ use crate::settings::Preferences;
 use crate::views::{self, FolderView, ViewMode};
 
 pub const ID: &str = "view-options";
+
+/// The View Options a folder keeps beside its view, each view's own, as Finder keeps them in the folder's
+/// `.DS_Store`; the defaults are Finder's (docs/finder-behavior/view-options.md).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Options {
+    /// Icon view's «Espaciado de la cuadrícula», Finder's slider 1–100.
+    pub grid_spacing: f32,
+    pub icon_text_size: f32,
+    pub icon_preview: bool,
+    pub list_large_icons: bool,
+    pub list_text_size: f32,
+    pub relative_dates: bool,
+    pub list_icon_preview: bool,
+    pub column_text_size: f32,
+    pub column_icons: bool,
+    pub column_icon_preview: bool,
+    pub column_preview: bool,
+    /// Gallery view's «Tamaño de miniatura»: small, medium or large.
+    pub thumbnail_size: usize,
+    pub gallery_icon_preview: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            grid_spacing: 54.0,
+            icon_text_size: 12.0,
+            icon_preview: true,
+            list_large_icons: false,
+            list_text_size: 13.0,
+            relative_dates: true,
+            list_icon_preview: true,
+            column_text_size: 13.0,
+            column_icons: true,
+            column_icon_preview: true,
+            column_preview: true,
+            thumbnail_size: 1,
+            gallery_icon_preview: true,
+        }
+    }
+}
 
 /// The value of the panel's scene.
 #[derive(Clone, PartialEq)]
@@ -112,7 +155,7 @@ fn ask(change: Change) {
 /// The defaults after «Usar como predeterminado» in `view`: that view's options, the default mode unchanged.
 fn adopted(defaults: FolderView, view: FolderView) -> FolderView {
     let icons = view.mode == ViewMode::Icons;
-    FolderView::new(
+    let mut adopted = FolderView::new(
         defaults.mode,
         match icons {
             true => (defaults.sort_order(), view.arrangement()),
@@ -129,7 +172,9 @@ fn adopted(defaults: FolderView, view: FolderView) -> FolderView {
         } else {
             defaults.snaps_to_grid
         },
-    )
+    );
+    adopted.options = view.options;
+    adopted
 }
 
 fn with_sorts(
@@ -137,13 +182,15 @@ fn with_sorts(
     sort: Option<SortOrder>,
     arrangement: Option<SortOrder>,
 ) -> FolderView {
-    FolderView::new(
+    let mut sorted = FolderView::new(
         view.mode,
         (sort, arrangement),
         view.icon_size,
         view.grouped,
         view.snaps_to_grid,
-    )
+    );
+    sorted.options = view.options;
+    sorted
 }
 
 fn sort_index(order: Option<SortOrder>) -> Option<usize> {
@@ -216,14 +263,49 @@ fn popup(text: &'static str, selection: State<usize>, width: f32) -> PopUpButton
         .width(Size::px(width))
 }
 
-fn text_size(selected: usize) -> PopUpButton {
+/// A control bound to one field of the folder's `Options`, asked of the window as the rest of its view.
+macro_rules! option_mirror {
+    ($shown:expr, $field:ident) => {
+        use_mirror(
+            $shown,
+            |shown| shown.view.options.$field,
+            |shown, value| {
+                let mut view = shown.view;
+                view.options.$field = value;
+                Change::View(view)
+            },
+        )
+    };
+}
+
+/// «Tamaño del texto:» bound to a text size field of `Options`: its pop-up lists 10 to 16 points.
+macro_rules! text_size_mirror {
+    ($shown:expr, $field:ident) => {
+        use_mirror(
+            $shown,
+            |shown| (shown.view.options.$field as usize).saturating_sub(10),
+            |shown, index| {
+                let mut view = shown.view;
+                view.options.$field = (index + 10) as f32;
+                Change::View(view)
+            },
+        )
+    };
+}
+
+fn text_size(selection: State<usize>) -> PopUpButton {
     TEXT_SIZES
         .iter()
-        .fold(
-            popup(tr!("text-size"), use_state(|| selected), 66.0),
-            |popup, size| popup.item(*size),
-        )
-        .disabled(true)
+        .fold(popup(tr!("text-size"), selection, 66.0), |popup, size| {
+            popup.item(*size)
+        })
+}
+
+/// Checkboxes 20 apart from `y`.
+fn check_rows(rows: Vec<Checkbox>, y: f32) -> impl Iterator<Item = Element> {
+    rows.into_iter()
+        .enumerate()
+        .map(move |(index, row)| at(MARGIN, y + 20.0 * index as f32, row).into_element())
 }
 
 /// Rows of unbacked checkboxes, 20 apart from `y`, each in its Finder default state.
@@ -359,7 +441,9 @@ impl Component for IconOptions {
                 Change::View(view)
             },
         );
-        let spacing = use_state(|| 54.0f32);
+        let spacing = option_mirror!(shown, grid_spacing);
+        let text = text_size_mirror!(shown, icon_text_size);
+        let preview = option_mirror!(shown, icon_preview);
         let slider_width = width - 102.0;
         let slider = |text: &'static str, value: State<f32>| {
             Slider::new(text, value).style(move |style: SliderStyle| SliderStyle {
@@ -393,18 +477,17 @@ impl Component for IconOptions {
                     .range(ICON_SIZES)
                     .number_of_tick_marks(9),
             ))
-            .child(at(MARGIN, 173.0, label(tr!("grid-spacing"), false)))
+            .child(at(MARGIN, 173.0, label(tr!("grid-spacing"), true)))
             .child(at(
                 43.0,
                 190.0,
                 slider(tr!("grid-spacing"), spacing)
                     .range(1.0..=100.0)
-                    .number_of_tick_marks(8)
-                    .disabled(true),
+                    .number_of_tick_marks(8),
             ))
             .child(line(223.0, width))
-            .child(at(MARGIN, 235.0, label(tr!("text-size"), false)))
-            .child(at(121.0, 232.0, text_size(2)))
+            .child(at(MARGIN, 235.0, label(tr!("text-size"), true)))
+            .child(at(121.0, 232.0, text_size(text)))
             .child(at(MARGIN, 260.0, label(tr!("label-position"), false)))
             .child(at(
                 MARGIN,
@@ -421,10 +504,10 @@ impl Component for IconOptions {
                     .disabled(true),
             ))
             .child(line(303.0, width))
-            .children(unbacked_rows(
-                &[
-                    (tr!("show-item-info"), false),
-                    (tr!("show-icon-preview"), true),
+            .children(check_rows(
+                vec![
+                    unbacked(tr!("show-item-info"), false),
+                    check(tr!("show-icon-preview"), preview),
                 ],
                 312.0,
             ))
@@ -462,7 +545,18 @@ impl Component for ListOptions {
         let opens = opens_in(shown, ViewMode::List, width);
         let groups = group_by(shown, width);
         let sorts = sort_by(shown, false, 91.0, width);
-        let icons = use_state(|| 0usize);
+        let icons = use_mirror(
+            shown,
+            |shown| shown.view.options.list_large_icons as usize,
+            |shown, index| {
+                let mut view = shown.view;
+                view.options.list_large_icons = index == 1;
+                Change::View(view)
+            },
+        );
+        let text = text_size_mirror!(shown, list_text_size);
+        let relative = option_mirror!(shown, relative_dates);
+        let preview = option_mirror!(shown, list_icon_preview);
         // Finder's iCloud Status, Last Modified By and Shared By columns are left out (Apple services).
         let columns = [
             (tr!("date-modified"), true),
@@ -482,7 +576,7 @@ impl Component for ListOptions {
             .children(groups)
             .children(sorts)
             .child(line(119.0, width))
-            .child(at(MARGIN, 146.0, label(tr!("icon-size-label"), false)))
+            .child(at(MARGIN, 146.0, label(tr!("icon-size-label"), true)))
             .child(at(
                 143.0,
                 168.0,
@@ -495,19 +589,18 @@ impl Component for ListOptions {
                         ..style
                     })
                     .option(tr!("icon-size-small"))
-                    .option(tr!("icon-size-large"))
-                    .disabled(true),
+                    .option(tr!("icon-size-large")),
             ))
-            .child(at(MARGIN, 195.0, label(tr!("text-size"), false)))
-            .child(at(121.0, 192.0, text_size(3)))
+            .child(at(MARGIN, 195.0, label(tr!("text-size"), true)))
+            .child(at(121.0, 192.0, text_size(text)))
             .child(at(MARGIN, 220.0, label(tr!("show-columns"), false)))
             .children(unbacked_rows(&columns, 238.0))
             .child(line(420.0, width))
-            .children(unbacked_rows(
-                &[
-                    (tr!("use-relative-dates"), true),
-                    (tr!("calculate-all-sizes"), false),
-                    (tr!("show-icon-preview"), true),
+            .children(check_rows(
+                vec![
+                    check(tr!("use-relative-dates"), relative),
+                    unbacked(tr!("calculate-all-sizes"), false),
+                    check(tr!("show-icon-preview"), preview),
                 ],
                 429.0,
             ))
@@ -526,21 +619,28 @@ impl Component for ColumnOptions {
     fn render(&self) -> impl IntoElement {
         let (shown, size) = (self.shown, self.size);
         let width = size.0;
+        let opens = opens_in(shown, ViewMode::Columns, width);
+        let groups = group_by(shown, width);
+        let sorts = sort_by(shown, false, 91.0, width);
+        let text = text_size_mirror!(shown, column_text_size);
+        let icons = option_mirror!(shown, column_icons);
+        let preview = option_mirror!(shown, column_icon_preview);
+        let preview_column = option_mirror!(shown, column_preview);
         rect()
             .width(Size::px(width))
             .height(Size::px(size.1))
-            .children(opens_in(shown, ViewMode::Columns, width))
-            .children(group_by(shown, width))
-            .children(sort_by(shown, false, 91.0, width))
+            .children(opens)
+            .children(groups)
+            .children(sorts)
             .child(line(119.0, width))
-            .child(at(MARGIN, 131.0, label(tr!("text-size"), false)))
-            .child(at(121.0, 128.0, text_size(3)))
-            .children(unbacked_rows(
-                &[
-                    (tr!("show-icons"), true),
-                    (tr!("show-icon-preview"), true),
-                    (tr!("show-preview-column"), true),
-                    (tr!("resize-columns-to-fit"), false),
+            .child(at(MARGIN, 131.0, label(tr!("text-size"), true)))
+            .child(at(121.0, 128.0, text_size(text)))
+            .children(check_rows(
+                vec![
+                    check(tr!("show-icons"), icons),
+                    check(tr!("show-icon-preview"), preview),
+                    check(tr!("show-preview-column"), preview_column),
+                    unbacked(tr!("resize-columns-to-fit"), false),
                 ],
                 156.0,
             ))
@@ -573,35 +673,40 @@ impl Component for GalleryOptions {
             tr!("thumbnail-medium"),
             tr!("thumbnail-large"),
         ];
-        let medium = 1;
+        let chosen = option_mirror!(shown, thumbnail_size);
+        // One radio under each picture: each is a group of one, and choosing it sets the size.
+        let picks = [0, 1, 2].map(|index| {
+            let pick = use_state(move || usize::from(*chosen.peek() != index));
+            use_side_effect(move || {
+                let mut pick = pick;
+                pick.set_if_modified(usize::from(*chosen.read() != index));
+            });
+            use_side_effect(move || {
+                if *pick.read() == 0 && *chosen.peek() != index {
+                    let mut chosen = chosen;
+                    chosen.set(index);
+                }
+            });
+            pick
+        });
+        let preview = option_mirror!(shown, gallery_icon_preview);
         let thumbnails = lefts
             .zip(THUMBNAILS)
             .zip(titles)
             .enumerate()
             .flat_map(|(index, ((left, (w, h)), title))| {
                 [
-                    at(
-                        left,
-                        176.0 - h,
-                        rect()
-                            .opacity(CheckboxStyle::tengen().disabled_opacity)
-                            .child(Image::system(Symbol::Photo).size(w)),
-                    )
-                    .into_element(),
+                    at(left, 176.0 - h, Image::system(Symbol::Photo).size(w)).into_element(),
                     at(
                         left + w / 2.0 - 8.0,
                         182.0,
-                        RadioGroup::new(
-                            title,
-                            use_state(move || if index == medium { 0 } else { 1 }),
-                        )
-                        .size(ControlSize::Small)
-                        .style(|style: RadioGroupStyle| RadioGroupStyle {
-                            label_position: None,
-                            ..style
-                        })
-                        .option(title)
-                        .disabled(true),
+                        RadioGroup::new(title, picks[index])
+                            .size(ControlSize::Small)
+                            .style(|style: RadioGroupStyle| RadioGroupStyle {
+                                label_position: None,
+                                ..style
+                            })
+                            .option(title),
                     )
                     .into_element(),
                 ]
@@ -613,14 +718,14 @@ impl Component for GalleryOptions {
             .children(opens)
             .children(sorts)
             .child(line(91.0, width))
-            .child(at(MARGIN, 100.0, label(tr!("thumbnail-size"), false)))
+            .child(at(MARGIN, 100.0, label(tr!("thumbnail-size"), true)))
             .children(thumbnails)
             .child(line(204.0, width))
-            .children(unbacked_rows(
-                &[
-                    (tr!("show-preview-column"), false),
-                    (tr!("show-icon-preview"), true),
-                    (tr!("show-filename"), false),
+            .children(check_rows(
+                vec![
+                    unbacked(tr!("show-preview-column"), false),
+                    check(tr!("show-icon-preview"), preview),
+                    unbacked(tr!("show-filename"), false),
                 ],
                 213.0,
             ))
@@ -693,6 +798,28 @@ impl Component for ViewOptionsPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_spacing_and_list_rows_follow_finders_measurements() {
+        let pitch = |spacing| views::icon_grid(104.0, spacing, 1000.0).0;
+        let plain = pitch(54.0);
+        assert_eq!(pitch(30.0), plain);
+        assert!((pitch(100.0).0 - plain.0 - 44.0).abs() <= 2.0);
+        assert!((plain.1 - pitch(1.0).1 - 16.0).abs() <= 1.0);
+        let small = |size| {
+            views::list_metrics(Options {
+                list_text_size: size,
+                ..Options::default()
+            })
+        };
+        assert_eq!(small(10.0), (16.0, 20.0));
+        assert_eq!(small(16.0), (16.0, 23.0));
+        let large = Options {
+            list_large_icons: true,
+            ..Options::default()
+        };
+        assert_eq!(views::list_metrics(large), (32.0, 36.0));
+    }
 
     #[test]
     fn use_as_defaults_takes_the_views_own_options_and_keeps_the_default_mode() {

@@ -563,8 +563,10 @@ fn save(dir: &Path, name: &str, png: &[u8]) -> io::Result<()> {
 /// The PNG or SVG bytes of the icon for `path`, `size` pixels square: a file's thumbnail, as Finder previews
 /// its icons; else the theme icon of a special folder by name, a `.desktop` launcher by its `Icon` (as Finder draws
 /// an app bundle) or any other file by its MIME type.
-pub fn icon(path: &Path, size: u32) -> Option<Vec<u8>> {
-    if path.is_file()
+/// `previews` off draws the kind's icon even where a thumbnail would show.
+pub fn icon(path: &Path, size: u32, previews: bool) -> Option<Vec<u8>> {
+    if previews
+        && path.is_file()
         && let Some(png) = thumbnail(path, size)
     {
         return Some(png);

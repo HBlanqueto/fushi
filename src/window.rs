@@ -151,6 +151,8 @@ impl Component for FinderWindow {
         let content_size = use_state(|| (0.0f32, 0.0f32));
         let grouped = use_state(|| false);
         let snaps_to_grid = use_state(|| false);
+        // View ▸ Show View Options: the folder's options for each view.
+        let view_settings = use_state(view_options::Options::default);
         let sort_order = use_state(|| {
             Some(SortOrder {
                 column: views::NAME,
@@ -440,15 +442,19 @@ impl Component for FinderWindow {
             grouped.set_if_modified(view.grouped);
             let mut snaps_to_grid = snaps_to_grid;
             snaps_to_grid.set_if_modified(view.snaps_to_grid);
+            let mut view_settings = view_settings;
+            view_settings.set_if_modified(view.options);
         });
         let live_view = move || {
-            views::FolderView::new(
+            let mut view = views::FolderView::new(
                 *mode.read(),
                 (*sort_order.read(), *arrangement.read()),
                 *icon_size.read(),
                 *grouped.read(),
                 *snaps_to_grid.read(),
-            )
+            );
+            view.options = *view_settings.read();
+            view
         };
         let view_changed = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
         use_side_effect(move || {
@@ -503,6 +509,8 @@ impl Component for FinderWindow {
             icon_size.set_if_modified(view.icon_size);
             grouped.set_if_modified(view.grouped);
             snaps_to_grid.set_if_modified(view.snaps_to_grid);
+            let mut view_settings = view_settings;
+            view_settings.set_if_modified(view.options);
         });
         use_side_effect({
             let mut shown = None::<Location>;
@@ -936,8 +944,11 @@ impl Component for FinderWindow {
                     let mut folder_positions = folder_positions;
                     let stored = folder_positions.peek().get(&folder).cloned();
                     let listed = items.peek();
-                    let (pitch, columns) =
-                        views::icon_grid(*icon_size.peek(), content_size.peek().0);
+                    let (pitch, columns) = views::icon_grid(
+                        *icon_size.peek(),
+                        view_settings.peek().grid_spacing,
+                        content_size.peek().0,
+                    );
                     let cleaned: Vec<usize> = match id == CLEAN_UP.id {
                         true => (0..listed.len()).collect(),
                         false => selection.peek().clone(),
@@ -1810,6 +1821,7 @@ impl Component for FinderWindow {
             free_arrangement,
             place,
             Callback::new(move |frame| framing.set(frame)),
+            *view_settings.read(),
         );
         // Finder's scope bar stands under the toolbar while a search shows its results.
         let content = match searching {
@@ -1918,6 +1930,7 @@ impl Component for FinderWindow {
                             snaps: false,
                         },
                         Callback::new(|_: Area| ()),
+                        view.options,
                     ))
                     // The pane that is not active dims its bars, as Finder's inactive window does.
                     .safe_area_bar(

@@ -47,12 +47,14 @@ pub fn places(home: &Path) -> Vec<Place> {
 /// The PNG of the icon Finder shows for `path`, `size` pixels square: its thumbnail once QuickLook has
 /// made one, as Finder's icon preview, else the artwork for that size, scaled with AppKit's own filter.
 /// A symlink shows its kind's artwork with the alias arrow, as Finder's.
-pub fn icon(path: &Path, size: u32) -> Option<Vec<u8>> {
+/// `previews` off draws the kind's artwork even where a thumbnail would show.
+pub fn icon(path: &Path, size: u32, previews: bool) -> Option<Vec<u8>> {
     let scale = *bk::prelude::Platform::get()
         .current_window()
         .scale_factor
         .read();
-    if !path.is_symlink()
+    if previews
+        && !path.is_symlink()
         && f64::from(size) >= thumbnail_minimum(path) * scale
         && let Some(png) = thumbnail(path, size)
     {

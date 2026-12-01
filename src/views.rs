@@ -36,6 +36,7 @@ use crate::menus::{
     USE_GROUPS, alternate, bare, labeled, sort_items, tag_dots, view_options_item,
 };
 use crate::ops::Rename;
+use crate::view_options::Options;
 use crate::{format, icons, info, platform, tags};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,7 +89,8 @@ const TEXT_CORNER: f32 = 6.0;
 // 48 pt thumbnails sit 11 pt apart, the selected one on a backing 3 pt larger on each side, over a
 // 19 pt scroller.
 const GALLERY_INSET: f32 = 32.0;
-const THUMBNAIL: f32 = 48.0;
+/// Gallery view's thumbnail sizes, small, medium and large (docs/finder-behavior/gallery-view.md "Thumbnail sizes").
+const THUMBNAILS: [f32; 3] = [32.0, 48.0, 64.0];
 const THUMBNAIL_GAP: f32 = 11.0;
 const THUMBNAIL_BACKING: f32 = 3.0;
 const GALLERY_SCROLLER: f32 = 19.0;
@@ -113,6 +115,7 @@ pub fn content(
     free: Option<Arrangement>,
     place: MenuPlace,
     selection_frame: Callback<Area, ()>,
+    options: Options,
 ) -> Element {
     let menu = {
         let (listed, view) = (items.to_vec(), (mode, grouped, free.is_some()));
@@ -128,7 +131,7 @@ pub fn content(
     match mode {
         ViewMode::Icons => {
             let menu = menu.clone();
-            let view = icon_view(items, selection, open, icon_size, grouped)
+            let view = icon_view(items, selection, open, icon_size, grouped, options)
                 .on_selection_frame(selection_frame)
                 .context_menu(move |targets| menu(targets), on_action)
                 .rename_action(on_start_rename)
@@ -158,7 +161,7 @@ pub fn content(
         }
         ViewMode::List => {
             let menu = menu.clone();
-            let view = list_view(items, selection, open, sort_order)
+            let view = list_view(items, selection, open, sort_order, options)
                 .on_selection_frame(selection_frame)
                 .draggable(drag_payload(items))
                 .drag_preview(drag_preview(items, TableStyle::tengen().icon_size))
@@ -221,6 +224,7 @@ pub fn content(
                         (width, height - insets.top - insets.bottom),
                         (on_action.clone(), place, grouped),
                         selection_frame.clone(),
+                        options,
                     ))
                     .into_element()
             })
@@ -229,7 +233,7 @@ pub fn content(
         ViewMode::Columns => {
             let listing = (*sort_order.read(), show_hidden);
             let (shown, listed) = (items.to_vec(), items.to_vec());
-            let view = column_view(items, column_path, listing)
+            let view = column_view(items, column_path, listing, options)
                 .on_selection_frame(selection_frame)
                 .primary_action(move |path: Vec<usize>| match path[..] {
                     [index] => open(vec![index]),
@@ -552,6 +556,15 @@ fn size_key(item: &Item) -> Option<u64> {
     (!item.is_dir).then_some(item.size)
 }
 
+/// An item's thumbnail, or with `previews` off its kind's icon, as View Options' «Mostrar ícono de vista previa».
+fn view_image(item: &Item, size: f32, previews: bool) -> Image {
+    match previews {
+        true => item_image(item, size),
+        false => icons::kind_icon(&item.path, size)
+            .map_or_else(|| item_image(item, size), |png| Image::data(png).size(size)),
+    }
+}
+
 fn item_image(item: &Item, size: f32) -> Image {
     match icons::icon(&item.path, size) {
         Some(png) => Image::data(png),
@@ -579,6 +592,9 @@ pub struct FolderView {
     /// Sort By ▸ Snap to Grid, which only a free arrangement (Sort By None) uses.
     #[serde(default)]
     pub snaps_to_grid: bool,
+    /// The ⌘J panel's options for each view (view_options.rs).
+    #[serde(default)]
+    pub options: Options,
 }
 
 impl FolderView {
@@ -598,6 +614,7 @@ impl FolderView {
             icon_size,
             grouped,
             snaps_to_grid,
+            options: Options::default(),
         }
     }
 
@@ -683,8 +700,8 @@ pub fn clean_up_by(id: &str, items: &[Item], columns: usize) -> Positions {
 }
 
 /// The icon view's grid pitch at `icon_size` and the columns that fit `width`, as it lays them out.
-pub fn icon_grid(icon_size: f32, width: f32) -> ((f32, f32), usize) {
-    let pitch = grid_pitch(icon_size);
+pub fn icon_grid(icon_size: f32, spacing: f32, width: f32) -> ((f32, f32), usize) {
+    let pitch = grid_pitch(icon_size, spacing);
     (
         pitch,
         ((width - 2.0 * COLLECTION.inset) / pitch.0).floor() as usize,
@@ -995,11 +1012,13 @@ fn sort_checked(icons: bool, free: bool, place: MenuPlace) -> Vec<MenuItem> {
 
 // Finder's grid, measured with its icon size slider: columns stay 112 pt apart up to 80 pt icons,
 // then grow with the icon; rows are 112 pt apart at the default 64 pt icon and grow with it too.
-fn grid_pitch(icon_size: f32) -> (f32, f32) {
+// View Options' grid spacing (1–100, Finder's 54 draws the plain pitch) widens the columns above 65 and shortens the
+// rows below 27, as measured at 104 pt icons (docs/finder-behavior/icon-view.md "Grid spacing").
+fn grid_pitch(icon_size: f32, spacing: f32) -> (f32, f32) {
     let grown = icon_size * 1.125;
     (
-        COLLECTION.tile.max(grown + 9.0),
-        grown + COLLECTION.tile - COLLECTION.icon * 1.125,
+        COLLECTION.tile.max(grown + 9.0) + (spacing - 65.0).max(0.0) * 1.2,
+        grown + COLLECTION.tile - COLLECTION.icon * 1.125 - (27.0 - spacing).max(0.0) * 0.6,
     )
 }
 
@@ -1009,8 +1028,9 @@ fn icon_view(
     open: impl Fn(Vec<usize>) + 'static,
     icon_size: f32,
     grouped: bool,
+    options: Options,
 ) -> CollectionView {
-    let (tile_width, tile_height) = grid_pitch(icon_size);
+    let (tile_width, tile_height) = grid_pitch(icon_size, options.grid_spacing);
     let mut group = None;
     items
         .iter()
@@ -1019,6 +1039,10 @@ fn icon_view(
                 icon_size,
                 tile_width,
                 tile_height,
+                font: Font {
+                    size: options.icon_text_size as u32,
+                    ..style.font
+                },
                 ..style
             }),
             |view, item| {
@@ -1029,7 +1053,10 @@ fn icon_view(
                     }
                     _ => view,
                 };
-                view.item(item_image(item, icon_size), item.display.clone())
+                view.item(
+                    view_image(item, icon_size, options.icon_preview),
+                    item.display.clone(),
+                )
             },
         )
         .tag_dots(items.iter().map(|item| tags::dots(&item.tags)).collect())
@@ -1037,11 +1064,24 @@ fn icon_view(
         .primary_action(open)
 }
 
+/// List view's icon size and row height: 16 pt icons in rows that grow with text past 13 pt, or 32 pt icons in 36 pt
+/// rows (docs/finder-behavior/list-view.md "Row height by option").
+pub fn list_metrics(options: Options) -> (f32, f32) {
+    match options.list_large_icons {
+        true => (32.0, 36.0),
+        false => (
+            16.0,
+            LIST_ROW_HEIGHT + (options.list_text_size - 13.0).max(0.0),
+        ),
+    }
+}
+
 fn list_view(
     items: &[Item],
     selection: State<Vec<usize>>,
     open: impl Fn(Vec<usize>) + 'static,
     sort_order: State<Option<SortOrder>>,
+    options: Options,
 ) -> Table {
     let sizes: Rc<Vec<String>> = Rc::new(
         items
@@ -1055,7 +1095,11 @@ fn list_view(
             })
             .collect(),
     );
-    let icon_size = TableStyle::tengen().icon_size;
+    let (icon_size, row_height) = list_metrics(options);
+    let date = match options.relative_dates {
+        true => format::date_modified,
+        false => format::date_absolute,
+    };
     let rows: Rc<Vec<Vec<String>>> = Rc::new(
         items
             .iter()
@@ -1063,7 +1107,7 @@ fn list_view(
             .map(|(item, size)| {
                 vec![
                     item.display.clone(),
-                    item.modified.map(format::date_modified).unwrap_or_default(),
+                    item.modified.map(date).unwrap_or_default(),
                     size.clone(),
                     finder_kind(item, KIND_TEXT_WIDTH),
                 ]
@@ -1089,8 +1133,13 @@ fn list_view(
             ),
             |table, (column, width)| table.column_width(column, width),
         )
-        .style(|style| TableStyle {
-            row_height: LIST_ROW_HEIGHT,
+        .style(move |style| TableStyle {
+            row_height,
+            icon_size,
+            font: Font {
+                size: options.list_text_size as u32,
+                ..style.font
+            },
             header_label: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
             ..style
         })
@@ -1100,7 +1149,7 @@ fn list_view(
         .icons(
             items
                 .iter()
-                .map(|item| item_image(item, icon_size))
+                .map(|item| view_image(item, icon_size, options.list_icon_preview))
                 .collect(),
         )
         .tag_dots(items.iter().map(|item| tags::dots(&item.tags)).collect())
@@ -1123,19 +1172,28 @@ fn list_view(
 }
 
 // Only the folders on the selected path are read, so a column fills when it opens.
-fn column_nodes(items: &[Item], path: &[usize], listing: Listing) -> Vec<TreeNode> {
+fn column_nodes(
+    items: &[Item],
+    path: &[usize],
+    listing: Listing,
+    options: Options,
+) -> Vec<TreeNode> {
     let icon_size = TableStyle::tengen().icon_size;
     items
         .iter()
         .enumerate()
         .map(|(index, item)| {
-            let node = TreeNode::new(item.display.clone())
-                .icon(item_image(item, icon_size))
-                .expandable(is_folder(item))
-                .tag_dots(tags::dots(&item.tags));
+            let node = TreeNode::new(item.display.clone());
+            // View Options' «Mostrar íconos» off: the names move to where the icons were.
+            let node = match options.column_icons {
+                true => node.icon(view_image(item, icon_size, options.column_icon_preview)),
+                false => node,
+            }
+            .expandable(is_folder(item))
+            .tag_dots(tags::dots(&item.tags));
             match path.split_first() {
                 Some((&chosen, rest)) if chosen == index && is_folder(item) => {
-                    column_nodes(&listed(&item.path, listing), rest, listing)
+                    column_nodes(&listed(&item.path, listing), rest, listing, options)
                         .into_iter()
                         .fold(node, TreeNode::child)
                 }
@@ -1648,32 +1706,47 @@ fn information(rows: [(&'static str, Option<String>); 3]) -> Element {
     list.into_element()
 }
 
-fn column_view(items: &[Item], column_path: State<Vec<usize>>, listing: Listing) -> Browser {
+fn column_view(
+    items: &[Item],
+    column_path: State<Vec<usize>>,
+    listing: Listing,
+    options: Options,
+) -> Browser {
     let path = column_path.read().clone();
     let items = items.to_vec();
-    Browser::new(tr!("contents"), column_nodes(&items, &path, listing))
-        .style(|style| OutlineViewStyle {
-            column_width: BROWSER_COLUMN_WIDTH,
-            row_height: BROWSER_ROW_HEIGHT,
-            ..style
-        })
-        .selection(column_path)
-        .prefers_default_focus(true)
-        .preview(move |path| {
-            item_at(&items, &path, listing).map_or_else(
-                || rect().into_element(),
-                |item| {
-                    ScrollView::new()
-                        .expanded()
-                        .child(preview(
-                            std::slice::from_ref(&item),
-                            (PREVIEW_SIZE, COLUMN_PICTURE),
-                            f32::INFINITY,
-                        ))
-                        .into_element()
-                },
-            )
-        })
+    let browser = Browser::new(
+        tr!("contents"),
+        column_nodes(&items, &path, listing, options),
+    )
+    .style(move |style| OutlineViewStyle {
+        column_width: BROWSER_COLUMN_WIDTH,
+        row_height: BROWSER_ROW_HEIGHT,
+        font: Font {
+            size: options.column_text_size as u32,
+            ..style.font
+        },
+        ..style
+    })
+    .selection(column_path)
+    .prefers_default_focus(true);
+    if !options.column_preview {
+        return browser;
+    }
+    browser.preview(move |path| {
+        item_at(&items, &path, listing).map_or_else(
+            || rect().into_element(),
+            |item| {
+                ScrollView::new()
+                    .expanded()
+                    .child(preview(
+                        std::slice::from_ref(&item),
+                        (PREVIEW_SIZE, COLUMN_PICTURE),
+                        f32::INFINITY,
+                    ))
+                    .into_element()
+            },
+        )
+    })
 }
 
 fn gallery_view(
@@ -1683,9 +1756,11 @@ fn gallery_view(
     (width, height): (f32, f32),
     (on_action, place, grouped): (Callback<String, ()>, MenuPlace, bool),
     selection_frame: Callback<Area, ()>,
+    options: Options,
 ) -> impl IntoElement {
-    let strip = THUMBNAIL + 2.0 * THUMBNAIL_BACKING + GALLERY_SCROLLER;
-    let preview = (width.min(height - strip) - 2.0 * GALLERY_INSET).max(THUMBNAIL);
+    let thumbnail = THUMBNAILS[options.thumbnail_size.min(THUMBNAILS.len() - 1)];
+    let strip = thumbnail + 2.0 * THUMBNAIL_BACKING + GALLERY_SCROLLER;
+    let preview = (width.min(height - strip) - 2.0 * GALLERY_INSET).max(thumbnail);
     let open = Rc::new(open);
     let selected = selection.read().clone();
     let chosen = selected.last().copied();
@@ -1709,8 +1784,8 @@ fn gallery_view(
             false => item_menu(&[item], place, Vec::new()),
         };
         rect()
-            .width(Size::px(THUMBNAIL + 2.0 * THUMBNAIL_BACKING))
-            .height(Size::px(THUMBNAIL + 2.0 * THUMBNAIL_BACKING))
+            .width(Size::px(thumbnail + 2.0 * THUMBNAIL_BACKING))
+            .height(Size::px(thumbnail + 2.0 * THUMBNAIL_BACKING))
             .center()
             .corner_radius(THUMBNAIL_BACKING * 2.0)
             .maybe(chosen == Some(index), |thumbnail| {
@@ -1749,7 +1824,7 @@ fn gallery_view(
                 }
             })
             .context_menu(menu, on_action.clone())
-            .child(item_image(item, THUMBNAIL))
+            .child(view_image(item, thumbnail, options.gallery_icon_preview))
             .into_element()
     });
     let (count, step_open) = (items.len(), open.clone());
@@ -1799,7 +1874,7 @@ fn gallery_view(
                 .center()
                 .maybe_child(chosen.and_then(|index| items.get(index)).map(|item| {
                     rect()
-                        .child(item_image(item, preview))
+                        .child(view_image(item, preview, options.gallery_icon_preview))
                         .context_menu(selection_menu.clone(), on_action.clone())
                 })),
         )
