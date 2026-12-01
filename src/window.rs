@@ -2847,6 +2847,13 @@ enum Prompt {
         name: State<String>,
         to_sidebar: State<bool>,
     },
+    /// A saved search's name already taken: the save panel's «¿Quieres reemplazarlo?», then the save.
+    ReplaceSavedSearch {
+        path: PathBuf,
+        text: String,
+        scope: PathBuf,
+        to_sidebar: bool,
+    },
 }
 
 fn is_saved_search(path: &Path) -> bool {
@@ -3515,6 +3522,28 @@ impl Files {
 
     fn alert_view(self) -> Alert {
         match self.prompt.read().clone() {
+            Prompt::ReplaceSavedSearch {
+                path,
+                text,
+                scope,
+                to_sidebar,
+            } => {
+                let name = path
+                    .file_name()
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                let folder = path
+                    .parent()
+                    .map(platform::display_name)
+                    .unwrap_or_default();
+                warning(
+                    tr!("saved-search-exists", name = name),
+                    tr!("saved-search-exists-hint", folder = folder),
+                )
+                .destructive()
+                .confirm(tr!("replace"), move |_| {
+                    self.write_saved_search(path.clone(), &text, &scope, to_sidebar)
+                })
+            }
             Prompt::SaveSearch {
                 text,
                 scope,
@@ -4580,7 +4609,7 @@ impl Files {
     }
 
     /// Saves the search as `name` in the saved searches' folder and, with `to_sidebar`, lists it under Favorites; a name
-    /// in use or one the disk refuses is told, as a rename's.
+    /// the disk refuses is told, and one in use asks the save panel's replace question first.
     fn save_search(self, name: &str, text: &str, scope: &Path, to_sidebar: bool) {
         let name = name.trim();
         if name.is_empty() {
@@ -4589,11 +4618,21 @@ impl Files {
         if ops::refusal(name).is_some() {
             return self.notice(tr!("name-unusable", name = name.to_owned()), "");
         }
-        let dir = platform::saved_searches_dir();
-        let path = dir.join(format!("{name}.{}", platform::SAVED_SEARCH_EXTENSION));
-        if path.exists() {
-            return self.notice(tr!("name-taken", name = name.to_owned()), "");
+        let path = platform::saved_searches_dir()
+            .join(format!("{name}.{}", platform::SAVED_SEARCH_EXTENSION));
+        match path.exists() {
+            true => self.alert(Prompt::ReplaceSavedSearch {
+                path,
+                text: text.to_owned(),
+                scope: scope.to_path_buf(),
+                to_sidebar,
+            }),
+            false => self.write_saved_search(path, text, scope, to_sidebar),
         }
+    }
+
+    fn write_saved_search(self, path: PathBuf, text: &str, scope: &Path, to_sidebar: bool) {
+        let dir = platform::saved_searches_dir();
         if let Err(error) =
             fs::create_dir_all(&dir).and_then(|()| platform::save_search(&path, text, scope))
         {
