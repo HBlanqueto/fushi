@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::os::unix::fs::{MetadataExt, symlink};
@@ -295,6 +295,17 @@ impl Component for FinderWindow {
                 &expanded.read(),
                 (*sort_order.read(), *show_hidden.read()),
             )
+        });
+        // View Options' «Calcular todos los tamaños»: list view's folders, measured off the UI thread.
+        let folder_sizes = view_options::use_folder_sizes(move || {
+            (*mode.read() == ViewMode::List && view_settings.read().calculate_sizes).then(|| {
+                items
+                    .read()
+                    .iter()
+                    .filter(|item| item.is_dir)
+                    .map(|item| item.path.clone())
+                    .collect()
+            })
         });
         // The browser's path is indexes: a new listing finds the chosen items again by path, as Finder keeps its
         // columns open while their folders change.
@@ -1961,6 +1972,7 @@ impl Component for FinderWindow {
                 .read()
                 .with_columns(preferences.read().column_view),
             list_hidden,
+            &folder_sizes.read(),
         );
         // Finder's scope bar stands under the toolbar while a search shows its results.
         let content = match searching {
@@ -2072,6 +2084,7 @@ impl Component for FinderWindow {
                         Callback::new(|_: Area| ()),
                         view.options.with_columns(preferences.read().column_view),
                         other_list_hidden,
+                        &HashMap::new(),
                     ))
                     // The pane that is not active dims its bars, as Finder's inactive window does.
                     .safe_area_bar(

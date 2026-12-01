@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -140,6 +140,7 @@ pub fn content(
     selection_frame: Callback<Area, ()>,
     options: Options,
     list_hidden: State<Vec<usize>>,
+    folder_sizes: &HashMap<PathBuf, u64>,
 ) -> Element {
     let menu = {
         let (listed, view) = (items.to_vec(), (mode, grouped, free.is_some()));
@@ -185,7 +186,14 @@ pub fn content(
         }
         ViewMode::List => {
             let menu = menu.clone();
-            let view = list_view(items, selection, open, sort_order, options, list_hidden)
+            let view = list_view(
+                items,
+                selection,
+                open,
+                sort_order,
+                options,
+                (list_hidden, folder_sizes),
+            )
                 .on_selection_frame(selection_frame)
                 .draggable(drag_payload(items))
                 .drag_preview(drag_preview(items, TableStyle::tengen().icon_size))
@@ -1174,17 +1182,18 @@ fn list_view(
     open: impl Fn(Vec<usize>) + 'static,
     sort_order: State<Option<SortOrder>>,
     options: Options,
-    hidden: State<Vec<usize>>,
+    (hidden, folder_sizes): (State<Vec<usize>>, &HashMap<PathBuf, u64>),
 ) -> Table {
     let shown = |column: usize| !hidden.read().contains(&column);
     let sizes: Rc<Vec<String>> = Rc::new(
         items
             .iter()
             .map(|item| {
-                if item.is_dir {
-                    tr!("no-size").to_string()
-                } else {
-                    format::byte_count(item.size)
+                // «Calcular todos los tamaños» writes a folder's total once measured; until then, and off, «--».
+                match (item.is_dir, folder_sizes.get(&item.path)) {
+                    (true, Some(&bytes)) => format::byte_count(bytes),
+                    (true, None) => tr!("no-size").to_string(),
+                    (false, _) => format::byte_count(item.size),
                 }
             })
             .collect(),

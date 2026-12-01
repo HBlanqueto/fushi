@@ -4,7 +4,9 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -45,6 +47,8 @@ pub struct Options {
     pub list_large_icons: bool,
     pub list_text_size: f32,
     pub relative_dates: bool,
+    /// List view's «Calcular todos los tamaños».
+    pub calculate_sizes: bool,
     pub list_icon_preview: bool,
     /// List view's «Mostrar columnas»: bit `n` shows column `n` (`views::DATE_MODIFIED` …); Name always shows.
     pub list_columns: u16,
@@ -114,6 +118,64 @@ const SIZED: [&str; 11] = [
     "zip", "gz", "tgz", "bz2", "xz", "7z", "rar", "tar", "dmg", "iso", "bin",
 ];
 
+/// «Calcular todos los tamaños»: the bytes of `item` and all it holds, a symlink as itself; None once `stop` is set.
+pub fn folder_bytes(item: &Path, stop: &AtomicBool) -> Option<u64> {
+    if stop.load(Ordering::Relaxed) {
+        return None;
+    }
+    let Ok(metadata) = std::fs::symlink_metadata(item) else {
+        return Some(0);
+    };
+    if !metadata.is_dir() {
+        return Some(metadata.len());
+    }
+    std::fs::read_dir(item)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .try_fold(0, |total, entry| {
+            Some(total + folder_bytes(&entry.path(), stop)?)
+        })
+}
+
+type SizeRequest = (Vec<PathBuf>, Arc<AtomicBool>);
+
+/// «Calcular todos los tamaños» in a window: the sizes of the folders `wanted` returns (None while the option is
+/// off), measured one after another on a thread and shown as each is known; a new listing stops the last walk.
+pub fn use_folder_sizes(
+    wanted: impl Fn() -> Option<Vec<PathBuf>> + 'static,
+) -> State<HashMap<PathBuf, u64>> {
+    let (sender, receiver) = use_hook(|| {
+        let (sender, receiver) = mpsc::channel::<SizeRequest>();
+        (sender, Rc::new(RefCell::new(Some(receiver))))
+    });
+    let sizes = use_published(HashMap::new(), move |publisher| {
+        if let Some(requests) = receiver.borrow_mut().take() {
+            std::thread::spawn(move || {
+                while let Ok(request) = requests.recv() {
+                    let (folders, stop) = requests.try_iter().last().unwrap_or(request);
+                    let mut sizes = HashMap::new();
+                    publisher.send(sizes.clone());
+                    for folder in folders {
+                        let Some(bytes) = folder_bytes(&folder, &stop) else {
+                            break;
+                        };
+                        sizes.insert(folder, bytes);
+                        publisher.send(sizes.clone());
+                    }
+                }
+            });
+        }
+    });
+    let last_stop = use_hook(|| Rc::new(RefCell::new(Arc::new(AtomicBool::new(false)))));
+    use_side_effect(move || {
+        let stop = Arc::new(AtomicBool::new(false));
+        last_stop.replace(stop.clone()).store(true, Ordering::Relaxed);
+        let _ = sender.send((wanted().unwrap_or_default(), stop));
+    });
+    sizes
+}
+
 /// List view's columns, Name included.
 const LIST_COLUMNS: usize = 10;
 
@@ -166,6 +228,7 @@ impl Default for Options {
             list_large_icons: false,
             list_text_size: 13.0,
             relative_dates: true,
+            calculate_sizes: false,
             list_icon_preview: true,
             list_columns: shown_mask(&[
                 views::DATE_CREATED,
@@ -675,6 +738,7 @@ impl Component for ListOptions {
         let text = text_size_mirror!(shown, list_text_size);
         let relative = option_mirror!(shown, relative_dates);
         let preview = option_mirror!(shown, list_icon_preview);
+        let sizes = option_mirror!(shown, calculate_sizes);
         // Finder's iCloud Status, Last Modified By and Shared By columns are left out (Apple services).
         let shown_columns = option_mirror!(shown, list_columns);
         // Finder's «Mostrar columnas», in its order: one checkbox per column bit of the folder's options.
@@ -739,7 +803,7 @@ impl Component for ListOptions {
             .children(check_rows(
                 vec![
                     check(tr!("use-relative-dates"), relative),
-                    unbacked(tr!("calculate-all-sizes"), false),
+                    check(tr!("calculate-all-sizes"), sizes),
                     check(tr!("show-icon-preview"), preview),
                 ],
                 429.0,
@@ -951,6 +1015,19 @@ impl Component for ViewOptionsPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_bytes_sums_what_a_folder_holds_and_stops_when_asked() {
+        let dir = std::env::temp_dir().join(format!("fushi-sizes-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("inner")).unwrap();
+        std::fs::write(dir.join("a"), b"12").unwrap();
+        std::fs::write(dir.join("inner/b"), b"345").unwrap();
+        let running = AtomicBool::new(false);
+        assert_eq!(folder_bytes(&dir, &running), Some(5));
+        assert_eq!(folder_bytes(&dir.join("a"), &running), Some(2));
+        assert_eq!(folder_bytes(&dir, &AtomicBool::new(true)), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn list_columns_round_trip_and_start_as_finders() {
