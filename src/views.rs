@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use bk::app::{Action, COPY, PASTE, use_published};
 use bk::buttons::MenuButton;
 use bk::controls::ScrollGeometry;
-use bk::drag::DragPayload;
+use bk::drag::{DragPayload, use_drag_source};
 use bk::menu::{CheckState, MenuIcon, MenuItem};
 use bk::prelude::*;
 use bk::styles::{StateValue, TokenFieldStyle};
@@ -259,9 +259,11 @@ pub fn content(
             .into_element()
         }
         ViewMode::Gallery => {
+            // A drop anywhere on the gallery lands in its folder.
+            let dropping = Rc::new(drop_action(items, current, drop_into));
             let (items, open) = (items.to_vec(), Rc::new(open));
             InSafeArea::new(move |insets| {
-                let open = open.clone();
+                let (open, dropping) = (open.clone(), dropping.clone());
                 let (width, height) = content_size;
                 rect()
                     .expanded()
@@ -275,6 +277,7 @@ pub fn content(
                         selection_frame.clone(),
                         options,
                     ))
+                    .drop_destination(move |paths: Vec<PathBuf>| dropping((paths, None)))
                     .into_element()
             })
             .into_element()
@@ -2189,6 +2192,7 @@ fn gallery_view(
         }
     });
     let step_open = open.clone();
+    let drag = use_drag_source();
     let names: Vec<String> = items.iter().map(|item| item.display.clone()).collect();
     let mut typed = use_state(|| (String::new(), std::time::Instant::now()));
     VStack::new()
@@ -2234,9 +2238,13 @@ fn gallery_view(
                 .padding(GALLERY_INSET)
                 .center()
                 .maybe_child(chosen.and_then(|index| items.get(index)).map(|item| {
-                    rect()
-                        .child(view_image(item, preview, options.gallery_icon_preview))
-                        .context_menu(selection_menu.clone(), on_action.clone())
+                    // The big preview drags the selection, as a tile does in the other views.
+                    let payload = drag_payload(items);
+                    drag.attach(
+                        rect().child(view_image(item, preview, options.gallery_icon_preview)),
+                        move || payload(selection.peek().clone()),
+                    )
+                    .context_menu(selection_menu.clone(), on_action.clone())
                 })),
         )
         .child(
