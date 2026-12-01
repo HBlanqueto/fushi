@@ -1054,7 +1054,7 @@ impl Component for FinderWindow {
                     let listed = items.peek();
                     let (pitch, columns) = views::icon_grid(
                         *icon_size.peek(),
-                        view_settings.peek().grid_spacing,
+                        *view_settings.peek(),
                         content_size.peek().0,
                     );
                     let cleaned: Vec<usize> = match id == CLEAN_UP.id {

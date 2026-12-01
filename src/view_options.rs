@@ -3,7 +3,10 @@
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use bk::app::{Publisher, use_defaults, use_dismiss_window, use_menu_action, use_published};
 use bk::choices::RadioGroup;
@@ -16,11 +19,13 @@ use torin::prelude::Position;
 
 use crate::ID as APP;
 use crate::bars::ICON_SIZES;
+use crate::folder::Item;
 use crate::localize::tr;
 use crate::menus::{SHOW_VIEW_OPTIONS, SORT_BY_NONE};
 use crate::panels;
 use crate::settings::Preferences;
 use crate::views::{self, FolderView, ViewMode};
+use crate::{format, platform};
 
 pub const ID: &str = "view-options";
 
@@ -33,6 +38,10 @@ pub struct Options {
     pub grid_spacing: f32,
     pub icon_text_size: f32,
     pub icon_preview: bool,
+    /// Icon view's «Posición de la etiqueta: Derecha».
+    pub label_right: bool,
+    /// Icon view's «Mostrar información».
+    pub item_info: bool,
     pub list_large_icons: bool,
     pub list_text_size: f32,
     pub relative_dates: bool,
@@ -63,6 +72,47 @@ pub struct ColumnView {
     pub icon_preview: bool,
     pub preview: bool,
 }
+
+thread_local! {
+    // Each folder's item count, kept while the folder's modification time stays: tiles draw often.
+    static COUNTS: RefCell<HashMap<PathBuf, (SystemTime, usize)>> = RefCell::new(HashMap::new());
+}
+
+/// Icon view's «Mostrar información» line, as Finder writes it (icon-view.md "Show item info"): a folder's item count,
+/// an archive's or a disk image's size; nothing for documents, pictures and apps.
+pub fn item_info(item: &Item) -> Option<String> {
+    if item.is_dir && !platform::is_package(&item.path) {
+        let modified = std::fs::metadata(&item.path)
+            .and_then(|metadata| metadata.modified())
+            .ok()?;
+        let count = COUNTS.with(|counts| {
+            let mut counts = counts.borrow_mut();
+            match counts.get(&item.path) {
+                Some(&(when, count)) if when == modified => count,
+                _ => {
+                    let count = std::fs::read_dir(&item.path).map_or(0, |entries| {
+                        entries
+                            .flatten()
+                            .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+                            .count()
+                    });
+                    counts.insert(item.path.clone(), (modified, count));
+                    count
+                }
+            }
+        });
+        return Some(tr!("item-info-count", count = count).to_string());
+    }
+    let extension = item.path.extension()?.to_string_lossy().to_lowercase();
+    SIZED
+        .contains(&extension.as_str())
+        .then(|| format::byte_count(item.size))
+}
+
+// The file types whose Finder info line is their size, as the lab's zip and binaries showed.
+const SIZED: [&str; 11] = [
+    "zip", "gz", "tgz", "bz2", "xz", "7z", "rar", "tar", "dmg", "iso", "bin",
+];
 
 /// List view's columns, Name included.
 const LIST_COLUMNS: usize = 10;
@@ -111,6 +161,8 @@ impl Default for Options {
             grid_spacing: 54.0,
             icon_text_size: 12.0,
             icon_preview: true,
+            label_right: false,
+            item_info: false,
             list_large_icons: false,
             list_text_size: 13.0,
             relative_dates: true,
@@ -509,7 +561,16 @@ impl Component for IconOptions {
                 ..style
             })
         };
-        let position = use_state(|| 0usize);
+        let position = use_mirror(
+            shown,
+            |shown| shown.view.options.label_right as usize,
+            |shown, index| {
+                let mut view = shown.view;
+                view.options.label_right = index == 1;
+                Change::View(view)
+            },
+        );
+        let info = option_mirror!(shown, item_info);
         let background = use_state(|| 0usize);
         rect()
             .width(Size::px(width))
@@ -546,7 +607,7 @@ impl Component for IconOptions {
             .child(line(223.0, width))
             .child(at(MARGIN, 235.0, label(tr!("text-size"), true)))
             .child(at(121.0, 232.0, text_size(text)))
-            .child(at(MARGIN, 260.0, label(tr!("label-position"), false)))
+            .child(at(MARGIN, 260.0, label(tr!("label-position"), true)))
             .child(at(
                 MARGIN,
                 281.0,
@@ -558,13 +619,12 @@ impl Component for IconOptions {
                         ..style
                     })
                     .option(tr!("label-bottom"))
-                    .option(tr!("label-right"))
-                    .disabled(true),
+                    .option(tr!("label-right")),
             ))
             .child(line(303.0, width))
             .children(check_rows(
                 vec![
-                    unbacked(tr!("show-item-info"), false),
+                    check(tr!("show-item-info"), info),
                     check(tr!("show-icon-preview"), preview),
                 ],
                 312.0,
@@ -912,7 +972,13 @@ mod tests {
 
     #[test]
     fn grid_spacing_and_list_rows_follow_finders_measurements() {
-        let pitch = |spacing| views::icon_grid(104.0, spacing, 1000.0).0;
+        let pitch = |grid_spacing| {
+            let options = Options {
+                grid_spacing,
+                ..Options::default()
+            };
+            views::icon_grid(104.0, options, 1000.0).0
+        };
         let plain = pitch(54.0);
         assert_eq!(pitch(30.0), plain);
         assert!((pitch(100.0).0 - plain.0 - 44.0).abs() <= 2.0);

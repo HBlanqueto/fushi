@@ -38,7 +38,7 @@ use crate::menus::{
     view_options_item,
 };
 use crate::ops::Rename;
-use crate::view_options::Options;
+use crate::view_options::{self, Options};
 use crate::{format, icons, info, platform, tags};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -773,8 +773,8 @@ pub fn clean_up_by(id: &str, items: &[Item], columns: usize) -> Positions {
 }
 
 /// The icon view's grid pitch at `icon_size` and the columns that fit `width`, as it lays them out.
-pub fn icon_grid(icon_size: f32, spacing: f32, width: f32) -> ((f32, f32), usize) {
-    let pitch = grid_pitch(icon_size, spacing);
+pub fn icon_grid(icon_size: f32, options: Options, width: f32) -> ((f32, f32), usize) {
+    let pitch = grid_pitch(icon_size, options);
     (
         pitch,
         ((width - 2.0 * COLLECTION.inset) / pitch.0).floor() as usize,
@@ -1089,7 +1089,13 @@ fn sort_checked(icons: bool, free: bool, place: MenuPlace) -> Vec<MenuItem> {
 // then grow with the icon; rows are 112 pt apart at the default 64 pt icon and grow with it too.
 // View Options' grid spacing (1–100, Finder's 54 draws the plain pitch) widens the columns above 65 and shortens the
 // rows below 27, as measured at 104 pt icons (docs/finder-behavior/icon-view.md "Grid spacing").
-fn grid_pitch(icon_size: f32, spacing: f32) -> (f32, f32) {
+// With the label at the right Finder's cell is the icon, its 12-point gap and a 100-point label wide and the icon 20
+// points taller: 230 × 124 at 104-point icons (icon-view.md "Label position").
+fn grid_pitch(icon_size: f32, options: Options) -> (f32, f32) {
+    let spacing = options.grid_spacing;
+    if options.label_right {
+        return (icon_size + 126.0, icon_size + 20.0);
+    }
     let grown = icon_size * 1.125;
     (
         COLLECTION.tile.max(grown + 9.0) + (spacing - 65.0).max(0.0) * 1.2,
@@ -1105,7 +1111,7 @@ fn icon_view(
     grouped: bool,
     options: Options,
 ) -> CollectionView {
-    let (tile_width, tile_height) = grid_pitch(icon_size, options.grid_spacing);
+    let (tile_width, tile_height) = grid_pitch(icon_size, options);
     let mut group = None;
     items
         .iter()
@@ -1117,6 +1123,10 @@ fn icon_view(
                 font: Font {
                     size: options.icon_text_size as u32,
                     ..style.font
+                },
+                label_position: match options.label_right {
+                    true => Edge::Trailing,
+                    false => Edge::Bottom,
                 },
                 ..style
             }),
@@ -1135,6 +1145,10 @@ fn icon_view(
             },
         )
         .tag_dots(items.iter().map(|item| tags::dots(&item.tags)).collect())
+        .item_info(match options.item_info {
+            true => items.iter().map(view_options::item_info).collect(),
+            false => Vec::new(),
+        })
         .selection(selection)
         .primary_action(open)
 }

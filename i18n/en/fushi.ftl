@@ -687,6 +687,12 @@ thumbnail-small = small thumbnail size
 thumbnail-medium = medium thumbnail size
 thumbnail-large = large thumbnail size
 use-as-defaults = Use as Defaults
+# Icon view's «Mostrar información» line for a folder (Finder U_COUNT_V1–V3).
+item-info-count = { $count ->
+    [0] No items
+    [one] 1 item
+   *[other] { $count } items
+}
 # Rename that changes an extension (Finder RN12, RN14, RN8; RN13 hint; buttons RN19, RN20, RN30, RN21, RN22).
 extension-change-question = Are you sure you want to change the extension from “{ $old }” to “{ $new }”?
 extension-remove-question = Are you sure you want to remove the extension “{ $extension }”?
