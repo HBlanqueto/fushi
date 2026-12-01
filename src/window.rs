@@ -994,12 +994,25 @@ impl Component for FinderWindow {
         let row_opener = open_window.clone();
         let pressed_at = use_hook(|| Rc::new(Cell::new(None::<std::time::Instant>)));
         let last_press = pressed_at.clone();
+        let closer = dismiss.clone();
         let double_click = move |rows: Vec<usize>| {
-            let command = bk::platform::modifier_flags().contains(Modifiers::CONTROL);
+            let held = bk::platform::modifier_flags();
+            let command = held.contains(Modifiers::CONTROL);
             let since_press = last_press.get().map(|at| at.elapsed());
             let shows_toolbar = *toolbar_shown.peek();
             if !opens_apart(command, since_press, shows_toolbar) {
-                return open_rows(rows);
+                // Folders open in place here, so the window goes once a file opens from it.
+                let file = rows.iter().any(|index| {
+                    items
+                        .peek()
+                        .get(*index)
+                        .is_some_and(|item| !item.is_dir || platform::is_package(&item.path))
+                });
+                open_rows(rows);
+                if file && closes_origin(held.contains(Modifiers::ALT), command, since_press) {
+                    closer.dismiss();
+                }
+                return;
             }
             let folder = |index: &usize| {
                 items
@@ -2441,6 +2454,13 @@ fn opens_apart(
     let double_click =
         since_press.is_some_and(|since| since < std::time::Duration::from_millis(500));
     double_click && (command || !shows_toolbar)
+}
+
+/// Whether an open is Finder's ⌥-double-click, which closes the window the item was in.
+fn closes_origin(option: bool, command: bool, since_press: Option<std::time::Duration>) -> bool {
+    option
+        && !command
+        && since_press.is_some_and(|since| since < std::time::Duration::from_millis(500))
 }
 
 /// An alert as Finder's: Fushi's icon badged on the caution sign, as Finder's warnings badge its own
@@ -4172,6 +4192,15 @@ mod tests {
             SEEN.set(undo.read().len());
             rect()
         }
+    }
+
+    #[test]
+    fn only_an_option_double_click_closes_the_window() {
+        let just = Some(std::time::Duration::from_millis(80));
+        assert!(closes_origin(true, false, just));
+        assert!(!closes_origin(true, true, just));
+        assert!(!closes_origin(false, false, just));
+        assert!(!closes_origin(true, false, None));
     }
 
     #[test]
