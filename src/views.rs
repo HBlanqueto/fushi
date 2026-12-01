@@ -41,7 +41,7 @@ use crate::menus::{
 };
 use crate::ops::Rename;
 use crate::view_options::{self, ListColumns, Options};
-use crate::{format, icons, info, platform, progress, tags};
+use crate::{format, icons, info, location::Location, platform, progress, tags};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
@@ -767,6 +767,24 @@ pub struct FolderView {
     /// The column order its sorts were saved in: 0 before Finder's order, then `COLUMN_ORDER`.
     #[serde(default)]
     columns: u8,
+}
+
+/// The view `folder` opens in: its own, or else that of the nearest folder above it that keeps one, when that
+/// folder's «Explorar con…» is on.
+pub fn stored_view(
+    folder_views: &BTreeMap<Location, FolderView>,
+    folder: &Location,
+) -> Option<FolderView> {
+    if let Some(view) = folder_views.get(folder) {
+        return Some(*view);
+    }
+    folder
+        .as_local()?
+        .ancestors()
+        .skip(1)
+        .find_map(|above| folder_views.get(&Location::Local(above.to_path_buf())))
+        .filter(|view| view.options.browses_in)
+        .copied()
 }
 
 impl FolderView {
@@ -2589,6 +2607,24 @@ mod tests {
         let shape: Vec<(usize, Option<bool>)> =
             rows.iter().map(|row| (row.level, row.expanded)).collect();
         assert_eq!(shape, [(0, Some(true)), (1, Some(false)), (0, None)]);
+    }
+
+    #[test]
+    fn a_folder_without_a_view_opens_in_the_nearest_one_above_that_browses_in() {
+        let local = |path: &str| Location::Local(PathBuf::from(path));
+        let mut browsing = FolderView::new(ViewMode::List, (None, None), 64.0, false, false);
+        browsing.options.browses_in = true;
+        let own = FolderView::new(ViewMode::Gallery, (None, None), 64.0, false, false);
+        let plain = FolderView::new(ViewMode::Columns, (None, None), 64.0, false, false);
+        let views = BTreeMap::from([
+            (local("/a"), browsing),
+            (local("/a/own"), own),
+            (local("/b"), plain),
+        ]);
+        assert_eq!(stored_view(&views, &local("/a/x/y")), Some(browsing));
+        assert_eq!(stored_view(&views, &local("/a/own/z")), None);
+        assert_eq!(stored_view(&views, &local("/a/own")), Some(own));
+        assert_eq!(stored_view(&views, &local("/b/c")), None);
     }
 
     #[test]

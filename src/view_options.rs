@@ -37,6 +37,8 @@ pub const ID: &str = "view-options";
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
+    /// «Explorar con visualización como …»: folders below this one that keep no view open in this one.
+    pub browses_in: bool,
     /// Icon view's «Espaciado de la cuadrícula», Finder's slider 1–100.
     pub grid_spacing: f32,
     pub icon_text_size: f32,
@@ -387,6 +389,7 @@ impl Default for Options {
             gallery_preview: false,
             gallery_filenames: false,
             gallery_icon_preview: true,
+            browses_in: false,
         }
     }
 }
@@ -577,11 +580,6 @@ fn check(text: impl Into<Cow<'static, str>>, checked: State<bool>) -> Checkbox {
     Checkbox::new(text, checked).size(ControlSize::Small)
 }
 
-/// A Finder option the view does not draw yet: disabled, in Finder's default state, storing nothing.
-fn unbacked(text: impl Into<Cow<'static, str>>, checked: bool) -> Checkbox {
-    check(text, use_state(|| checked)).disabled(true)
-}
-
 fn popup(text: &'static str, selection: State<usize>, width: f32) -> PopUpButton {
     PopUpButton::new(text, selection)
         .size(ControlSize::Small)
@@ -636,6 +634,7 @@ fn check_rows(rows: Vec<Checkbox>, y: f32) -> impl Iterator<Item = Element> {
 /// «Abrir siempre en…» and «Explorar con…», and the line under them.
 fn opens_in(shown: State<Option<Shown>>, mode: ViewMode, width: f32) -> [Element; 3] {
     let own = use_mirror(shown, |shown| shown.own, |_, own| Change::Own(own));
+    let browses_in = option_mirror!(shown, browses_in);
     let name = match mode {
         ViewMode::Icons => "icons",
         ViewMode::List => "list",
@@ -644,7 +643,12 @@ fn opens_in(shown: State<Option<Shown>>, mode: ViewMode, width: f32) -> [Element
     };
     [
         at(MARGIN, 10.0, check(tr!("always-open-in", view = name), own)).into_element(),
-        at(29.0, 32.0, unbacked(tr!("browse-in", view = name), false)).into_element(),
+        at(
+            29.0,
+            32.0,
+            check(tr!("browse-in", view = name), browses_in).disabled(!*own.read()),
+        )
+        .into_element(),
         line(54.0, width).into_element(),
     ]
 }
