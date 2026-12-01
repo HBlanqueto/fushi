@@ -16,8 +16,9 @@ use objc2_app_kit::{
     NSGraphicsContext, NSImage, NSWorkspace,
 };
 use objc2_foundation::{
-    NSDate, NSDictionary, NSFileManager, NSMetadataItem, NSMetadataItemLastUsedDateKey, NSPoint,
-    NSRect, NSSize, NSString, NSURL, NSURLLocalizedTypeDescriptionKey,
+    NSArray, NSData, NSDate, NSDictionary, NSFileManager, NSMetadataItem,
+    NSMetadataItemLastUsedDateKey, NSPoint, NSPropertyListMutabilityOptions,
+    NSPropertyListSerialization, NSRect, NSSize, NSString, NSURL, NSURLLocalizedTypeDescriptionKey,
 };
 
 use crate::folder_style::Adornment;
@@ -915,6 +916,39 @@ pub fn named_icon(_names: &[&str], _size: u32) -> Option<Vec<u8>> {
     None
 }
 
+const FINDER_TAGS: &str = "com.apple.metadata:_kMDItemUserTags";
+
+/// The tag names in Finder's record, which Finder and other Mac apps write: a binary plist of `"Name\nColor"` strings.
+pub fn finder_tags(path: &Path) -> Vec<String> {
+    let Some(value) = attribute(path, FINDER_TAGS) else {
+        return Vec::new();
+    };
+    // SAFETY: a null format pointer is allowed, and the data outlives the call.
+    let list = unsafe {
+        NSPropertyListSerialization::propertyListWithData_options_format_error(
+            &NSData::with_bytes(&value),
+            NSPropertyListMutabilityOptions::Immutable,
+            std::ptr::null_mut(),
+        )
+    };
+    list.ok()
+        .and_then(|list| list.downcast::<NSArray>().ok())
+        .map(|list| {
+            list.iter()
+                .filter_map(|entry| entry.downcast::<NSString>().ok())
+                .map(|entry| entry.to_string())
+                .filter_map(|entry| {
+                    entry
+                        .split('\n')
+                        .next()
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 // Fushi's record, as on Linux, and Finder's: its JSON, which IconServices reads only beside FinderInfo's custom icon
 // flag (folder-customization.md §4).
 const FOLDER_RECORD: &str = "user.fushi.folder";
@@ -1034,6 +1068,27 @@ pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finders_tag_record_gives_an_item_its_tags_and_their_dots() {
+        // `["Rojo\n6", "Azul\n4"]` as a binary plist, the way Finder writes it.
+        const RECORD: &[u8] = b"bplist00\xa2\x01\x02VRojo\n6VAzul\n4\x08\x0b\x12\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x19";
+        let file = std::env::temp_dir().join(format!("fushi-finder-tags-{}", std::process::id()));
+        std::fs::write(&file, b"").unwrap();
+        set_attribute(&file, FINDER_TAGS, RECORD).unwrap();
+        let tags = crate::tags::tags(&file);
+        assert_eq!(tags, ["Rojo", "Azul"]);
+        use crate::tags::TagColor;
+        crate::tags::set_colored(
+            [("Rojo", TagColor::Red), ("Azul", TagColor::Blue)]
+                .map(|(name, color)| (name.to_owned(), color))
+                .to_vec(),
+        );
+        let blue = (TagColor::Blue.rgba(), TagColor::Blue.rim());
+        assert_eq!(crate::tags::dots(&tags).first(), Some(&blue));
+        assert_eq!(crate::tags::dots(&tags).len(), 2);
+        std::fs::remove_file(file).unwrap();
+    }
 
     #[test]
     fn whole_disk_drops_the_slice() {

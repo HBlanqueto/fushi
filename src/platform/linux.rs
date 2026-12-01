@@ -637,6 +637,11 @@ fn set_gvfs(path: &Path, key: &str, value: Option<&str>) {
         .status();
 }
 
+/// Finder's tag record exists only on macOS.
+pub fn finder_tags(_path: &Path) -> Vec<String> {
+    Vec::new()
+}
+
 pub fn folder_adornment(path: &Path) -> Option<Adornment> {
     Adornment::parse(&attribute(path, FOLDER_RECORD)?)
 }

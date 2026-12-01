@@ -95,10 +95,11 @@ pub fn parse(value: &[u8]) -> Vec<String> {
         })
 }
 
+/// An item's tags: Fushi's own record, else on macOS the one Finder and other Mac apps write.
 pub fn tags(path: &Path) -> Vec<String> {
     platform::attribute(path, TAGS)
         .map(|value| parse(&value))
-        .unwrap_or_default()
+        .unwrap_or_else(|| platform::finder_tags(path))
 }
 
 /// Writes `tags` to the item; no tags removes the attribute.
