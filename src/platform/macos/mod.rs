@@ -25,6 +25,7 @@ use crate::folder_style::Adornment;
 use crate::places::{Place, PlaceKind};
 use crate::platform::burst::Burst;
 use crate::platform::{App, Ask, ShowRequest, Volume};
+use crate::tags::TagColor;
 
 pub fn places(home: &Path) -> Vec<Place> {
     [
@@ -924,7 +925,7 @@ pub fn tags(path: &Path) -> Vec<String> {
     match finder_record(path) {
         Some(entries) => entries
             .iter()
-            .map(|entry| crate::tags::finder_name(entry).to_owned())
+            .map(|entry| finder_name(entry).to_owned())
             .filter(|name| !name.is_empty())
             .collect(),
         None => attribute(path, crate::tags::TAGS)
@@ -935,7 +936,8 @@ pub fn tags(path: &Path) -> Vec<String> {
 
 /// Writes `tags` into Finder's record, each with its color number, and drops `user.xdg.tags`; no tags removes the record.
 pub fn set_tags(path: &Path, tags: &[String]) -> io::Result<()> {
-    let entries = crate::tags::finder_entries(tags, &finder_record(path).unwrap_or_default());
+    let old = finder_record(path).unwrap_or_default();
+    let entries = crate::tags::with_colored(|colored| record_entries(tags, &old, colored));
     let record = match entries.is_empty() {
         true => Vec::new(),
         false => binary_plist(&entries)?,
@@ -980,6 +982,38 @@ fn binary_plist(entries: &[String]) -> io::Result<Vec<u8>> {
     }
     .map_err(|error| io::Error::other(error.localizedDescription().to_string()))?;
     Ok(data.to_vec())
+}
+
+// Finder's record entries, `"Name\nColor"`, for `tags`: each color from Settings ▸ Tags' `colored`, else the one the item's
+// `old` entries gave that name, else none, as macOS writes a colorless tag.
+fn record_entries(tags: &[String], old: &[String], colored: &[(String, TagColor)]) -> Vec<String> {
+    tags.iter()
+        .map(|tag| {
+            let color = colored
+                .iter()
+                .find(|(name, _)| name == tag)
+                .map(|(_, color)| finder_number(*color).to_string())
+                .or_else(|| {
+                    old.iter()
+                        .filter_map(|entry| entry.split_once('\n'))
+                        .find(|(name, _)| name == tag)
+                        .map(|(_, color)| color.to_owned())
+                })
+                .unwrap_or_else(|| "0".to_owned());
+            format!("{tag}\n{color}")
+        })
+        .collect()
+}
+
+// The tag's name in one of Finder's record entries.
+fn finder_name(entry: &str) -> &str {
+    entry.split_once('\n').map_or(entry, |(name, _)| name)
+}
+
+// Finder's numbers in its record, as macOS writes them: 0 none, 1 gray, 2 green, 3 purple, 4 blue, 5 yellow, 6 red,
+// 7 orange.
+fn finder_number(color: TagColor) -> u8 {
+    [6, 7, 5, 2, 4, 3, 1][color as usize]
 }
 
 // Fushi's record, as on Linux, and Finder's: its JSON, which IconServices reads only beside FinderInfo's custom icon
@@ -1101,6 +1135,22 @@ pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finders_entries_take_settings_colors_then_the_old_record_then_none() {
+        let colored = [
+            ("Rojo".to_owned(), TagColor::Red),
+            ("Gris".to_owned(), TagColor::Gray),
+        ];
+        let tags = ["Rojo", "Proyecto", "Trabajo", "Gris"].map(str::to_owned);
+        let old = ["Proyecto\n3", "Rojo\n4"].map(str::to_owned);
+        assert_eq!(
+            record_entries(&tags, &old, &colored),
+            ["Rojo\n6", "Proyecto\n3", "Trabajo\n0", "Gris\n1"]
+        );
+        assert_eq!(finder_name("Rojo\n6"), "Rojo");
+        assert_eq!(finder_name("Rojo"), "Rojo");
+    }
 
     // `["Rojo\n6", "Azul\n4"]` as a binary plist, the way Finder writes it.
     const RECORD: &[u8] = b"bplist00\xa2\x01\x02VRojo\n6VAzul\n4\x08\x0b\x12\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x19";
