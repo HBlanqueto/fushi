@@ -255,7 +255,7 @@ the lab log (`fushi-lab/README.md`, «Linux»):
 |---|---|
 | Window | Passes. The search button has no capsule (L10); BK-framed windows have no shadow (L16). |
 | Sidebar places | Passes; no Applications row (L11). |
-| The four views | Pass. A symlink has no alias arrow (L8) and read its target's kind (L9, fixed). List view with the preview pane loses its Kind column at 920 px (L18). |
+| The four views | Pass. A symlink has no alias arrow (L8, fixed: Linux draws Finder's badge) and read its target's kind (L9, fixed). List view with the preview pane loses its Kind column at 920 px (L18). |
 | Get Info and Quick Look | Get Info keeps its first title (L12) and cuts Sharing & Permissions (L13). Quick Look shows text and pictures; the box has no PDF thumbnailer. |
 | Popovers and View Options | Edit Tags opens; Customize Folder from a menu closes at once (L15); View Options keeps its first title (L12). |
 | Copy, move, trash | A 2 GB copy shows the progress window, which cuts its last line (L17). A copy within the box's own disk (overlay on XFS) ends at once, too fast to show it, so the check copies into a tmpfs. |

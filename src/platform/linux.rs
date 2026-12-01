@@ -633,8 +633,16 @@ fn save(dir: &Path, name: &str, png: &[u8]) -> io::Result<()> {
 /// The PNG or SVG bytes of the icon for `path`, `size` pixels square: a file's thumbnail, as Finder previews
 /// its icons; else the theme icon of a special folder by name, a `.desktop` launcher by its `Icon` (as Finder draws
 /// an app bundle) or any other file by its MIME type.
-/// `previews` off draws the kind's icon even where a thumbnail would show.
+/// `previews` off draws the kind's icon even where a thumbnail would show. A symlink carries Finder's alias badge.
 pub fn icon(path: &Path, size: u32, previews: bool) -> Option<Vec<u8>> {
+    let icon = unbadged(path, size, previews)?;
+    match path.is_symlink() {
+        true => alias_badged(&icon, size).or(Some(icon)),
+        false => Some(icon),
+    }
+}
+
+fn unbadged(path: &Path, size: u32, previews: bool) -> Option<Vec<u8>> {
     if previews
         && path.is_file()
         && let Some(png) = thumbnail(path, size)
@@ -653,6 +661,38 @@ pub fn icon(path: &Path, size: u32, previews: bool) -> Option<Vec<u8>> {
         None => icon_names(path),
     };
     fs::read(lock(&ICONS).find(names, size)?).ok()
+}
+
+// Finder's alias badge: a white disc with a black arrow that rises and turns right, at the icon's lower left, 22 % of its
+// edge and never under 7 pixels (measured at 64 and 16 points).
+const ALIAS_DISC: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8"/></svg>"#;
+const ALIAS_ARROW: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M5.4 13.2V10.8A4.2 4.2 0 0 1 9.6 6.6" fill="none" stroke="#000" stroke-width="2.8" stroke-linecap="round"/><path d="M6.6 2.6H13.4V9.4Z" stroke="#000" stroke-width="0.8" stroke-linejoin="round"/></svg>"##;
+const ALIAS_CENTER: (f32, f32) = (0.195, 0.875);
+
+fn alias_badged(icon: &[u8], size: u32) -> Option<Vec<u8>> {
+    let side = (0.22 * size as f32).max(7.0) / size as f32;
+    let center = (
+        ALIAS_CENTER.0.max(side / 2.0),
+        ALIAS_CENTER.1.min(1.0 - side / 2.0),
+    );
+    let white = bk::prelude::Rgba::rgba8(255, 255, 255, 1.0);
+    let disc = bk::symbol::overlay_image(
+        icon,
+        size,
+        ALIAS_DISC.as_bytes(),
+        center,
+        (side, side),
+        white,
+    )?;
+    let ink = bk::prelude::Rgba::rgba8(34, 34, 34, 1.0);
+    bk::symbol::overlay_image(
+        &disc,
+        size,
+        ALIAS_ARROW.as_bytes(),
+        center,
+        (side, side),
+        ink,
+    )
 }
 
 /// The first of `names` the icon theme has, `size` pixels square.
