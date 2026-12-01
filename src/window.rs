@@ -1691,7 +1691,7 @@ impl Component for FinderWindow {
                         Area::new((at.x as f32, at.y as f32).into(), (1.0, 1.0).into())
                     }
                 };
-                bk::menu::pop_up(toolbar::share_items(&chosen), anchor, on_action.clone());
+                bk::menu::pop_up_centered(toolbar::share_items(&chosen), anchor, on_action.clone());
             }
         });
         let has_selection = !selection.read().is_empty();

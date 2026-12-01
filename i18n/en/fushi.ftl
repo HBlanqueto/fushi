@@ -152,6 +152,7 @@ back-forward = Back/Forward
 toolbar-delete = Delete
 toolbar-connect = Connect
 toolbar-path = Path
+share-items-header = { $count } items
 share-mail = Mail
 show-all-tags = Show All…
 all-tags = All Tags

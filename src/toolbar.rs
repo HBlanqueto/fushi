@@ -180,6 +180,7 @@ pub fn toolbar(
                 )
                 .on_activate(on_action.clone())
                 .disabled(!has_selection)
+                .centered(true)
                 .on_sized(move |event: Event<SizedEventData>| {
                     share_anchor.set_if_modified(event.area)
                 }),
@@ -485,6 +486,50 @@ fn history_menu<'a>(pages: impl Iterator<Item = &'a Location>, step: isize) -> V
 // Finder's share menu (toolbar-buttons.md §4) without its Apple services: Mail through the Email portal, and Copy.
 pub fn share_items(items: &[Item]) -> Vec<MenuItem> {
     let files = !items.is_empty() && items.iter().all(|item| !item.is_dir);
+    share_header(items)
+        .into_iter()
+        .chain([MenuItem::Separator])
+        .chain(share_actions(files))
+        .collect()
+}
+
+// shortcut: Finder's header for several items is not in its AX tree and was not seen; a count and the total size
+// stand in until a capture shows it.
+/// Finder's Share header: the item's picture, its name without the extension and «kind · size»; for several items,
+/// their count and total size.
+fn share_header(items: &[Item]) -> Option<MenuItem> {
+    let header = match items {
+        [] => return None,
+        [item] => {
+            let name = match item.is_dir {
+                true => item.display.clone(),
+                false => item.path.file_stem().map_or_else(
+                    || item.display.clone(),
+                    |stem| stem.to_string_lossy().into_owned(),
+                ),
+            };
+            let kind = crate::platform::kind(&item.path, item.is_dir);
+            let detail = match item.is_dir {
+                true => kind,
+                false => format!("{kind} · {}", crate::format::byte_count(item.size)),
+            };
+            MenuItem::header(name)
+                .with_icon(crate::icons::icon(&item.path, SHARE_PICTURE).map(MenuIcon::Image))
+                .with_detail(detail)
+        }
+        several => {
+            let total = several.iter().map(|item| item.size).sum();
+            MenuItem::header(tr!("share-items-header", count = several.len()))
+                .with_detail(crate::format::byte_count(total))
+        }
+    };
+    Some(header)
+}
+
+/// The picture Finder's Share header draws, in points (`MENU.summary_icon`).
+const SHARE_PICTURE: f32 = 40.0;
+
+fn share_actions(files: bool) -> Vec<MenuItem> {
     vec![
         MenuItem::action(SHARE_MAIL, tr!("share-mail"))
             .with_enabled(files)
