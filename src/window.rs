@@ -952,7 +952,11 @@ impl Component for FinderWindow {
             browser_path.set_if_modified([prefix, column_path.read().clone()].concat());
         });
         // A choice in a column above the window's folder moves the window, as Finder's shows the chosen folder,
-        // or a chosen file's folder with the file chosen.
+        // or a chosen file's folder with the file chosen. A path that goes on inside that folder, as a drag's
+        // spring-back to the folder a spring left, chooses its rows again once the folder is listed (L69).
+        let returning =
+            use_hook(|| Rc::new(RefCell::new(None::<(PathBuf, Vec<usize>, Vec<usize>)>)));
+        let returned = returning.clone();
         use_side_effect(move || {
             let path = browser_path.read().clone();
             let chain = column_chain.peek();
@@ -962,24 +966,45 @@ impl Component for FinderWindow {
                 column_path.set_if_modified(inside.to_vec());
                 return;
             }
-            let Some((&row, column)) = path.split_last() else {
+            let Some((depth, row, inside)) = views::chain_exit(&path, &prefix) else {
                 return;
             };
-            let chosen = (prefix.starts_with(column))
-                .then(|| chain.get(column.len()))
-                .flatten()
-                .and_then(|(items, _)| items.get(row));
+            let chosen = chain.get(depth).and_then(|(items, _)| items.get(row));
             let shown = match chosen {
-                Some(item) if item.is_dir => Some((item.path.clone(), Vec::new())),
-                Some(item) => item
+                Some(item) if item.is_dir => {
+                    if !inside.is_empty() {
+                        let rows = column_rows.peek().clone();
+                        *returning.borrow_mut() = Some((item.path.clone(), inside.to_vec(), rows));
+                    }
+                    Some((item.path.clone(), Vec::new()))
+                }
+                Some(item) if inside.is_empty() => item
                     .path
                     .parent()
                     .map(|folder| (folder.to_path_buf(), vec![item.path.clone()])),
-                None => None,
+                _ => None,
             };
             if let Some((folder, paths)) = shown {
                 browsing.borrow_mut().insert(folder.clone());
                 files.select_in(folder, paths);
+            }
+        });
+        use_side_effect(move || {
+            items.read();
+            if *listing_pending.read() {
+                return;
+            }
+            let current = history.peek().current().as_local().map(Path::to_path_buf);
+            let back = returned
+                .borrow_mut()
+                .take_if(|(folder, ..)| current.as_ref() == Some(folder));
+            if let Some((_, path, rows)) = back {
+                let listing = (*sort_order.peek(), *show_hidden.peek());
+                let (mut chosen, mut column_path, mut column_rows) =
+                    (column_chosen, column_path, column_rows);
+                chosen.set(views::column_items(&items.peek(), &path, listing));
+                column_path.set(path);
+                column_rows.set(rows);
             }
         });
         let tag_root = home.clone();
@@ -2556,8 +2581,7 @@ impl Component for FinderWindow {
                         // Finder's ⌃1–⌃7 toggle the File menu's tag dots and ⌃0 removes every tag; the kit reads the
                         // Mac's Control as Super.
                         let only_control = held.contains(Modifiers::META)
-                            && !held
-                                .intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT);
+                            && !held.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT);
                         if let Some(key) = tag_key(event.code).filter(|_| only_control) {
                             key_handle(key);
                         }
@@ -2575,9 +2599,7 @@ impl Component for FinderWindow {
                         // Finder's hidden ⌘+ and ⌘− (Increase / Decrease Icon Size) step the icon view's size, which
                         // the slider and View Options write too.
                         let bigger = match &event.key {
-                            Key::Character(typed) if command && (typed == "+" || typed == "=") => {
-                                Some(true)
-                            }
+                            Key::Character(typed) if command && (typed == "+" || typed == "=") => Some(true),
                             Key::Character(typed) if command && typed == "-" => Some(false),
                             _ => None,
                         };
@@ -3206,11 +3228,7 @@ fn icon_step(size: f32, bigger: bool) -> f32 {
 /// Where Enclosing Folder goes from `location`, and what it selects there: the folder it came from, as Finder's.
 fn enclosing_choosing(location: &Location, volumes: &[Volume]) -> Option<(Location, Vec<PathBuf>)> {
     let parent = enclosing(location, volumes)?;
-    let chosen = location
-        .as_local()
-        .map(Path::to_path_buf)
-        .into_iter()
-        .collect();
+    let chosen = location.as_local().map(Path::to_path_buf).into_iter().collect();
     Some((parent, chosen))
 }
 
@@ -4940,10 +4958,7 @@ mod tests {
         let here = Location::Local("/home/user/Fotos".into());
         assert_eq!(
             enclosing_choosing(&here, &[]),
-            Some((
-                Location::Local("/home/user".into()),
-                vec![PathBuf::from("/home/user/Fotos")]
-            ))
+            Some((Location::Local("/home/user".into()), vec![PathBuf::from("/home/user/Fotos")]))
         );
         assert_eq!(
             enclosing_choosing(&Location::Local("/".into()), &[]).map(|(to, _)| to),

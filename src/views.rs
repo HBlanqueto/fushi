@@ -1801,6 +1801,14 @@ pub fn chain_prefix(chain: &[ChainLevel]) -> Vec<usize> {
     chain.iter().map(|(_, index)| *index).collect()
 }
 
+/// Where a browser `path` that is not inside the window's folder leaves its chain (`prefix`): the depth, the row it
+/// takes there and the path it goes on with inside that row's folder; None while it stays on the chain.
+pub fn chain_exit<'a>(path: &'a [usize], prefix: &[usize]) -> Option<(usize, usize, &'a [usize])> {
+    let common = path.iter().zip(prefix).take_while(|(a, b)| a == b).count();
+    let depth = common.min(path.len().checked_sub(1)?);
+    (depth < prefix.len()).then(|| (depth, path[depth], &path[depth + 1..]))
+}
+
 // How the window lists a folder: its sort order and whether hidden items show.
 pub type Listing = (Option<SortOrder>, bool);
 
@@ -2578,7 +2586,7 @@ fn gallery_view(
         }
     });
     let step_open = open.clone();
-    let drag = use_drag_source();
+    let (drag, strip_drag) = (use_drag_source(), use_drag_source());
     let names: Vec<String> = items.iter().map(|item| item.display.clone()).collect();
     let mut typed = use_state(|| (String::new(), std::time::Instant::now()));
     VStack::new()
@@ -2639,18 +2647,24 @@ fn gallery_view(
                     )
                 })),
         )
-        .child(
+        .child({
+            // A thumbnail drags the selection its press made, as a tile does in the other views; the strip holds the
+            // drag's own source, so a thumbnail's menu and its press keep theirs (L56).
+            let payload = drag_payload(items);
             ScrollView::new()
                 .direction(Direction::Horizontal)
                 .width(Size::fill())
                 .height(Size::px(strip))
-                .child(
-                    HStack::new()
-                        .spacing(THUMBNAIL_GAP - 2.0 * THUMBNAIL_BACKING)
-                        .padding(THUMBNAIL_BACKING)
-                        .children(thumbnails),
-                ),
-        )
+                .child(strip_drag.attach(
+                    rect().child(
+                        HStack::new()
+                            .spacing(THUMBNAIL_GAP - 2.0 * THUMBNAIL_BACKING)
+                            .padding(THUMBNAIL_BACKING)
+                            .children(thumbnails),
+                    ),
+                    move || payload(selection.peek().clone()),
+                ))
+        })
 }
 
 #[cfg(test)]
@@ -2658,6 +2672,19 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn a_path_leaves_the_chain_at_its_first_other_row_and_goes_on_inside_it() {
+        let prefix = [1, 2, 3];
+        assert_eq!(chain_exit(&[1, 2], &prefix), Some((1, 2, &[][..])));
+        assert_eq!(chain_exit(&[1, 2, 5], &prefix), Some((2, 5, &[][..])));
+        assert_eq!(
+            chain_exit(&[1, 2, 5, 4, 0], &prefix),
+            Some((2, 5, &[4, 0][..]))
+        );
+        assert_eq!(chain_exit(&[1, 2, 3, 4], &prefix), None);
+        assert_eq!(chain_exit(&[], &prefix), None);
+    }
 
     fn item(name: &str, is_dir: bool, size: u64, age: u64) -> Item {
         Item {

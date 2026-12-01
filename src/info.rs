@@ -6,8 +6,8 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use bk::app::{
-    COPY, CUT, PASTE, Publisher, use_app_storage, use_defaults, use_dismiss_window,
-    use_menu_action, use_published,
+    COPY, CUT, PASTE, Publisher, use_app_storage, use_defaults, use_dismiss_window, use_menu_action,
+    use_published,
 };
 use bk::drag::DragPayload;
 use bk::main_menu::{use_menu_enabled, use_menu_label};
@@ -20,8 +20,8 @@ use bk::views::group::DisclosureGroup;
 
 use crate::localize::tr;
 use crate::menus::SHOW_INSPECTOR;
-use crate::ops::{Change, Step};
 use crate::settings::Preferences;
+use crate::ops::{Change, Step};
 use crate::window::{self, extension_question};
 use crate::{ID, folder, format, icons, ops, panels, platform, quick_look, tags};
 
@@ -666,9 +666,8 @@ impl Component for InfoWindow {
                     )
                     .child(Divider::new())
                     .child(
-                        DisclosureGroup::new(tr!("info-more-info"))
-                            .is_expanded(panes.more_info)
-                            .child(match *more.read() {
+                        DisclosureGroup::new(tr!("info-more-info")).is_expanded(panes.more_info).child(
+                            match *more.read() {
                                 None => Text::new(tr!("info-fetching"))
                                     .font(SUBHEADLINE)
                                     .into_element(),
@@ -690,22 +689,20 @@ impl Component for InfoWindow {
                                         )
                                     }))
                                     .into_element(),
-                            }),
+                            },
+                        ),
                     )
                     .child(Divider::new())
                     .child(
-                        DisclosureGroup::new(tr!("info-name-extension"))
-                            .is_expanded(panes.name)
-                            .child(
-                                TextField::new(name_text, "")
-                                    .width(Size::fill())
-                                    .on_submit(Callback::new(submit)),
-                            ),
+                        DisclosureGroup::new(tr!("info-name-extension")).is_expanded(panes.name).child(
+                            TextField::new(name_text, "")
+                                .width(Size::fill())
+                                .on_submit(Callback::new(submit)),
+                        ),
                     )
                     .child(Divider::new())
                     .child(
-                        DisclosureGroup::new(tr!("info-comments"))
-                            .is_expanded(panes.comments)
+                        DisclosureGroup::new(tr!("info-comments")).is_expanded(panes.comments)
                             .child(TextField::new(comment, "").width(Size::fill())),
                     )
                     .child(Divider::new())
@@ -736,8 +733,7 @@ impl Component for InfoWindow {
                             )
                             .separator()
                             .item(tr!("open-with-other"));
-                        DisclosureGroup::new(tr!("info-open-with"))
-                            .is_expanded(panes.open_with)
+                        DisclosureGroup::new(tr!("info-open-with")).is_expanded(panes.open_with)
                             .child(
                                 VStack::new()
                                     .width(Size::fill())
@@ -763,8 +759,7 @@ impl Component for InfoWindow {
                     )
                     .child(Divider::new())
                     .child(
-                        DisclosureGroup::new(tr!("info-sharing"))
-                            .is_expanded(panes.sharing)
+                        DisclosureGroup::new(tr!("info-sharing")).is_expanded(panes.sharing)
                             .child(Text::new(summary).font(SUBHEADLINE))
                             .child(VStack::new().width(Size::fill()).spacing(6.0).children(
                                 accounts.into_iter().zip(chosen).zip(ACCOUNT_SYMBOLS).map(
@@ -1041,8 +1036,7 @@ impl Component for SummaryWindow {
                 )
                 .child(Divider::new())
                 .child(
-                    DisclosureGroup::new(tr!("info-name-extension"))
-                        .is_expanded(panes.name)
+                    DisclosureGroup::new(tr!("info-name-extension")).is_expanded(panes.name)
                         .child(Text::new(tr!("items-count", count = count))),
                 ),
         )
