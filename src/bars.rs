@@ -18,6 +18,7 @@ pub fn path_bar(
     volumes: &[Volume],
     mut history: State<History<Location>>,
     on_menu: Callback<(String, Location), ()>,
+    on_drop: Callback<(Location, Vec<PathBuf>), ()>,
 ) -> Element {
     let mut ancestors: Vec<Location> = match current.as_local() {
         Some(path) => from_disk(path, volumes)
@@ -28,7 +29,8 @@ pub fn path_bar(
     };
     ancestors.extend(selected.map(Location::Local));
     let targets = ancestors.clone();
-    let (parts, menu_targets) = (ancestors.clone(), ancestors.clone());
+    let (parts, menu_targets, drop_targets) =
+        (ancestors.clone(), ancestors.clone(), ancestors.clone());
     let style = finder_path_style(PathControlStyle::tengen());
     let control = ancestors
         .iter()
@@ -82,7 +84,16 @@ pub fn path_bar(
                                     on_menu.call((id, location.clone()));
                                 }
                             },
-                        ),
+                        )
+                        // A folder of the path takes a drop, as Finder's path bar; the selected file at its end does not.
+                        .drop_destination(move |(index, paths): (usize, Vec<PathBuf>)| {
+                            if let Some(location @ Location::Local(folder)) =
+                                drop_targets.get(index)
+                                && folder.is_dir()
+                            {
+                                on_drop.call((location.clone(), paths));
+                            }
+                        }),
                 ),
         )
         .into_element()

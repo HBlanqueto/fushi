@@ -1209,42 +1209,11 @@ impl Component for FinderWindow {
                     if let Some(&color) = color {
                         // A dot applies its color's tag as Settings ▸ Tags names it; a tag it adds is recently used.
                         let name = preferences.peek().color_tag_name(color);
-                        let selected = files.selected();
-                        let adding = !tags::all_have(&selected, &name);
-                        let before: Vec<Vec<String>> =
-                            selected.iter().map(|path| tags::tags(path)).collect();
-                        match tags::toggle(&selected, &name) {
-                            Err(error) => files.notice(tr!("operation-failed"), error.to_string()),
-                            Ok(()) => {
-                                // One undo step, titled with the tag as Finder's (N79, N77).
-                                let changes: Vec<Change> = selected
-                                    .iter()
-                                    .zip(before)
-                                    .filter_map(|(path, before)| {
-                                        let after = tags::tags(path);
-                                        (after != before).then(|| Change::Tagged {
-                                            path: path.clone(),
-                                            before,
-                                            after,
-                                        })
-                                    })
-                                    .collect();
-                                files.record(Step {
-                                    action: if adding { "tag-add" } else { "tag-remove" },
-                                    name: name.clone(),
-                                    count: changes.len(),
-                                    changes,
-                                });
-                                if adding {
-                                    let mut recent_tags = recent_tags;
-                                    recent_tags.set(preferences.peek().recent_with(&name));
-                                }
-                            }
+                        if files.toggle_tag(&files.selected(), &name) {
+                            let mut recent_tags = recent_tags;
+                            recent_tags.set(preferences.peek().recent_with(&name));
                         }
                     }
-                    icons::restyle(&files.selected());
-                    let mut revision = files.revision;
-                    *revision.write() += 1;
                 }
                 _ if id == PRINT.id => {
                     let mut printing = printing;
@@ -1892,6 +1861,20 @@ impl Component for FinderWindow {
         );
 
         let user_favorites = sidebar::use_favorites();
+        // A drop on a sidebar row or a path bar folder: into the folder (the Trash trashes), or a tag added to the files.
+        let drop_on =
+            Callback::new(
+                move |(location, paths): (Location, Vec<PathBuf>)| match location {
+                    Location::Local(folder) => files.drop_into(paths, folder),
+                    Location::Tag(name)
+                        if !tags::all_have(&paths, &name) && files.toggle_tag(&paths, &name) =>
+                    {
+                        let mut recent_tags = recent_tags;
+                        recent_tags.set(preferences.peek().recent_with(&name));
+                    }
+                    _ => {}
+                },
+            );
         let sidebar = sidebar::sidebar(
             &places,
             &preferences.read(),
@@ -1899,6 +1882,7 @@ impl Component for FinderWindow {
             &volumes.read(),
             &user_favorites.read(),
             Callback::new(move |volume| files.eject_asking(volume)),
+            drop_on.clone(),
             {
                 let (places, open_window) = (places.clone(), place_opener.clone());
                 Callback::new(move |(id, location): (String, Location)| {
@@ -2068,6 +2052,7 @@ impl Component for FinderWindow {
                             &volumes.read(),
                             history,
                             path_menu.clone(),
+                            drop_on.clone(),
                         )
                     }))
                     .maybe_child((*status_bar_shown.read() && !status_on_top).then(status_bar)),
@@ -2097,6 +2082,7 @@ impl Component for FinderWindow {
                 let path = folder.as_local().map(Path::to_path_buf).unwrap_or_default();
                 let view = *other_view.read();
                 let pane_menu = path_menu.clone();
+                let pane_drop = drop_on.clone();
                 let parked = rect()
                     .width(Size::fill())
                     .height(Size::fill())
@@ -2143,6 +2129,7 @@ impl Component for FinderWindow {
                                     &volumes.read(),
                                     other_history,
                                     pane_menu,
+                                    pane_drop,
                                 )
                             }))
                             .maybe_child(status_bar_shown.read().then(|| {
@@ -3673,6 +3660,44 @@ impl Files {
             all: None,
             name,
         });
+    }
+
+    /// Adds the tag `name` to `paths`, or takes it from them when all have it, as one undo step titled with the tag as
+    /// Finder's (N79, N77); returns whether it was added.
+    fn toggle_tag(self, paths: &[PathBuf], name: &str) -> bool {
+        let adding = !tags::all_have(paths, name);
+        let before: Vec<Vec<String>> = paths.iter().map(|path| tags::tags(path)).collect();
+        let added = match tags::toggle(paths, name) {
+            Err(error) => {
+                self.notice(tr!("operation-failed"), error.to_string());
+                false
+            }
+            Ok(()) => {
+                let changes: Vec<Change> = paths
+                    .iter()
+                    .zip(before)
+                    .filter_map(|(path, before)| {
+                        let after = tags::tags(path);
+                        (after != before).then(|| Change::Tagged {
+                            path: path.clone(),
+                            before,
+                            after,
+                        })
+                    })
+                    .collect();
+                self.record(Step {
+                    action: if adding { "tag-add" } else { "tag-remove" },
+                    name: name.to_owned(),
+                    count: changes.len(),
+                    changes,
+                });
+                adding
+            }
+        };
+        icons::restyle(paths);
+        let mut revision = self.revision;
+        *revision.write() += 1;
+        added
     }
 
     /// A drop into `folder`, as Finder's: a move within a volume and a copy across one; ⌥ copies, ⌘ moves

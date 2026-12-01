@@ -66,6 +66,7 @@ pub fn location_name(places: &[Place], location: &Location) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn sidebar(
     places: &[Place],
     preferences: &Preferences,
@@ -73,6 +74,7 @@ pub fn sidebar(
     volumes: &[platform::Volume],
     user_favorites: &[PathBuf],
     on_eject: Callback<platform::Volume, ()>,
+    on_drop: Callback<(Location, Vec<PathBuf>), ()>,
     on_menu: Callback<(String, Location), ()>,
 ) -> Sidebar {
     let shown = |kinds: &[PlaceKind]| -> Vec<Place> {
@@ -83,6 +85,21 @@ pub fn sidebar(
             .collect()
     };
     let menu = |row: SidebarItem, location: Location, removable: bool| {
+        // A folder, a volume, the Trash or a tag takes a drop, as Finder's sidebar; Recents and the computer do not.
+        let takes_drop = match &location {
+            Location::Local(path) => !crate::live::on_silent_volume(path) && path.is_dir(),
+            Location::Tag(_) => true,
+            _ => false,
+        };
+        let row = match takes_drop {
+            true => {
+                let (target, on_drop) = (location.clone(), on_drop.clone());
+                row.drop_destination(move |paths: Vec<PathBuf>| {
+                    on_drop.call((target.clone(), paths))
+                })
+            }
+            false => row,
+        };
         with_menu(row, location, removable, on_menu.clone())
     };
     let favorites = shown(&FAVORITES).into_iter().map(|entry| {
