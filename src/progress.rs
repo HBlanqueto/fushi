@@ -18,6 +18,8 @@ use crate::{format, icons, panels, tags};
 pub const PROGRESS_ID: &str = "progress";
 /// Finder opens its progress window for an operation that is still running after this long.
 pub const SHOWN_AFTER: Duration = Duration::from_secs(1);
+/// How long the window stays once nothing is left, for an operation that chains another; the window is empty by then.
+const CLOSED_AFTER: Duration = Duration::from_millis(300);
 
 /// The value of the progress window: one window lists every operation under way, as Finder's.
 #[derive(Clone, PartialEq)]
@@ -203,11 +205,7 @@ impl Component for ProgressWindow {
     fn render(&self) -> impl IntoElement {
         panels::use_panel(PROGRESS_ID);
         let listed = jobs().clone();
-        let every = match listed.is_empty() {
-            true => Duration::from_secs(1),
-            false => Duration::from_millis(250),
-        };
-        use_timeline(true, every);
+        use_timeline(true, Duration::from_millis(100));
         let controls = WindowControls::get();
         use_hook(move || controls.set_title(tr!("progress-title")));
         let dismiss = use_dismiss_window();
@@ -232,7 +230,7 @@ impl Component for ProgressWindow {
         match (busy, idle_since.get()) {
             (true, _) => idle_since.set(None),
             (false, None) if had_work.get() => idle_since.set(Some(Instant::now())),
-            (false, Some(since)) if since.elapsed() >= SHOWN_AFTER => dismiss.dismiss(),
+            (false, Some(since)) if since.elapsed() >= CLOSED_AFTER => dismiss.dismiss(),
             _ => {}
         }
         use_menu_enabled(SHOW_PROGRESS_WINDOW.id, true);
