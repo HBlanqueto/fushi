@@ -96,12 +96,18 @@ pub fn listed(job: &Arc<Job>) -> bool {
 impl Job {
     /// Shows `heading` while the work counts what it has to do; `set_total` ends it.
     pub fn prepare(&self, heading: String) {
-        *self.preparing.lock().unwrap_or_else(PoisonError::into_inner) = Some(heading);
+        *self
+            .preparing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(heading);
     }
 
     pub fn set_total(&self, bytes: u64) {
         self.total.store(bytes, Ordering::Relaxed);
-        *self.preparing.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        *self
+            .preparing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     fn preparing(&self) -> Option<String> {
@@ -221,7 +227,9 @@ impl Component for ProgressWindow {
             let title = preparing.clone().unwrap_or_else(|| job.title.clone());
             let bar = match (total, &preparing) {
                 (0, _) | (_, Some(_)) => ProgressView::indeterminate(title.clone()),
-                (total, None) => ProgressView::determinate(title.clone(), done as f32 / total as f32),
+                (total, None) => {
+                    ProgressView::determinate(title.clone(), done as f32 / total as f32)
+                }
             };
             let line = match (job.stopped(), total) {
                 (true, _) => tr!("stopping").to_owned(),

@@ -3328,7 +3328,10 @@ impl Files {
             name = name.clone(),
             folder = platform::display_name(&self.current())
         );
-        let preparing = tr!("preparing-duplicate", folder = platform::display_name(&self.current()));
+        let preparing = tr!(
+            "preparing-duplicate",
+            folder = platform::display_name(&self.current())
+        );
         self.background(title, first.clone(), move |job| {
             job.prepare(preparing);
             job.set_total(paths.iter().map(|path| info::measure(path).0).sum());
@@ -3474,7 +3477,10 @@ impl Files {
             name = first_name.clone(),
             archive = format!("{name}.zip")
         );
-        let preparing = tr!("preparing-compress", folder = platform::display_name(&folder));
+        let preparing = tr!(
+            "preparing-compress",
+            folder = platform::display_name(&folder)
+        );
         self.background(title, first.clone(), move |job| {
             job.prepare(preparing);
             job.set_total(selected.iter().map(|path| info::measure(path).0).sum());
@@ -3641,8 +3647,18 @@ impl Files {
         let (count, name) = (transfer.left.len(), transfer.name.clone());
         let folder = platform::display_name(&transfer.folder);
         let title = match transfer.moving {
-            true => tr!("moving-items", count = count, name = name, folder = folder.clone()),
-            false => tr!("copying-items", count = count, name = name, folder = folder.clone()),
+            true => tr!(
+                "moving-items",
+                count = count,
+                name = name,
+                folder = folder.clone()
+            ),
+            false => tr!(
+                "copying-items",
+                count = count,
+                name = name,
+                folder = folder.clone()
+            ),
         };
         let preparing = match transfer.moving {
             true => tr!("preparing-move", folder = folder),
