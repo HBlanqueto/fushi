@@ -250,6 +250,8 @@ impl Component for FinderWindow {
         let listing = use_memo(move || {
             revision.read();
             silent.read();
+            // Names follow «Mostrar extensiones…»: set before listing, so a change lists again.
+            platform::show_all_extensions(preferences.read().show_all_extensions);
             let folder = history.read().current().clone();
             let mut items = if !search.read().is_empty() {
                 found
@@ -4113,10 +4115,14 @@ impl Files {
     }
 
     fn edit_name(mut self, path: &Path) {
-        self.rename_text.set(
-            path.file_name()
-                .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
-        );
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        // A hidden extension stays out of the field, as Finder's, and comes back on commit.
+        self.rename_text.set(match platform::hides_extension(path) {
+            true => ops::split_extension(&name, false).0.to_owned(),
+            false => name,
+        });
         self.renaming.set(Some(path.to_path_buf()));
     }
 
@@ -4142,7 +4148,10 @@ impl Files {
         Some(Rename {
             index,
             name: self.rename_text,
-            stem: ops::stem_len(&items[index].name, items[index].is_dir),
+            stem: match platform::hides_extension(&items[index].path) {
+                true => self.rename_text.peek().chars().count(),
+                false => ops::stem_len(&items[index].name, items[index].is_dir),
+            },
             commit: Callback::new(move |()| self.commit_rename()),
             cancel: Callback::new(move |()| {
                 let mut renaming = self.renaming;
@@ -4156,10 +4165,13 @@ impl Files {
             return;
         };
         self.renaming.set(None);
-        let name = self.rename_text.peek().clone();
+        let mut name = self.rename_text.peek().clone();
         let old = from
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        if !name.is_empty() && platform::hides_extension(&from) {
+            name.push_str(ops::split_extension(&old, false).1);
+        }
         if name.is_empty() || name == old {
             return;
         }

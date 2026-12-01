@@ -4,6 +4,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, Weak};
 use std::time::Instant;
 
@@ -17,8 +18,9 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     NSArray, NSData, NSDate, NSDictionary, NSFileManager, NSMetadataItem,
-    NSMetadataItemLastUsedDateKey, NSPoint, NSPropertyListFormat, NSPropertyListMutabilityOptions,
-    NSPropertyListSerialization, NSRect, NSSize, NSString, NSURL, NSURLLocalizedTypeDescriptionKey,
+    NSMetadataItemLastUsedDateKey, NSNumber, NSPoint, NSPropertyListFormat,
+    NSPropertyListMutabilityOptions, NSPropertyListSerialization, NSRect, NSSize, NSString, NSURL,
+    NSURLHasHiddenExtensionKey, NSURLLocalizedTypeDescriptionKey,
 };
 
 use crate::folder_style::Adornment;
@@ -308,6 +310,14 @@ pub fn display_name(path: &Path) -> String {
         let name = path.file_name().unwrap_or(path.as_os_str());
         return name.to_string_lossy().into_owned();
     }
+    // A file that hides its extension: Fushi's own «Mostrar extensiones…» decides, not the system's.
+    if path.is_file() && has_hidden_extension(path) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        return match SHOWS_ALL_EXTENSIONS.load(Ordering::Relaxed) {
+            true => name.into_owned(),
+            false => crate::ops::split_extension(&name, false).0.to_owned(),
+        };
+    }
     let Some(path) = path.to_str() else {
         return String::new();
     };
@@ -346,6 +356,35 @@ pub fn this_computer_labels() -> (&'static str, &'static str) {
         crate::localize::tr!("this-mac"),
         crate::localize::tr!("search-this-mac"),
     )
+}
+
+static SHOWS_ALL_EXTENSIONS: AtomicBool = AtomicBool::new(false);
+
+/// Settings ▸ Advanced «Mostrar extensiones de los nombres de archivo»: on, every file's name shows its extension.
+pub fn show_all_extensions(on: bool) {
+    SHOWS_ALL_EXTENSIONS.store(on, Ordering::Relaxed);
+}
+
+/// Whether `path`'s name shows without its extension: a file with Finder's hidden-extension flag while «Mostrar
+/// extensiones…» is off.
+pub fn hides_extension(path: &Path) -> bool {
+    !SHOWS_ALL_EXTENSIONS.load(Ordering::Relaxed) && path.is_file() && has_hidden_extension(path)
+}
+
+/// Finder can hide a file's extension: `NSURLHasHiddenExtensionKey`, set by Get Info or a save panel.
+pub const EXTENSIONS_HIDE: bool = true;
+
+fn has_hidden_extension(path: &Path) -> bool {
+    let Some(path) = path.to_str() else {
+        return false;
+    };
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+    let mut value = None;
+    // SAFETY: the key is a valid NSURLResourceKey and `value` receives an NSNumber or nothing.
+    let _ = unsafe { url.getResourceValue_forKey_error(&mut value, NSURLHasHiddenExtensionKey) };
+    value
+        .and_then(|value| value.downcast::<NSNumber>().ok())
+        .is_some_and(|hidden| hidden.boolValue())
 }
 
 /// Finder's Kind column: the localized type description, "Carpeta" for a folder.
@@ -1135,6 +1174,29 @@ pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hidden_extension_shows_only_while_all_extensions_are_shown() {
+        let path = std::env::temp_dir().join(format!("fushi-hidden-{}.txt", std::process::id()));
+        std::fs::write(&path, b"x").unwrap();
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str().unwrap()));
+        // SAFETY: the key is a valid NSURLResourceKey and takes an NSNumber.
+        unsafe {
+            url.setResourceValue_forKey_error(
+                Some(&NSNumber::new_bool(true)),
+                NSURLHasHiddenExtensionKey,
+            )
+        }
+        .unwrap();
+        let stem = format!("fushi-hidden-{}", std::process::id());
+        assert!(hides_extension(&path));
+        assert_eq!(display_name(&path), stem);
+        show_all_extensions(true);
+        assert!(!hides_extension(&path));
+        assert_eq!(display_name(&path), format!("{stem}.txt"));
+        show_all_extensions(false);
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn finders_entries_take_settings_colors_then_the_old_record_then_none() {

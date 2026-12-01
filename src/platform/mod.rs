@@ -44,6 +44,7 @@ use macos as sys;
 
 use std::path::PathBuf;
 
+pub use sys::{EXTENSIONS_HIDE, hides_extension, show_all_extensions};
 pub use sys::{
     FILE_ICONS, FOLDER_SYMBOLS, FORBIDDEN_IN_NAMES, SYMBOL_EM, Search, Watcher, add_icon_waker,
     attribute, bookmarks_file, can_connect, changed_icons, computer_name, connect, copy_attributes,

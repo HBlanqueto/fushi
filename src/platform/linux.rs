@@ -1326,6 +1326,16 @@ pub fn computer_name() -> String {
         })
 }
 
+/// Linux has no hidden-extension flag (docs/linux-integration.md §10): every name shows its extension.
+pub fn show_all_extensions(_on: bool) {}
+
+pub fn hides_extension(_path: &Path) -> bool {
+    false
+}
+
+/// Linux has nothing to hide, so Settings ▸ Advanced draws «Mostrar extensiones…» disabled.
+pub const EXTENSIONS_HIDE: bool = false;
+
 pub fn display_name(path: &Path) -> String {
     if let Some(label) = gvfs_share(path).and_then(|name| gvfs::share_label(&name)) {
         return label;

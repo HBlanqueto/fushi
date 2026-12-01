@@ -135,6 +135,8 @@ pub struct Preferences {
     pub sidebar_connected_servers: bool,
     pub sidebar_trash: bool,
     pub sidebar_recent_tags: bool,
+    /// Settings ▸ Advanced «Mostrar extensiones de los nombres de archivo», Finder's `AppleShowAllExtensions`.
+    pub show_all_extensions: bool,
     pub warn_before_changing_extension: bool,
     pub warn_before_emptying_trash: bool,
     pub remove_old_trash_items: bool,
@@ -183,6 +185,7 @@ impl Default for Preferences {
             sidebar_connected_servers: true,
             sidebar_trash: true,
             sidebar_recent_tags: true,
+            show_all_extensions: false,
             warn_before_changing_extension: true,
             warn_before_emptying_trash: true,
             remove_old_trash_items: false,
@@ -1421,7 +1424,12 @@ fn advanced_pane() -> VStack {
         .child(row(
             26.0,
             28.0,
-            unavailable(tr!("show-all-extensions"), false),
+            checkbox(
+                tr!("show-all-extensions"),
+                "show_all_extensions",
+                d.show_all_extensions,
+            )
+            .disabled(!platform::EXTENSIONS_HIDE),
         ))
         .child(row(
             26.0,
