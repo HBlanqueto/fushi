@@ -59,7 +59,7 @@ pub struct Options {
     pub list_order: [u8; LIST_COLUMNS],
     /// List view's column widths by column index; 0 lets the column take the room left, as Name does.
     pub list_widths: [f32; LIST_COLUMNS],
-    /// Column view's four are the app's, as Finder's `StandardViewOptions > ColumnViewOptions`: never kept per
+    /// Column view's five are the app's, as Finder's `StandardViewOptions > ColumnViewOptions`: never kept per
     /// folder; the window takes them from `ColumnView` before drawing (`with_columns`).
     #[serde(skip)]
     pub column_text_size: f32,
@@ -69,6 +69,8 @@ pub struct Options {
     pub column_icon_preview: bool,
     #[serde(skip)]
     pub column_preview: bool,
+    #[serde(skip)]
+    pub column_fits_names: bool,
     /// Gallery view's «Tamaño de miniatura»: small, medium or large.
     pub thumbnail_size: usize,
     /// Gallery view's «Mostrar columna de vista previa», which View ▸ Show Preview also toggles there.
@@ -86,6 +88,8 @@ pub struct ColumnView {
     pub icons: bool,
     pub icon_preview: bool,
     pub preview: bool,
+    /// «Ajustar tamaño de columnas al nombre de los archivos», Finder's `_FXEnableColumnAutoSizing`.
+    pub fits_names: bool,
 }
 
 thread_local! {
@@ -326,6 +330,7 @@ impl Default for ColumnView {
             icons: true,
             icon_preview: true,
             preview: true,
+            fits_names: false,
         }
     }
 }
@@ -338,6 +343,7 @@ impl Options {
             column_icons: columns.icons,
             column_icon_preview: columns.icon_preview,
             column_preview: columns.preview,
+            column_fits_names: columns.fits_names,
             ..self
         }
     }
@@ -376,6 +382,7 @@ impl Default for Options {
             column_icons: true,
             column_icon_preview: true,
             column_preview: true,
+            column_fits_names: false,
             thumbnail_size: 1,
             gallery_preview: false,
             gallery_filenames: false,
@@ -1023,12 +1030,14 @@ impl Component for ColumnOptions {
         let icons = use_state(|| start.icons);
         let preview = use_state(|| start.icon_preview);
         let preview_column = use_state(|| start.preview);
+        let fits_names = use_state(|| start.fits_names);
         use_side_effect(move || {
             let chosen = ColumnView {
                 text_size: (*text.read() + 10) as f32,
                 icons: *icons.read(),
                 icon_preview: *preview.read(),
                 preview: *preview_column.read(),
+                fits_names: *fits_names.read(),
             };
             let mut stored = stored;
             stored.set_if_modified(chosen);
@@ -1047,7 +1056,7 @@ impl Component for ColumnOptions {
                     check(tr!("show-icons"), icons),
                     check(tr!("show-icon-preview"), preview),
                     check(tr!("show-preview-column"), preview_column),
-                    unbacked(tr!("resize-columns-to-fit"), false),
+                    check(tr!("resize-columns-to-fit"), fits_names),
                 ],
                 156.0,
             ))

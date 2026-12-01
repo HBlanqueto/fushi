@@ -242,7 +242,7 @@ impl Component for FinderWindow {
             };
             order.filter(|order| order.column != views::NAME || !order.ascending)
         });
-        let items = use_memo(move || {
+        let listing = use_memo(move || {
             revision.read();
             silent.read();
             let folder = history.read().current().clone();
@@ -282,6 +282,22 @@ impl Component for FinderWindow {
             if preferences.read().folders_on_top && by_name {
                 items.sort_by_key(|item| !item.is_dir);
             }
+            items
+        });
+        // View Options' «Calcular todos los tamaños»: list view's folders, measured off the UI thread.
+        let folder_sizes = view_options::use_folder_sizes(move || {
+            (*mode.read() == ViewMode::List && view_settings.read().calculate_sizes).then(|| {
+                listing
+                    .read()
+                    .iter()
+                    .filter(|item| item.is_dir)
+                    .map(|item| item.path.clone())
+                    .collect()
+            })
+        });
+        let items = use_memo(move || {
+            let mut items = listing.read().clone();
+            views::sort_by_folder_sizes(&mut items, *listed_order.read(), &folder_sizes.read());
             if *grouped.read() {
                 items.sort_by_key(views::kind_group);
             }
@@ -290,17 +306,6 @@ impl Component for FinderWindow {
                 &expanded.read(),
                 (*sort_order.read(), *show_hidden.read()),
             )
-        });
-        // View Options' «Calcular todos los tamaños»: list view's folders, measured off the UI thread.
-        let folder_sizes = view_options::use_folder_sizes(move || {
-            (*mode.read() == ViewMode::List && view_settings.read().calculate_sizes).then(|| {
-                items
-                    .read()
-                    .iter()
-                    .filter(|item| item.is_dir)
-                    .map(|item| item.path.clone())
-                    .collect()
-            })
         });
         // The browser's path is indexes: a new listing finds the chosen items again by path, as Finder keeps its
         // columns open while their folders change.

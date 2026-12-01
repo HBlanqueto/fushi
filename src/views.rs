@@ -637,6 +637,30 @@ pub fn sort(items: &mut [Item], order: Option<SortOrder>) {
     }
 }
 
+/// Sorts `items` again by size once «Calcular todos los tamaños» knows folders' totals, so a folder stops sorting as
+/// «--», as Finder's.
+pub fn sort_by_folder_sizes(
+    items: &mut [Item],
+    order: Option<SortOrder>,
+    folder_sizes: &HashMap<PathBuf, u64>,
+) {
+    if let Some(SortOrder {
+        column: SIZE,
+        ascending,
+    }) = order
+        && !folder_sizes.is_empty()
+    {
+        let sized = |item: &Item| match item.is_dir {
+            true => folder_sizes.get(&item.path).copied(),
+            false => Some(item.size),
+        };
+        items.sort_by(|a, b| {
+            let order = sized(a).cmp(&sized(b));
+            if ascending { order } else { order.reverse() }
+        });
+    }
+}
+
 fn sort_by_keys<K: Ord>(items: &mut [Item], keys: &[K], ordered: impl Fn(Ordering) -> Ordering) {
     let mut order: Vec<usize> = (0..items.len()).collect();
     order.sort_by(|&a, &b| ordered(keys[a].cmp(&keys[b])));
@@ -1987,6 +2011,7 @@ fn column_view(
     let nodes = chain_nodes(chain, items, inside, (listing, options));
     let items = items.to_vec();
     let browser = Browser::new(tr!("contents"), nodes)
+        .sizes_columns_to_fit(options.column_fits_names)
         .style(move |style| OutlineViewStyle {
             column_width: BROWSER_COLUMN_WIDTH,
             row_height: BROWSER_ROW_HEIGHT,
@@ -2548,6 +2573,22 @@ mod tests {
         let shape: Vec<(usize, Option<bool>)> =
             rows.iter().map(|row| (row.level, row.expanded)).collect();
         assert_eq!(shape, [(0, Some(true)), (1, Some(false)), (0, None)]);
+    }
+
+    #[test]
+    fn folders_sort_by_their_totals_once_known_and_as_dashes_until_then() {
+        let mut items = vec![
+            item("big", true, 0, 1),
+            item("file", false, 50, 1),
+            item("unknown", true, 0, 1),
+        ];
+        let by_size = Some(SortOrder {
+            column: SIZE,
+            ascending: true,
+        });
+        let sizes = HashMap::from([(PathBuf::from("big"), 900)]);
+        sort_by_folder_sizes(&mut items, by_size, &sizes);
+        assert_eq!(names(&items), ["unknown", "file", "big"]);
     }
 
     #[test]
