@@ -814,6 +814,12 @@ Fushi ships these files:
    It works once the session exports `X-Malaysia` ([M-roadmap],
    [onlyshowin]).
 
+**Fonts.** Customize Folder's emoji glyphs need a colour emoji font that
+fontconfig finds; without one they draw blank. A package depends on Noto Color
+Emoji (nixpkgs `noto-fonts-color-emoji`, Debian `fonts-noto-color-emoji`,
+Fedora `google-noto-color-emoji-fonts`), and Malaysia's image ships it among
+its system fonts. BK's dev shell has it since barrierkit 7357a2e7.
+
 **Start-up.** BK's `launch` (barrierkit 5dea78f7, `docs/barrierkit/13-app.md`,
 single instance) covers both start-up needs.
 
