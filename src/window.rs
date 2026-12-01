@@ -196,6 +196,16 @@ impl Component for FinderWindow {
         let search_presented = use_state(|| false);
         // The criteria rows under the scope bar (search.md): their keywords join the typed text.
         let criteria = use_state(Vec::<search::Row>::new);
+        // The field's tokens as shown, and the keywords they search as; BK only pops the last token or clears all.
+        let tokens = use_state(Vec::<String>::new);
+        let token_keywords = use_state(Vec::<String>::new);
+        use_side_effect(move || {
+            let shown = tokens.read().len();
+            if token_keywords.peek().len() > shown {
+                let mut keywords = token_keywords;
+                keywords.write().truncate(shown);
+            }
+        });
         let query = use_memo(move || {
             let today = search::day_of(std::time::SystemTime::now());
             let keywords = criteria
@@ -203,8 +213,11 @@ impl Component for FinderWindow {
                 .iter()
                 .filter_map(|row| row.keyword(today))
                 .collect::<Vec<_>>();
-            [search.read().trim().to_owned()]
-                .into_iter()
+            token_keywords
+                .read()
+                .iter()
+                .cloned()
+                .chain([search.read().trim().to_owned()])
                 .chain(keywords)
                 .filter(|part| !part.is_empty())
                 .collect::<Vec<_>>()
@@ -281,7 +294,10 @@ impl Component for FinderWindow {
             // Names follow «Mostrar extensiones…»: set before listing, so a change lists again.
             platform::show_all_extensions(preferences.read().show_all_extensions);
             let folder = history.read().current().clone();
-            let mut items = if !query.read().is_empty() || !criteria.read().is_empty() {
+            let mut items = if !query.read().is_empty()
+                || !criteria.read().is_empty()
+                || !tokens.read().is_empty()
+            {
                 found
                     .read()
                     .iter()
@@ -2059,7 +2075,8 @@ impl Component for FinderWindow {
             open_with.set(Some((path, apps)));
             menu
         });
-        let searching = !search.read().is_empty() || !criteria.read().is_empty();
+        let searching =
+            !search.read().is_empty() || !criteria.read().is_empty() || !tokens.read().is_empty();
         // Sort By None in icon view is Finder's free arrangement; groups and search results stay arranged.
         let free_arrangement = (*mode.read() == ViewMode::Icons
             && arrangement.read().is_none()
@@ -2427,6 +2444,28 @@ impl Component for FinderWindow {
                     search,
                     *grouped.read(),
                     search_presented,
+                    (
+                        tokens,
+                        search::suggestions(
+                            &search.read(),
+                            &preferences
+                                .read()
+                                .tags
+                                .iter()
+                                .map(|tag| tag.name.clone())
+                                .collect::<Vec<_>>(),
+                        ),
+                        Callback::new(move |id: String| {
+                            let text = search.peek().clone();
+                            if let Some((label, keyword)) = search::token(&id, &text) {
+                                let (mut tokens, mut keywords, mut search) =
+                                    (tokens, token_keywords, search);
+                                tokens.write().push(label);
+                                keywords.write().push(keyword);
+                                search.set(String::new());
+                            }
+                        }),
+                    ),
                 )
                 // The mockup names the active pane beside the title while Split View shows.
                 .maybe(split_shown, |bar| {

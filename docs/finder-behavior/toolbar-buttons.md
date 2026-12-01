@@ -70,7 +70,7 @@ What Accessibility cannot do: hold a modifier, type into a field, or click a row
 - **Click:** the circle grows into a 242-point field and pushes items into the overflow menu ([micro-animations.md §1](micro-animations.md)).
 - **Typing:** a «Sugerencias de búsqueda» menu under the field: «Nombres de archivo» with «El nombre contiene “fxq”», a separator, «Contenido» with «Contiene “fxq”». [Capture](../reference/finder-behavior/toolbar-buttons-search-suggestions.png).
 - **Results:** the title reads «Buscando en “Esta Mac”»; a 32-point scope bar shows «Buscar:», «Esta Mac» and «“carpeta”», then Guardar and +. [Capture](../reference/finder-behavior/toolbar-buttons-search-scope.png).
-- **Fushi:** the field, the title and the scope bar exist (`bars.rs` `scope_bar`). The suggestions menu, its tokens, content search, Guardar and + are missing.
+- **Fushi:** the field, the title and the scope bar exist (`bars.rs` `scope_bar`), with + and its criteria rows ([search.md](search.md)). While the field holds text, BK's `ToolbarSearch::search_suggestions` shows «Nombres de archivo» / «El nombre contiene “x”», the kinds and tags whose names start with the text, and «Contenido» / «Contiene “x”» (`search::suggestions`); a choice becomes a token in the field (`ToolbarSearch::tokens`, `search::token`). Guardar is missing.
 
 ## 8. Palette items
 

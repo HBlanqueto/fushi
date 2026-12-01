@@ -2,7 +2,12 @@
 //! `modified:`, `created:`, docs/finder-behavior/feature-catalogue.md "Spotlight keywords"). Each platform turns it
 //! into its index's query: Spotlight on macOS, LocalSearch (or the walk) on Linux.
 
+use std::borrow::Cow;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use bk::compact::SuggestionSection;
+
+use crate::localize::tr;
 
 /// What a search looks for: every word in the name or contents, and every criterion.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -292,6 +297,85 @@ impl Row {
     }
 }
 
+/// The suggestions under the search field for `text`, as Finder's «Sugerencias de búsqueda»
+/// (toolbar-buttons.md §7): the name, the kinds and tags whose names start with the text, then the contents.
+pub fn suggestions(text: &str, tags: &[String]) -> Vec<SuggestionSection> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let lower = text.to_lowercase();
+    let starts = |name: &str| name.to_lowercase().starts_with(&lower);
+    let kinds = ROW_KINDS
+        .iter()
+        .flatten()
+        .filter(|kind| starts(kind_label(**kind)))
+        .map(|kind| {
+            (
+                format!("kind:{}", kind_keyword(*kind)),
+                kind_label(*kind).into(),
+            )
+        })
+        .collect();
+    let tags = tags
+        .iter()
+        .filter(|tag| starts(tag))
+        .map(|tag| (format!("tag:{tag}"), Cow::Owned(tag.clone())))
+        .collect();
+    vec![
+        (
+            tr!("suggestions-filenames").into(),
+            vec![("name".into(), tr!("suggestion-name", text = text).into())],
+        ),
+        (tr!("suggestions-kinds").into(), kinds),
+        (tr!("suggestions-tags").into(), tags),
+        (
+            tr!("suggestions-contents").into(),
+            vec![(
+                "contents".into(),
+                tr!("suggestion-contents", text = text).into(),
+            )],
+        ),
+    ]
+}
+
+/// The token a chosen suggestion leaves in the field for `text`: its label and the keyword it searches as.
+pub fn token(id: &str, text: &str) -> Option<(String, String)> {
+    let text = text.trim().replace('"', "");
+    if let Some(tag) = id.strip_prefix("tag:") {
+        return Some((tag.to_owned(), format!("tag:\"{tag}\"")));
+    }
+    if let Some(Criterion::Kind(kind)) = criterion(id, 0) {
+        return Some((kind_label(kind).to_owned(), id.to_owned()));
+    }
+    match id {
+        "name" => Some((
+            tr!("token-name", text = text.clone()),
+            format!("name:\"{text}\""),
+        )),
+        "contents" => Some((
+            tr!("token-contents", text = text.clone()),
+            format!("\"{text}\""),
+        )),
+        _ => None,
+    }
+}
+
+fn kind_label(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Application => tr!("criteria-kind-application"),
+        Kind::Archive => tr!("criteria-kind-archive"),
+        Kind::Document => tr!("criteria-kind-document"),
+        Kind::Folder => tr!("criteria-kind-folder"),
+        Kind::Image => tr!("criteria-kind-image"),
+        Kind::Movie => tr!("criteria-kind-movie"),
+        Kind::Music => tr!("criteria-kind-music"),
+        Kind::Pdf => tr!("criteria-kind-pdf"),
+        Kind::Presentation => tr!("criteria-kind-presentation"),
+        Kind::Text => tr!("criteria-kind-text"),
+    }
+}
+
 fn kind_keyword(kind: Kind) -> &'static str {
     match kind {
         Kind::Application => "application",
@@ -406,6 +490,35 @@ mod tests {
             today,
         );
         assert_eq!(parsed.criteria, [Criterion::Name("old notes".into())]);
+    }
+
+    #[test]
+    fn suggestions_offer_the_name_matching_kinds_and_tags_then_contents_and_leave_tokens() {
+        let ids = |text: &str| -> Vec<String> {
+            suggestions(text, &["Rojo".into(), "Trabajo".into()])
+                .into_iter()
+                .flat_map(|(_, rows)| rows.into_iter().map(|(id, _)| id))
+                .collect()
+        };
+        assert!(ids("  ").is_empty());
+        assert_eq!(ids("ro"), ["name", "tag:Rojo", "contents"]);
+        assert_eq!(ids("PD"), ["name", "kind:pdf", "contents"]);
+        let today = 0;
+        let keywords = ["name", "contents", "kind:pdf", "tag:Rojo"]
+            .map(|id| token(id, r#"my "notes""#).unwrap().1)
+            .join(" ");
+        assert_eq!(
+            parse(&keywords, today),
+            Query {
+                words: vec!["my notes".into()],
+                criteria: vec![
+                    Criterion::Name("my notes".into()),
+                    Criterion::Kind(Kind::Pdf),
+                    Criterion::Tag("Rojo".into()),
+                ],
+            }
+        );
+        assert_eq!(token("nothing", "x"), None);
     }
 
     #[test]

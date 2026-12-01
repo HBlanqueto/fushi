@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use bk::app::{Action, COPY, PASTE};
 use bk::buttons::MenuButton;
+use bk::compact::SuggestionSection;
 use bk::menu::{CheckState, MenuIcon, MenuItem};
 use bk::prelude::*;
 use bk::views::navigation::History;
@@ -59,6 +60,11 @@ pub fn toolbar(
     search: State<String>,
     grouped: bool,
     search_presented: State<bool>,
+    (tokens, suggestions, choose): (
+        State<Vec<String>>,
+        Vec<SuggestionSection>,
+        Callback<String, ()>,
+    ),
 ) -> Titlebar {
     // Finder's Hide Toolbar leaves a plain title bar and hides the sidebar with it.
     if !shown {
@@ -308,7 +314,9 @@ pub fn toolbar(
                 ToolbarItemPlacement::PrimaryAction,
                 ToolbarSearch::new(search, tr!("search"))
                     .collapsed(true)
-                    .is_presented(search_presented),
+                    .is_presented(search_presented)
+                    .tokens(tokens)
+                    .search_suggestions(suggestions, choose),
             )
             .id("search")
             .label(tr!("search")),
