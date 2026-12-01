@@ -640,6 +640,16 @@ impl Component for InfoWindow {
         rect()
             .width(Size::px(WINDOW_WIDTH))
             .on_global_pointer_down(move |_| icon_selected.set_if_modified(false))
+            .on_global_key_down(move |event: Event<KeyboardEventData>| {
+                let deleting = matches!(
+                    event.key,
+                    Key::Named(NamedKey::Backspace | NamedKey::Delete)
+                );
+                let path = current.peek().clone();
+                if deleting && *icon_selected.peek() && platform::has_custom_icon(&path) {
+                    set_image(&path, None);
+                }
+            })
             .child(
                 VStack::new()
                     .width(Size::fill())
