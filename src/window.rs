@@ -155,7 +155,7 @@ impl Component for FinderWindow {
         // browser keeps its view.
         let browsing = use_hook(|| Rc::new(RefCell::new(HashSet::<PathBuf>::new())));
         // Once here, not in `views::content`, which Split View calls a second time only while it shows.
-        icons::use_icon_updates();
+        let restyled = icons::use_icon_updates();
         let expanded = use_state(HashSet::<PathBuf>::new);
         let content_size = use_state(|| (0.0f32, 0.0f32));
         // What the preview pane covers of that width, where the views lay out under it.
@@ -709,7 +709,7 @@ impl Component for FinderWindow {
             other_items.read().len(),
         );
         use_side_effect(move || {
-            if *changes.read() > 0 {
+            if *changes.read() > 0 || *restyled.read() > 0 {
                 files.refresh(Vec::new());
             }
         });

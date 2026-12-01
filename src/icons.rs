@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use bk::platform::{Timers, WakeHandle};
-use bk::prelude::{Bytes, Platform, WritableUtils, use_drop, use_hook, use_state};
+use bk::prelude::{Bytes, Platform, State, WritableUtils, use_drop, use_hook, use_state};
 
 use crate::folder_style::{
     self, Adornment, EMOJI_CENTER, EMOJI_SIZE, SYMBOL_BOX, SYMBOL_CENTER, Style,
@@ -22,6 +22,7 @@ thread_local! {
     // Customize Folder's symbols by name, as the platform draws them.
     static SYMBOLS: RefCell<HashMap<String, Option<Bytes>>> = RefCell::new(HashMap::new());
     static THUMBNAILS_ARRIVED: Cell<u64> = const { Cell::new(0) };
+    static RESTYLES: Cell<u64> = const { Cell::new(0) };
     // The tags that tint a folder, by name; none while Settings ▸ Tags turns folder tints off.
     static TINTS: RefCell<Vec<(String, TagColor)>> = const { RefCell::new(Vec::new()) };
     // Each listed item's last status-change time: writing its tags, records or image changes it.
@@ -171,6 +172,7 @@ pub fn restyle(paths: &[PathBuf]) {
         let _ = platform::set_folder_icon_name(path, name.as_deref());
     }
     lock(&RESTYLED).extend(paths.iter().cloned());
+    RESTYLES.set(RESTYLES.get() + 1);
     lock(&WAKERS).retain(|waker| waker.upgrade().inspect(|waker| waker.wake()).is_some());
 }
 
@@ -179,14 +181,18 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Draws the caller again when an icon changes off the UI thread, as a thumbnail QuickLook made, or when Fushi
-/// restyles one.
-pub fn use_icon_updates() {
+/// restyles one. The count it returns goes up with each restyle, for a window to list its folder again: macOS reports
+/// no attribute change of a folder's items.
+pub fn use_icon_updates() -> State<u64> {
     let arrived = use_state(|| THUMBNAILS_ARRIVED.get());
+    let since = use_hook(|| RESTYLES.get());
+    let restyled = use_state(|| 0);
     let waker = use_hook(move || {
         let waker = Arc::new(Timers::get().wakeup(move || {
             forget_changed_icons();
-            let mut arrived = arrived;
+            let (mut arrived, mut restyled) = (arrived, restyled);
             arrived.set_if_modified(THUMBNAILS_ARRIVED.get());
+            restyled.set_if_modified(RESTYLES.get() - since);
         }));
         platform::add_icon_waker(Arc::downgrade(&waker));
         lock(&WAKERS).push(Arc::downgrade(&waker));
@@ -194,6 +200,7 @@ pub fn use_icon_updates() {
     });
     use_drop(move || waker.invalidate());
     arrived.read();
+    restyled
 }
 
 fn forget_changed_icons() {
