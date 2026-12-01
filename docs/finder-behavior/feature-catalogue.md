@@ -58,7 +58,7 @@ Ranked by how often a Finder user meets the gap. Each lists only what is still m
 6. **Drag and drop stops at icon and list views.** Column and gallery views neither drag nor take drops, list view and a band do not autoscroll, spring-loading does not revert or take Space, no sidebar row, path bar segment or tab takes a drop, and a favorite cannot be placed or dragged out. Owners: views, chrome. Rows B2, B5, D7.
 7. **Quick Look lacks players.** Several items step with Back/Forward and show the index sheet, pictures zoom, a button toggles full screen (0f6af97), ⌥⌘Y plays a slideshow (d273a09) and ⌥Space opens in full screen (ee00613); there is no Markup or audio and video player: both need a media stack in BK, a dependency the owner decides. Owner: file-ops. Rows A1, C1, C4.
 8. **The preview pane's look and actions.** Content does not draw blurred under the pane, a hairline crosses it under the toolbar (sweep V11, V15), the Quick Actions band holds only «Más…», and there is no Show More or Show Preview Options. Owner: views. Rows A1, C4, D4.
-9. **Keyboard gaps.** ⌘↓ on a folder reads as a ⌘-double-click and opens a tab or window (read from the code); ⌥-double-click does not close the window; column and gallery views have no ⇧-arrow, ⌥-arrow or Home/End; there is no click-to-rename or Tab/⇧Tab. Owner: views. Rows A1, A2, C1.
+9. **Keyboard gaps.** ⌥-double-click does not close the window; column and gallery views have no ⇧-arrow, ⌥-arrow or Home/End; there is no click-to-rename or Tab/⇧Tab. Owner: file-ops (moved from views). Rows A1, A2, C1.
 10. **No Network place, and servers are not remembered.** Go ▸ Network and the sidebar's Network row are missing; Connect to Server has no recent or favorite servers, no Browse and no saved passwords. Owner: Linux. Rows A1, B5, D6.
 11. **The Computer view misses a few ways in.** ⇧⌘C and the sidebar's computer row open it with the volumes, but it has no Network item, ⌘↑ from a volume does not reach it, and «New Finder windows show» does not offer it. Owner: chrome. Rows A1, A3, A4.
 12. **Toolbar and title bar.** No ⌥-Group, title-bar folder icon in the browser window or ⌘-click path menu (a secondary click opens it); toolbar items have no Remove Item and do not move by ⌘-drag outside the palette; Hide Toolbar mode keeps the status bar at the bottom and opens folders in place. Owners: toolbar, chrome. Rows B1, B3, B4.
@@ -66,7 +66,7 @@ Ranked by how often a Finder user meets the gap. Each lists only what is still m
 14. **Alerts are not Finder's.** BK's alerts are an in-window panel 260 pt wide with stacked buttons and no icon, where Finder's are 304 pt with the caution icon and side-by-side buttons (sweep F10), and the text caret is the text colour (C14). Owner: chrome. Rows B3, D7 (Rename).
 15. **Services and Quick Actions.** No Services submenu on Linux, no Quick Actions (Rotate, Convert Image, Create PDF), no Set Desktop Picture and no Open in Terminal. Owner: Linux. Rows A1, C4, D4.
 
-Bugs found by reading the code (not run): a spring-load with ⌘ held opens a tab or window (part B). The sweep's bug log (Inputs) lists the rest, with owners; the rows it contradicts cite it.
+A ⌘-open now goes to a tab or window only after a click (`window.rs` `opens_apart`), so ⌘↓ and a spring-load with ⌘ held open in place. The sweep's bug log (Inputs) lists the rest, with owners; the rows it contradicts cite it.
 
 ## Part A. Menu bar commands, keyboard shortcuts, `defaults` keys and the Settings window
 

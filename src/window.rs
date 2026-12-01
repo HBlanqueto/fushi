@@ -987,10 +987,14 @@ impl Component for FinderWindow {
                 }
             }
         };
-        // Finder's Command-double-click opens each folder in a tab or a window of its own.
+        // Finder's Command-double-click opens each folder in a tab or a window of its own; ⌘↓ and a spring-load reach
+        // here too with ⌘ held, but no click just before, and open in place.
         let row_opener = open_window.clone();
+        let pressed_at = use_hook(|| Rc::new(Cell::new(None::<std::time::Instant>)));
+        let last_press = pressed_at.clone();
         let double_click = move |rows: Vec<usize>| {
-            if !bk::platform::modifier_flags().contains(Modifiers::CONTROL) {
+            let command = bk::platform::modifier_flags().contains(Modifiers::CONTROL);
+            if !opens_apart(command, last_press.get().map(|at| at.elapsed())) {
                 return open_rows(rows);
             }
             let folder = |index: &usize| {
@@ -2167,6 +2171,9 @@ impl Component for FinderWindow {
                 rect()
                     .width(Size::fill())
                     .height(Size::fill())
+                    .on_global_pointer_down(move |_| {
+                        pressed_at.set(Some(std::time::Instant::now()))
+                    })
                     .on_key_down({
                         let toggle_quick_look = toggle_quick_look.clone();
                         move |event: Event<KeyboardEventData>| {
@@ -2405,6 +2412,11 @@ impl Component for FinderWindow {
 
 const APP_ICON: &[u8] =
     include_bytes!("../data/icons/hicolor/scalable/apps/org.malaysia.Fushi.svg");
+
+/// Whether an open is Finder's ⌘-double-click, which opens folders apart: ⌘ held and a press just before.
+fn opens_apart(command: bool, since_press: Option<std::time::Duration>) -> bool {
+    command && since_press.is_some_and(|since| since < std::time::Duration::from_millis(500))
+}
 
 /// An alert as Finder's: Fushi's icon badged on the caution sign, as Finder's warnings badge its own
 /// (fushi-lab qa/shots/ops-rename-*-finder.png).
@@ -4099,6 +4111,16 @@ mod tests {
             SEEN.set(undo.read().len());
             rect()
         }
+    }
+
+    #[test]
+    fn only_a_command_double_click_opens_folders_apart() {
+        let just = Some(std::time::Duration::from_millis(80));
+        assert!(opens_apart(true, just));
+        assert!(!opens_apart(false, just));
+        // ⌘↓, or a spring-load long after the press that started the drag.
+        assert!(!opens_apart(true, None));
+        assert!(!opens_apart(true, Some(std::time::Duration::from_secs(2))));
     }
 
     #[test]
