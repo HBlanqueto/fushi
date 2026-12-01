@@ -100,6 +100,8 @@ const PREVIEW_INSET: f32 = 10.0;
 // Finder ends the pane's content 4 pt above the Quick Actions band once it scrolls to its end.
 const PREVIEW_FOOT: f32 = 4.0;
 const QUICK_ACTIONS_HEIGHT: f32 = 70.0;
+// Finder's Rotate Left button is 74 pt wide, its name on two lines.
+const QUICK_ACTION_WIDTH: f32 = 74.0;
 const INFO_ROW_HEIGHT: f32 = 22.0;
 // Finder starts a date's field 6 pt after its title, and writes the medium date where it fits with the
 // field's 2 pt on each side, the short one elsewhere (a 140 pt field holds «15 ene 2025, 12:00 pm»).
@@ -503,29 +505,77 @@ fn quick_actions(items: &[Item], on_action: Callback<String, ()>) -> Element {
         sort: None,
         snaps: false,
     };
+    // Finder's band, left to right: Rotate Left for pictures it can turn, then More… (column-view.md "Quick Actions
+    // by file type"); Markup and Create PDF are Apple's own.
+    let rotates = !items.is_empty()
+        && items
+            .iter()
+            .all(|item| crate::rotate::rotatable(&item.path));
+    let rotation = on_action.clone();
+    let more = VStack::new()
+        .center()
+        .spacing(SPACE_1)
+        .child(
+            MenuButton::system_image(
+                tr!("preview-more"),
+                Symbol::EllipsisCircle,
+                item_menu(&items.iter().collect::<Vec<_>>(), place, Vec::new()),
+            )
+            .on_activate(on_action),
+        )
+        .child(
+            Text::new(tr!("preview-more"))
+                .font(CAPTION)
+                .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
+        );
     VStack::new()
         .width(Size::fill())
         .height(Size::px(QUICK_ACTIONS_HEIGHT))
         .spacing(0.0)
         .background_style(ShapeStyle::Role(Role::WindowBackground))
         .child(
-            VStack::new()
+            HStack::new()
                 .expanded()
-                .center()
-                .spacing(SPACE_1)
-                .child(
-                    MenuButton::system_image(
-                        tr!("preview-more"),
-                        Symbol::EllipsisCircle,
-                        item_menu(&items.iter().collect::<Vec<_>>(), place, Vec::new()),
+                .main_align(Alignment::Center)
+                .cross_align(Alignment::Center)
+                .spacing(SPACE_2)
+                .maybe_child(rotates.then(|| {
+                    quick_action(
+                        Symbol::ArrowCounterclockwise,
+                        tr!("rotate-left").to_string(),
+                        move || rotation.call(ROTATE_LEFT.to_string()),
                     )
-                    .on_activate(on_action),
-                )
-                .child(
-                    Text::new(tr!("preview-more"))
-                        .font(CAPTION)
-                        .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
-                ),
+                }))
+                .child(more),
+        )
+        .into_element()
+}
+
+// One of the band's actions: its glyph over its name, which Finder wraps on two lines within 74 pt.
+// shortcut: Finder's Rotate Left glyph is SF's `rotate.left`; BK has no such symbol yet, so it shows
+// `arrow.counterclockwise`.
+fn quick_action(symbol: Symbol, title: String, press: impl Fn() + 'static) -> Element {
+    VStack::new()
+        .center()
+        .spacing(SPACE_1)
+        .child(
+            rect()
+                .center()
+                .a11y_role(AccessibilityRole::Button)
+                .a11y_alt(title.clone())
+                .on_press(move |_| press())
+                .child(Image::system(symbol).style(|style| ImageStyle {
+                    foreground: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
+                    ..style
+                })),
+        )
+        .child(
+            Text::new(title)
+                .font(CAPTION)
+                .foreground_style(ShapeStyle::Role(Role::SecondaryLabel))
+                .text_align(TextAlign::Center)
+                .width(Size::px(QUICK_ACTION_WIDTH))
+                .line_limit(2),
         )
         .into_element()
 }
