@@ -64,8 +64,8 @@ pub struct QuickAction {
     pub id: String,
     pub name: String,
 }
-pub use sys::{this_computer, this_computer_labels};
 pub use sys::BROWSES_NETWORK;
+pub use sys::{this_computer, this_computer_labels};
 
 /// An app that opens a file. `path` is its desktop entry (Linux) or bundle (macOS): `icon(&app.path, size)` draws it.
 #[derive(Clone, Debug, PartialEq)]
