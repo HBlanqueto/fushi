@@ -288,11 +288,14 @@ pub fn content(
             // The browser's paths start at the volume's column; the window's own folder is `prefix`.
             let prefix = chain_prefix(columns.2);
             let (opening, editing, renaming) = (prefix.clone(), prefix.clone(), prefix.clone());
-            // shortcut: the columns above the window's folder neither drag nor take drops; their paths name no item here.
-            let (dragging, accepting, dropping) = (
-                (prefix.clone(), items.to_vec()),
-                (prefix.clone(), items.to_vec()),
-                (prefix.clone(), items.to_vec(), current.to_path_buf()),
+            // Every column drags and takes drops: a node's path resolves through the folders above the window's.
+            let (dragging, accepting, dropping) =
+                (columns.2.to_vec(), columns.2.to_vec(), columns.2.to_vec());
+            let (drag_items, accept_items, drop_items, here) = (
+                items.to_vec(),
+                items.to_vec(),
+                items.to_vec(),
+                current.to_path_buf(),
             );
             let view = column_view(items, columns, listing, options)
                 .on_selection_frame(selection_frame)
@@ -303,36 +306,28 @@ pub fn content(
                     }
                 })
                 .draggable(move |paths: Vec<Vec<usize>>| {
-                    let (prefix, items) = &dragging;
                     DragPayload::Files(
                         paths
                             .iter()
-                            .filter_map(|path| {
-                                item_at(items, path.strip_prefix(&prefix[..])?, listing)
-                            })
+                            .filter_map(|path| node_item(&dragging, &drag_items, path, listing))
                             .map(|item| item.path)
                             .collect(),
                     )
                 })
                 .drop_destination(
                     move |path: Vec<usize>| {
-                        let (prefix, items) = &accepting;
-                        path.strip_prefix(&prefix[..])
-                            .and_then(|inside| item_at(items, inside, listing))
+                        node_item(&accepting, &accept_items, &path, listing)
                             .is_some_and(|item| item.is_dir && !platform::is_package(&item.path))
                     },
                     move |(dropped, target): (Vec<PathBuf>, Vec<usize>)| {
-                        let (prefix, items, here) = &dropping;
-                        let folder = match target.strip_prefix(&prefix[..]) {
-                            Some([]) => Some(here.clone()),
-                            Some(inside) => item_at(items, inside, listing)
-                                .filter(|item| item.is_dir)
-                                .map(|item| item.path),
-                            None => None,
+                        let folder = match &target[..] {
+                            [] => column_root(&dropping).unwrap_or_else(|| here.clone()),
+                            _ => match node_item(&dropping, &drop_items, &target, listing) {
+                                Some(item) if item.is_dir => item.path,
+                                _ => return,
+                            },
                         };
-                        if let Some(folder) = folder {
-                            drop_into.call((dropped, folder));
-                        }
+                        drop_into.call((dropped, folder));
                     },
                 )
                 .primary_action(
@@ -1532,6 +1527,32 @@ fn chain_nodes(
         .collect()
 }
 
+/// The item at a browser `path` in column view: the folders above the window's (`chain`) lead down to its `items`,
+/// and a path that leaves the chain lists the folders it passes.
+fn node_item(
+    chain: &[ChainLevel],
+    items: &[Item],
+    path: &[usize],
+    listing: Listing,
+) -> Option<Item> {
+    let Some(((level, chosen), rest)) = chain.split_first() else {
+        return item_at(items, path, listing);
+    };
+    let (&first, tail) = path.split_first()?;
+    let item = level.get(first)?;
+    match (first == *chosen, tail.is_empty()) {
+        (_, true) => Some(item.clone()),
+        (true, false) => node_item(rest, items, tail, listing),
+        (false, false) => item_at(&listed(&item.path, listing), tail, listing),
+    }
+}
+
+/// The folder column view's first column lists: the volume root above the chain, or none without a chain.
+fn column_root(chain: &[ChainLevel]) -> Option<PathBuf> {
+    let ((level, _), _) = chain.split_first()?;
+    level.first()?.path.parent().map(Path::to_path_buf)
+}
+
 /// A folder's items in a column above the window's folder, and which of them leads down to it.
 pub type ChainLevel = (Vec<Item>, usize);
 
@@ -2460,6 +2481,30 @@ mod tests {
             Some(vec![0])
         );
         assert_eq!(gallery_step(NamedKey::Enter, none, &[0], &names), None);
+    }
+
+    #[test]
+    fn a_node_path_resolves_through_the_folders_above_the_window() {
+        let root = std::env::temp_dir().join(format!("fushi-node-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("a/inner")).unwrap();
+        std::fs::create_dir_all(root.join("b/deep")).unwrap();
+        std::fs::write(root.join("a/file.txt"), "x").unwrap();
+        let listing: Listing = (None, false);
+        let level = listed(&root, listing);
+        let at =
+            |items: &[Item], name: &str| items.iter().position(|item| item.name == name).unwrap();
+        let (a, b) = (at(&level, "a"), at(&level, "b"));
+        let chain = vec![(level.clone(), a)];
+        let items = listed(&root.join("a"), listing);
+        let file = at(&items, "file.txt");
+        let name = |path: &[usize]| node_item(&chain, &items, path, listing).map(|item| item.name);
+        assert_eq!(name(&[a]).as_deref(), Some("a"));
+        assert_eq!(name(&[a, file]).as_deref(), Some("file.txt"));
+        assert_eq!(name(&[b]).as_deref(), Some("b"));
+        assert_eq!(name(&[b, 0]).as_deref(), Some("deep"));
+        assert_eq!(column_root(&chain), Some(root.clone()));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
