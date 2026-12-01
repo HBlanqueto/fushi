@@ -189,6 +189,8 @@ impl Component for FinderWindow {
         // Finder keeps these four for the next windows and launches (ShowSidebar, ShowPreviewPane, ShowPathbar, ShowStatusBar).
         let sidebar_shown = use_app_storage("show_sidebar", true);
         let preview_shown = use_app_storage("show_preview", false);
+        // Finder keeps the pane's width app-wide, as `PreviewPaneWidth` in its defaults.
+        let preview_width = use_app_storage("preview_pane_width", views::PREVIEW_PANE_WIDTH);
         let path_bar_shown = use_app_storage("show_path_bar", true);
         let status_bar_shown = use_app_storage("show_status_bar", false);
         let toolbar_shown = use_app_storage("show_toolbar", true);
@@ -2217,6 +2219,11 @@ impl Component for FinderWindow {
                         inspector_width: views::PREVIEW_PANE_WIDTH,
                         ..style
                     })
+                    .inspector_column_width(
+                        views::PREVIEW_PANE_MIN,
+                        views::PREVIEW_PANE_MAX,
+                        preview_width,
+                    )
                     .sidebar_width(*sidebar_width.peek())
                     .on_layout(move |layout: SidebarLayout| {
                         if layout.visible {

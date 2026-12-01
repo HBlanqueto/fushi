@@ -87,6 +87,9 @@ const COLUMN_PICTURE: f32 = 269.0;
 // content 230 pt wide 10 pt in, the picture box at most 302 pt tall, the Quick Actions band 70 pt
 // under the scroll area (docs/finder-behavior/preview-pane.md).
 pub const PREVIEW_PANE_WIDTH: f32 = 250.0;
+// Its divider drags it from 240 to 480 pt, read through the divider's AXValue (docs/finder-behavior/preview-pane.md "Resizing").
+pub const PREVIEW_PANE_MIN: f32 = 240.0;
+pub const PREVIEW_PANE_MAX: f32 = 480.0;
 const PREVIEW_PANE_CONTENT: f32 = 230.0;
 const PANE_PICTURE: f32 = 302.0;
 const PREVIEW_INSET: f32 = 10.0;

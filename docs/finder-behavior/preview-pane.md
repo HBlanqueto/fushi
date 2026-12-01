@@ -95,6 +95,19 @@ Everything is left-aligned except the row values, which are right-aligned.
 - The tag field is a borderless strip in the content colour (34,36,33 beside a 37,44,36 pane); its placeholder is faint (89,90,88), the tertiary label.
 - Text: the kind and the row titles are the secondary label, the values the label colour, 11 pt regular; their bolder look is the white.
 
+## Resizing
+
+Measured 2026-11-30 on the lab window (window id 4441) through the divider between the content and the pane (`AXSplitter`, settable `AXValue`), sidebar 211 pt.
+
+| Fact | Value |
+|---|---|
+| Range | 240 to 480 pt. Setting the divider past either end stops the pane there, at 1040, 1300 and 1600 pt windows. |
+| Collapse | Set to leave the pane 115 pt or less, the pane collapses (the preview hides); 130 pt stops at 240. |
+| Memory | App-wide: `PreviewPaneWidth` in `com.apple.finder` follows every change (480, 420, 240 as set), so it survives a relaunch. |
+| Wider window | The pane keeps its width; the content takes the rest (1040 → 1600 pt with the pane at 418: content 411 → 971). |
+| Narrower window | The content gives way first, then the pane, down to 240 pt (at 960, 940, 930 pt the content held 411 and the pane went 338, 318, 308). |
+| Maximum in a given window | The owner's drag stopped at 419 pt in a 1042 pt window with a 213 pt sidebar (`fushi-lab/owner-captures/15.png`), leaving the content 410. Setting the divider through AX is not held there (content 349 at 1040), so the drag's limit was not read directly; it fits the content keeping about 410 pt, and also a pane of at most 40 % of the window. |
+
 ## What could not be measured
 
 - The «--» a folder shows while Finder counts it: the lab folder counted at once.
@@ -102,3 +115,4 @@ Everything is left-aligned except the row values, which are right-aligned.
 - «Mostrar más» and the rows it adds for images.
 - Light appearance.
 - Font sizes are inferred from widths, not read from AX.
+- A drag of the divider (pointer input): which of the two rules above caps it.
