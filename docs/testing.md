@@ -147,6 +147,12 @@ Keys: Finder's ⌘ is Ctrl on Linux, ⌥ is Alt, and ⌃ is Super.
    - [ ] **The four views.** Ctrl+1 icons, Ctrl+2 list, Ctrl+3 columns, Ctrl+4
      gallery, also from the toolbar pop-up. Files show the icon theme's icons
      and their MIME kind.
+   - [ ] **Get Info and Quick Look.** Ctrl+I on a picture opens Get Info with
+     its kind, size, place and preview, titled with the file's name. Space
+     shows a text file and a picture; a PDF needs its thumbnailer.
+   - [ ] **Popovers and View Options.** The toolbar's tag button opens Edit
+     Tags; a folder's context menu ▸ Customize Folder opens its popover;
+     Ctrl+J opens View Options.
    - [ ] **Copy, move, trash.** Ctrl+C then Ctrl+V copies a file into another
      folder; Ctrl+Alt+V moves it; a drag moves it. Ctrl+Backspace moves it to
      the Trash; in the Trash, Ctrl+Backspace puts it back and
@@ -234,3 +240,19 @@ tiled window server-side decorations, and BK then hides the title bar and the
 toolbar. `fushi-dev` runs without SELinux labels and podman's `/proc` masks, so
 that `bwrap` can sandbox thumbnailers in it, and with `/dev/fuse` and
 `SYS_ADMIN` in its user namespace, so that GVfs can show its mounts.
+
+The last walk in the box (Fushi `23ed167`, BK `9c0e6dcb`, light and dark,
+beside the same build on macOS) gave these results; the L numbers are rows of
+the lab log (`fushi-lab/README.md`, «Linux»):
+
+| Row | Result in the box |
+|---|---|
+| Window | Passes. The search button has no capsule (L10); BK-framed windows have no shadow (L16). |
+| Sidebar places | Passes; no Applications row (L11). |
+| The four views | Pass. A symlink has no alias arrow (L8) and read its target's kind (L9, fixed). List view with the preview pane loses its Kind column at 920 px (L18). |
+| Get Info and Quick Look | Get Info keeps its first title (L12) and cuts Sharing & Permissions (L13). Quick Look shows text and pictures; the box has no PDF thumbnailer. |
+| Popovers and View Options | Edit Tags opens; Customize Folder from a menu closes at once (L15); View Options keeps its first title (L12). |
+| Copy, move, trash | A 2 GB copy shows the progress window, which cuts its last line (L17). A copy within the box's own disk (overlay on XFS) ends at once, too fast to show it, so the check copies into a tmpfs. |
+| Tabs | Pass; a second window opens centred, as sway places it. |
+| Settings | Opens; a click on a pane's tab does nothing (L14). |
+| Volumes, Malaysia only | Not testable: no UDisks2, no `limitless_*`. |

@@ -33,6 +33,7 @@ rename = Renombrar
 compress = Comprimir
 duplicate = Duplicar
 make-alias = Crear alias
+kind-alias = Alias
 quick-look = Vista rápida
 show-original = Mostrar original
 add-to-sidebar = Agregar a la barra lateral

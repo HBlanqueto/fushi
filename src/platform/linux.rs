@@ -1398,6 +1398,10 @@ static COMMENTS: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::ne
 /// Finder's Kind column: "Folder", else the `comment` of the file's MIME type in the app's language, capitalized
 /// as Finder writes kinds ("Plain text document").
 pub fn kind(path: &Path, is_dir: bool) -> String {
+    // Finder calls a symlink an alias, whatever it points at.
+    if path.is_symlink() {
+        return tr!("kind-alias").to_owned();
+    }
     if is_dir {
         return tr!("folder").to_owned();
     }
