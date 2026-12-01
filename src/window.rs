@@ -2369,6 +2369,13 @@ impl Component for FinderWindow {
                         if let Some(key) = tag_key(event.code).filter(|_| only_control) {
                             key_handle(key);
                         }
+                        // Finder's hidden ⌥⌘S hides and shows the sidebar, as View ▸ ⌃⌘S does.
+                        let option_command = command
+                            && held.contains(Modifiers::ALT)
+                            && !held.intersects(Modifiers::META | Modifiers::SHIFT);
+                        if option_command && event.code == Code::KeyS {
+                            key_handle(TOGGLE_SIDEBAR.id);
+                        }
                         // Finder's hidden ⌘+ and ⌘− (Increase / Decrease Icon Size) step the icon view's size, which
                         // the slider and View Options write too.
                         let bigger = match &event.key {
