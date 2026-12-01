@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use bk::app::{Action, COPY, PASTE};
 use bk::buttons::MenuButton;
 use bk::compact::SuggestionSection;
+use bk::drag::DragPayload;
 use bk::menu::{CheckState, MenuIcon, MenuItem};
 use bk::prelude::*;
 use bk::views::navigation::History;
@@ -65,19 +66,12 @@ pub fn toolbar(
         Vec<SuggestionSection>,
         Callback<String, ()>,
     ),
+    on_drop: Callback<(Location, Vec<PathBuf>), ()>,
 ) -> Titlebar {
     // Finder's Hide Toolbar leaves a plain title bar and hides the sidebar with it.
     if !shown {
         let current = history.read().current().clone();
-        return Titlebar::new()
-            .title(title)
-            .map(current.as_local(), |bar, path| {
-                let icon = crate::icons::icon(path, 16.0);
-                bar.title_icon(
-                    icon.map_or(Image::system(Symbol::Folder), Image::data)
-                        .size(16.0),
-                )
-            })
+        return folder_title(Titlebar::new().title(title), &current, on_drop)
             .title_menu(crate::bars::path_menu(&current), move |path: String| {
                 history.write().push(Location::Local(PathBuf::from(path)))
             });
@@ -94,7 +88,7 @@ pub fn toolbar(
             history.write().go(offset);
         }
     };
-    Titlebar::new()
+    let bar = Titlebar::new()
         .title(title)
         .with_sidebar(true)
         .toolbar_removing(ToolbarDefaultItemKind::SidebarToggle)
@@ -320,19 +314,32 @@ pub fn toolbar(
             )
             .id("search")
             .label(tr!("search")),
-        )
-        // Finder's folder icon before the title, shown while the pointer is over it.
-        .map(current.as_local(), |bar, path| {
-            let icon = crate::icons::icon(path, 16.0);
-            bar.title_icon(
-                icon.map_or(Image::system(Symbol::Folder), Image::data)
-                    .size(16.0),
-            )
-        })
-        // Finder's title opens the folder's path, up to the disk, on a secondary click.
+        );
+    // Finder's title opens the folder's path, up to the disk, on a secondary click.
+    folder_title(bar, &current, on_drop)
         .title_menu(crate::bars::path_menu(&current), move |path: String| {
             history.write().push(Location::Local(PathBuf::from(path)))
         })
+}
+
+// Finder's folder icon before the title, shown while the pointer is over it: it drags the window's folder, and the
+// title takes a drop into that folder, as Finder's proxy icon.
+fn folder_title(
+    bar: Titlebar,
+    current: &Location,
+    on_drop: Callback<(Location, Vec<PathBuf>), ()>,
+) -> Titlebar {
+    let Some(path) = current.as_local() else {
+        return bar;
+    };
+    let icon = crate::icons::icon(path, 16.0);
+    let (dragged, target) = (path.to_path_buf(), current.clone());
+    bar.title_icon(
+        icon.map_or(Image::system(Symbol::Folder), Image::data)
+            .size(16.0),
+    )
+    .title_draggable(move || DragPayload::Files(vec![dragged.clone()]))
+    .title_drop_destination(move |paths: Vec<PathBuf>| on_drop.call((target.clone(), paths)))
 }
 
 // An item of Finder's Customize Toolbar palette that runs one action; it shows once the user adds it.

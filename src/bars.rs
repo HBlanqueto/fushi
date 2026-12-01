@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use bk::drag::DragPayload;
 use bk::menu::{CheckState, MenuIcon, MenuItem};
 use bk::path_control::PathControl;
 use bk::prelude::*;
@@ -31,8 +32,12 @@ pub fn path_bar(
     };
     ancestors.extend(selected.map(Location::Local));
     let targets = ancestors.clone();
-    let (parts, menu_targets, drop_targets) =
-        (ancestors.clone(), ancestors.clone(), ancestors.clone());
+    let (parts, menu_targets, drop_targets, drag_targets) = (
+        ancestors.clone(),
+        ancestors.clone(),
+        ancestors.clone(),
+        ancestors.clone(),
+    );
     let style = finder_path_style(PathControlStyle::tengen());
     let control = ancestors
         .iter()
@@ -96,6 +101,17 @@ pub fn path_bar(
                             {
                                 on_drop.call((location.clone(), paths));
                             }
+                        })
+                        // A part drags out its folder or file, as Finder's; a place that is no file drags nothing.
+                        .draggable(move |index: usize| {
+                            DragPayload::Files(
+                                drag_targets
+                                    .get(index)
+                                    .and_then(Location::as_local)
+                                    .map(Path::to_path_buf)
+                                    .into_iter()
+                                    .collect(),
+                            )
                         }),
                 ),
         )

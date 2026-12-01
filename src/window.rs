@@ -2495,6 +2495,7 @@ impl Component for FinderWindow {
                             }
                         }),
                     ),
+                    drop_on.clone(),
                 )
                 // The mockup names the active pane beside the title while Split View shows.
                 .maybe(split_shown, |bar| {
