@@ -99,8 +99,8 @@ pub fn toolbar(
             ToolbarItem::new(
                 ToolbarItemPlacement::Navigation,
                 ToolGroup::new()
+                    .navigation()
                     .style(|style: ToolGroupStyle| ToolGroupStyle {
-                        separator: Some(StateValue::new(ShapeStyle::Role(Role::Separator))),
                         item_size: (slot_width(&style, BACK_FORWARD_WIDTH, 2), style.item_size.1),
                         ..style
                     })
