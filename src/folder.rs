@@ -77,7 +77,8 @@ pub fn list(dir: &Path, show_hidden: bool) -> io::Result<Vec<Item>> {
                 display: crate::platform::display_name(&path),
                 name,
                 is_dir: metadata.is_dir(),
-                size: metadata.len(),
+                // A symlink's Size is the link's own, as Finder's (8 bytes for a link to «nota.txt»).
+                size: fs::symlink_metadata(&path).map_or(metadata.len(), |own| own.len()),
                 modified: metadata.modified().ok(),
                 tags: crate::tags::tags(&path),
                 path,
@@ -133,6 +134,28 @@ mod tests {
             hidden_names("snap\n\n  Templates \n"),
             vec!["snap", "Templates"]
         );
+    }
+
+    #[test]
+    fn a_symlinks_size_is_the_links_own() {
+        let dir = std::env::temp_dir().join(format!("fushi-link-size-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("nota.txt"),
+            "a note fifty-five bytes long, padded to that exact size",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("nota.txt", dir.join("enlace")).unwrap();
+        let items = list(&dir, false).unwrap();
+        let size = |name: &str| {
+            items
+                .iter()
+                .find(|item| item.name == name)
+                .map(|item| item.size)
+        };
+        assert_eq!(size("nota.txt"), Some(55));
+        assert_eq!(size("enlace"), Some(8));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
