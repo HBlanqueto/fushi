@@ -1124,11 +1124,11 @@ mod tests {
             hidden_columns(shown),
             vec![
                 views::DATE_CREATED,
-                views::DATE_LAST_OPENED,
-                views::DATE_ADDED,
+                views::TAGS,
                 views::VERSION,
                 views::COMMENTS,
-                views::TAGS
+                views::DATE_LAST_OPENED,
+                views::DATE_ADDED,
             ]
         );
         assert_eq!(shown_mask(&hidden_columns(shown)), shown);

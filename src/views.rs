@@ -51,17 +51,19 @@ pub enum ViewMode {
     Gallery,
 }
 
+// List view's columns in Finder's default order with every column shown (list-view.md "Available columns").
 pub const NAME: usize = 0;
 pub const DATE_MODIFIED: usize = 1;
-pub const SIZE: usize = 2;
-pub const KIND: usize = 3;
-// The columns View Options' «Mostrar columnas» adds, after the four a folder's stored sort already names.
-pub const DATE_CREATED: usize = 4;
-pub const DATE_LAST_OPENED: usize = 5;
-pub const DATE_ADDED: usize = 6;
-pub const VERSION: usize = 7;
-pub const COMMENTS: usize = 8;
-pub const TAGS: usize = 9;
+pub const DATE_CREATED: usize = 2;
+pub const SIZE: usize = 3;
+pub const KIND: usize = 4;
+pub const TAGS: usize = 5;
+pub const VERSION: usize = 6;
+pub const COMMENTS: usize = 7;
+pub const DATE_LAST_OPENED: usize = 8;
+pub const DATE_ADDED: usize = 9;
+// A folder view saved before the columns took Finder's order named Size 2 and Kind 3.
+const COLUMN_ORDER: u8 = 1;
 
 // Finder's list view, measured at its 16 pt icons: 20 pt rows; Date Modified, Size and Kind start
 // 181, 97 and 121 wide, and Name takes the rest (docs/finder-behavior/list-view.md).
@@ -714,6 +716,9 @@ pub struct FolderView {
     /// The ⌘J panel's options for each view (view_options.rs).
     #[serde(default)]
     pub options: Options,
+    /// The column order its sorts were saved in: 0 before Finder's order, then `COLUMN_ORDER`.
+    #[serde(default)]
+    columns: u8,
 }
 
 impl FolderView {
@@ -734,17 +739,31 @@ impl FolderView {
             grouped,
             snaps_to_grid,
             options: Options::default(),
+            columns: COLUMN_ORDER,
         }
     }
 
     pub fn sort_order(&self) -> Option<SortOrder> {
-        self.sort
-            .map(|(column, ascending)| SortOrder { column, ascending })
+        self.sort.map(|(column, ascending)| SortOrder {
+            column: self.column(column),
+            ascending,
+        })
     }
 
     pub fn arrangement(&self) -> Option<SortOrder> {
-        self.arrangement
-            .map(|(column, ascending)| SortOrder { column, ascending })
+        self.arrangement.map(|(column, ascending)| SortOrder {
+            column: self.column(column),
+            ascending,
+        })
+    }
+
+    // A column of an older save in today's order: Size and Kind moved from 2 and 3.
+    fn column(&self, saved: usize) -> usize {
+        match (self.columns, saved) {
+            (0, 2) => SIZE,
+            (0, 3) => KIND,
+            (_, column) => column,
+        }
     }
 }
 
@@ -1263,14 +1282,14 @@ fn list_view(
                 vec![
                     item.display.clone(),
                     item.modified.map(date).unwrap_or_default(),
+                    dated(DATE_CREATED),
                     size.clone(),
                     finder_kind(item, KIND_TEXT_WIDTH),
-                    dated(DATE_CREATED),
-                    dated(DATE_LAST_OPENED),
-                    dated(DATE_ADDED),
+                    text(TAGS),
                     text(VERSION),
                     text(COMMENTS),
-                    text(TAGS),
+                    dated(DATE_LAST_OPENED),
+                    dated(DATE_ADDED),
                 ]
             })
             .collect(),
@@ -1293,14 +1312,14 @@ fn list_view(
                 [
                     tr!("name"),
                     tr!("date-modified"),
+                    tr!("date-created"),
                     tr!("size"),
                     tr!("kind"),
-                    tr!("date-created"),
-                    tr!("date-last-opened"),
-                    tr!("date-added"),
+                    tr!("tags"),
                     tr!("version"),
                     tr!("comments"),
-                    tr!("tags"),
+                    tr!("date-last-opened"),
+                    tr!("date-added"),
                 ],
             ),
             |table, (column, width)| table.column_width(column, width),
@@ -2216,6 +2235,23 @@ mod tests {
 
     fn names(items: &[Item]) -> Vec<&str> {
         items.iter().map(|item| item.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_folder_saved_before_finders_column_order_keeps_its_size_sort() {
+        let old: FolderView = serde_json::from_str(
+            r#"{"mode":"List","sort":[2,false],"icon_size":64.0,"grouped":false}"#,
+        )
+        .unwrap();
+        assert_eq!(old.sort_order().map(|order| order.column), Some(SIZE));
+        let by_created = SortOrder {
+            column: DATE_CREATED,
+            ascending: true,
+        };
+        let new = FolderView::new(ViewMode::List, (Some(by_created), None), 64.0, false, false);
+        let saved: FolderView =
+            serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(saved.sort_order(), Some(by_created));
     }
 
     #[test]
