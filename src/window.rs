@@ -189,6 +189,11 @@ impl Component for FinderWindow {
         // Finder keeps these four for the next windows and launches (ShowSidebar, ShowPreviewPane, ShowPathbar, ShowStatusBar).
         let sidebar_shown = use_app_storage("show_sidebar", true);
         let preview_shown = use_app_storage("show_preview", false);
+        // Gallery view keeps its preview column with the folder's View Options; the other views share Show Preview.
+        let preview_on = move || match *mode.read() {
+            ViewMode::Gallery => view_settings.read().gallery_preview,
+            _ => *preview_shown.read(),
+        };
         // Finder keeps the pane's width app-wide, as `PreviewPaneWidth` in its defaults.
         let preview_width = use_app_storage("preview_pane_width", views::PREVIEW_PANE_WIDTH);
         let path_bar_shown = use_app_storage("show_path_bar", true);
@@ -1113,10 +1118,18 @@ impl Component for FinderWindow {
                     sorted.set(views::sort_for(id));
                 }
                 _ if id == TOGGLE_SIDEBAR.id => sidebar_shown.toggle(),
-                _ if id == TOGGLE_PREVIEW.id => {
-                    let mut preview_shown = preview_shown;
-                    preview_shown.toggle();
-                }
+                _ if id == TOGGLE_PREVIEW.id => match *mode.peek() {
+                    ViewMode::Gallery => {
+                        let mut view_settings = view_settings;
+                        let mut options = *view_settings.peek();
+                        options.gallery_preview = !options.gallery_preview;
+                        view_settings.set(options);
+                    }
+                    _ => {
+                        let mut preview_shown = preview_shown;
+                        preview_shown.toggle();
+                    }
+                },
                 _ if id == TOGGLE_PATH_BAR.id => path_bar_shown.toggle(),
                 _ if id == TOGGLE_STATUS_BAR.id => status_bar_shown.toggle(),
                 _ if id == TOGGLE_TOOLBAR.id => toolbar_shown.toggle(),
@@ -1836,7 +1849,7 @@ impl Component for FinderWindow {
         use_menu_enabled(TOGGLE_PREVIEW.id, *mode.read() != ViewMode::Columns);
         use_menu_label(
             TOGGLE_PREVIEW.id,
-            if *preview_shown.read() {
+            if preview_on() {
                 tr!("hide-preview")
             } else {
                 tr!("show-preview")
@@ -2265,7 +2278,7 @@ impl Component for FinderWindow {
                     // View ▸ Show Preview: Finder's preview pane is the window's glass inspector.
                     .inspector(
                         preview_pane,
-                        *preview_shown.read() && *mode.read() != ViewMode::Columns,
+                        preview_on() && *mode.read() != ViewMode::Columns,
                     ),
             )
             .on_open_url(opened)

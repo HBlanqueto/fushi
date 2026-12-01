@@ -118,6 +118,10 @@ const THUMBNAILS: [f32; 3] = [32.0, 48.0, 64.0];
 const THUMBNAIL_GAP: f32 = 11.0;
 const THUMBNAIL_BACKING: f32 = 3.0;
 const GALLERY_SCROLLER: f32 = 19.0;
+// With View Options' «Mostrar nombre de archivo» Finder's strip grows 34 pt for two lines of name and its pitch to 95
+// (gallery-view.md "Filenames under thumbnails").
+const FILENAME_BAND: f32 = 34.0;
+const FILENAME_PITCH: f32 = 95.0;
 
 #[allow(clippy::too_many_arguments)]
 pub fn content(
@@ -180,11 +184,20 @@ pub fn content(
                 }
                 None => view,
             };
-            match editor {
+            let view = match editor {
                 Some((index, editor)) => view.editing(index, editor),
                 None => view,
+            };
+            // View Options' «Fondo: Color» paints behind the icons.
+            match options.background {
+                Some([r, g, b, a]) => rect()
+                    .width(Size::fill())
+                    .height(Size::fill())
+                    .background_style(ShapeStyle::Color(Rgba::rgba8(r, g, b, a as f32 / 255.0)))
+                    .child(view)
+                    .into_element(),
+                None => view.into_element(),
             }
-            .into_element()
         }
         ViewMode::List => {
             let menu = menu.clone();
@@ -1161,6 +1174,12 @@ fn icon_view(
                     true => Edge::Trailing,
                     false => Edge::Bottom,
                 },
+                label: match options.background {
+                    Some(background) => {
+                        StateValue::new(ShapeStyle::Color(view_options::ink_on(background)))
+                    }
+                    None => style.label,
+                },
                 ..style
             }),
             |view, item| {
@@ -1980,7 +1999,14 @@ fn gallery_view(
     options: Options,
 ) -> impl IntoElement {
     let thumbnail = THUMBNAILS[options.thumbnail_size.min(THUMBNAILS.len() - 1)];
-    let strip = thumbnail + 2.0 * THUMBNAIL_BACKING + GALLERY_SCROLLER;
+    let strip = thumbnail
+        + 2.0 * THUMBNAIL_BACKING
+        + GALLERY_SCROLLER
+        + if options.gallery_filenames {
+            FILENAME_BAND
+        } else {
+            0.0
+        };
     let preview = (width.min(height - strip) - 2.0 * GALLERY_INSET).max(thumbnail);
     let open = Rc::new(open);
     let selected = selection.read().clone();
@@ -2004,7 +2030,7 @@ fn gallery_view(
             true => selection_menu.clone(),
             false => item_menu(&[item], place, Vec::new()),
         };
-        rect()
+        let cell = rect()
             .width(Size::px(thumbnail + 2.0 * THUMBNAIL_BACKING))
             .height(Size::px(thumbnail + 2.0 * THUMBNAIL_BACKING))
             .center()
@@ -2045,8 +2071,24 @@ fn gallery_view(
                 }
             })
             .context_menu(menu, on_action.clone())
-            .child(view_image(item, thumbnail, options.gallery_icon_preview))
-            .into_element()
+            .child(view_image(item, thumbnail, options.gallery_icon_preview));
+        match options.gallery_filenames {
+            true => VStack::new()
+                .spacing(2.0)
+                .width(Size::px(
+                    FILENAME_PITCH - (THUMBNAIL_GAP - 2.0 * THUMBNAIL_BACKING),
+                ))
+                .cross_align(Alignment::Center)
+                .child(cell)
+                .child(
+                    Text::new(item.display.clone())
+                        .font(SUBHEADLINE)
+                        .line_limit(2)
+                        .text_overflow(TextOverflow::Ellipsis),
+                )
+                .into_element(),
+            false => cell.into_element(),
+        }
     });
     let (count, step_open) = (items.len(), open.clone());
     let names: Vec<String> = items.iter().map(|item| item.display.clone()).collect();

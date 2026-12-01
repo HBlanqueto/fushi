@@ -12,6 +12,7 @@ use std::time::SystemTime;
 
 use bk::app::{Publisher, use_defaults, use_dismiss_window, use_menu_action, use_published};
 use bk::choices::RadioGroup;
+use bk::color_picker::ColorPicker;
 use bk::main_menu::{use_menu_enabled, use_menu_label};
 use bk::platform::WindowControls;
 use bk::prelude::*;
@@ -44,6 +45,8 @@ pub struct Options {
     pub label_right: bool,
     /// Icon view's «Mostrar información».
     pub item_info: bool,
+    /// Icon view's «Fondo»: `None` is «Predeterminado», else «Color» with this RGBA.
+    pub background: Option<[u8; 4]>,
     pub list_large_icons: bool,
     pub list_text_size: f32,
     pub relative_dates: bool,
@@ -64,6 +67,10 @@ pub struct Options {
     pub column_preview: bool,
     /// Gallery view's «Tamaño de miniatura»: small, medium or large.
     pub thumbnail_size: usize,
+    /// Gallery view's «Mostrar columna de vista previa», which View ▸ Show Preview also toggles there.
+    pub gallery_preview: bool,
+    /// Gallery view's «Mostrar nombre de archivo».
+    pub gallery_filenames: bool,
     pub gallery_icon_preview: bool,
 }
 
@@ -178,6 +185,26 @@ pub fn use_folder_sizes(
     sizes
 }
 
+const WHITE: [u8; 4] = [255; 4];
+
+/// The label ink that reads on a «Fondo: Color» background: black on a light one, white on a dark one.
+pub fn ink_on(background: [u8; 4]) -> Rgba {
+    let [r, g, b, _] = background.map(f32::from);
+    match 0.299 * r + 0.587 * g + 0.114 * b > 127.5 {
+        true => Rgba::rgb8(0, 0, 0),
+        false => Rgba::rgb8(255, 255, 255),
+    }
+}
+
+fn rgba(background: Option<[u8; 4]>) -> Rgba {
+    let [r, g, b, a] = background.unwrap_or(WHITE);
+    Rgba::rgba8(r, g, b, a as f32 / 255.0)
+}
+
+fn components(color: Rgba) -> [u8; 4] {
+    [color.r, color.g, color.b, color.a].map(|channel| (channel * 255.0).round() as u8)
+}
+
 /// List view's columns, Name included.
 const LIST_COLUMNS: usize = 10;
 
@@ -227,6 +254,7 @@ impl Default for Options {
             icon_preview: true,
             label_right: false,
             item_info: false,
+            background: None,
             list_large_icons: false,
             list_text_size: 13.0,
             relative_dates: true,
@@ -245,6 +273,8 @@ impl Default for Options {
             column_icon_preview: true,
             column_preview: true,
             thumbnail_size: 1,
+            gallery_preview: false,
+            gallery_filenames: false,
             gallery_icon_preview: true,
         }
     }
@@ -636,7 +666,34 @@ impl Component for IconOptions {
             },
         );
         let info = option_mirror!(shown, item_info);
-        let background = use_state(|| 0usize);
+        let background = use_mirror(
+            shown,
+            |shown| shown.view.options.background.is_some() as usize,
+            |shown, index| {
+                let mut view = shown.view;
+                view.options.background = (index == 1).then(|| {
+                    shown.view.options.background.unwrap_or(WHITE)
+                });
+                Change::View(view)
+            },
+        );
+        // «Color»'s well: Finder starts it white; a change paints the folder's background.
+        let color = use_state(|| rgba(shown.peek().as_ref().and_then(|s| s.view.options.background)));
+        use_side_effect(move || {
+            let mut color = color;
+            color.set_if_modified(rgba(shown.read().as_ref().and_then(|s| s.view.options.background)));
+        });
+        use_side_effect(move || {
+            let chosen = components(*color.read());
+            if let Some(current) = &*shown.peek()
+                && current.view.options.background.is_some_and(|stored| stored != chosen)
+            {
+                let mut view = current.view;
+                view.options.background = Some(chosen);
+                ask(Change::View(view));
+            }
+        });
+        let picture = use_state(|| 1usize);
         rect()
             .width(Size::px(width))
             .height(Size::px(size.1))
@@ -695,7 +752,7 @@ impl Component for IconOptions {
                 312.0,
             ))
             .child(line(374.0, width))
-            .child(at(MARGIN, 383.0, label(tr!("background"), false)))
+            .child(at(MARGIN, 383.0, label(tr!("background"), true)))
             .child(at(
                 MARGIN,
                 400.0,
@@ -706,7 +763,19 @@ impl Component for IconOptions {
                         ..style
                     })
                     .option(tr!("background-default"))
-                    .option(tr!("background-color"))
+                    .option(tr!("background-color")),
+            ))
+            .child(at(
+                90.0,
+                416.0,
+                ColorPicker::new(tr!("background-color"), color).disabled(*background.read() == 0),
+            ))
+            // A picture behind the icons is not drawn yet.
+            .child(at(
+                MARGIN,
+                436.0,
+                RadioGroup::new(tr!("background-picture"), picture)
+                    .size(ControlSize::Small)
                     .option(tr!("background-picture"))
                     .disabled(true),
             ))
@@ -909,6 +978,8 @@ impl Component for GalleryOptions {
             pick
         });
         let preview = option_mirror!(shown, gallery_icon_preview);
+        let gallery_preview = option_mirror!(shown, gallery_preview);
+        let filenames = option_mirror!(shown, gallery_filenames);
         let thumbnails = lefts
             .zip(THUMBNAILS)
             .zip(titles)
@@ -942,9 +1013,9 @@ impl Component for GalleryOptions {
             .child(line(204.0, width))
             .children(check_rows(
                 vec![
-                    unbacked(tr!("show-preview-column"), false),
+                    check(tr!("show-preview-column"), gallery_preview),
                     check(tr!("show-icon-preview"), preview),
-                    unbacked(tr!("show-filename"), false),
+                    check(tr!("show-filename"), filenames),
                 ],
                 213.0,
             ))
