@@ -308,6 +308,22 @@ fn place_expanded(staging: &Path, folder: &Path, stem: &str) -> io::Result<PathB
     }
 }
 
+/// Removes `path` and all it holds, asking `keep_going` before each entry, so Stop ends a large folder midway; a stop
+/// is `Interrupted`.
+pub fn remove_item_until(path: &Path, keep_going: &dyn Fn() -> bool) -> io::Result<()> {
+    if !keep_going() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    if fs::symlink_metadata(path)?.is_dir() {
+        for entry in fs::read_dir(path)? {
+            remove_item_until(&entry?.path(), keep_going)?;
+        }
+        fs::remove_dir(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
 pub fn remove_item(path: &Path) -> io::Result<()> {
     if fs::symlink_metadata(path)?.is_dir() {
         fs::remove_dir_all(path)
@@ -599,6 +615,23 @@ mod tests {
         assert_eq!(fs::read_link(dir.join("alias")).unwrap(), dir.join("new"));
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn remove_item_until_stops_inside_a_folder() {
+        let dir = std::env::temp_dir().join(format!("fushi-remove-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        (0..10).for_each(|n| fs::write(dir.join(n.to_string()), "x").unwrap());
+        let asked = std::cell::Cell::new(0);
+        let stopped = remove_item_until(&dir, &|| {
+            asked.set(asked.get() + 1);
+            asked.get() <= 4
+        });
+        assert_eq!(stopped.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 7);
+        remove_item_until(&dir, &|| true).unwrap();
+        assert!(!dir.exists());
     }
 
     #[test]

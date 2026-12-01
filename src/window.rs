@@ -3784,7 +3784,11 @@ impl Files {
             let error = paths
                 .iter()
                 .take_while(|_| !job.stopped())
-                .find_map(|path| ops::remove_item(path).err())
+                .find_map(|path| {
+                    ops::remove_item_until(path, &|| !job.stopped())
+                        .err()
+                        .filter(|error| error.kind() != io::ErrorKind::Interrupted)
+                })
                 .map(|error| (tr!("operation-failed").to_owned(), error));
             Finished::Step(
                 Step {
