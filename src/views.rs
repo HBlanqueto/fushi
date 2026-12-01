@@ -1989,6 +1989,47 @@ fn column_view(
     })
 }
 
+/// Gallery's selection after `key`, as Finder's strip: ← and → step, ⇧ extends from the first chosen item, ⌥ and
+/// Home/End go to the ends, and Tab/⇧Tab pick the next or previous item by name whatever the order shown.
+fn gallery_step(
+    key: NamedKey,
+    held: Modifiers,
+    chosen: &[usize],
+    names: &[String],
+) -> Option<Vec<usize>> {
+    let last = names.len().checked_sub(1)?;
+    let at = chosen.last().copied();
+    let to = match key {
+        NamedKey::Home => 0,
+        NamedKey::End => last,
+        NamedKey::ArrowLeft if held.contains(Modifiers::ALT) => 0,
+        NamedKey::ArrowRight if held.contains(Modifiers::ALT) => last,
+        NamedKey::ArrowLeft => at.map_or(last, |at| at.saturating_sub(1)),
+        NamedKey::ArrowRight => at.map_or(0, |at| (at + 1).min(last)),
+        NamedKey::Tab => {
+            let mut by_name: Vec<usize> = (0..names.len()).collect();
+            by_name.sort_by(|a, b| folder::natural_order(&names[*a], &names[*b]));
+            let place = at.and_then(|at| by_name.iter().position(|&index| index == at));
+            let step = match (place, held.contains(Modifiers::SHIFT)) {
+                (None, false) => 0,
+                (None, true) => last,
+                (Some(place), false) => (place + 1).min(last),
+                (Some(place), true) => place.saturating_sub(1),
+            };
+            return Some(vec![by_name[step]]);
+        }
+        _ => return None,
+    };
+    let arrow = matches!(key, NamedKey::ArrowLeft | NamedKey::ArrowRight);
+    match (chosen.first(), arrow && held.contains(Modifiers::SHIFT)) {
+        (Some(&anchor), true) => Some(match anchor <= to {
+            true => (anchor..=to).collect(),
+            false => (to..=anchor).rev().collect(),
+        }),
+        _ => Some(vec![to]),
+    }
+}
+
 fn gallery_view(
     items: &[Item],
     mut selection: State<Vec<usize>>,
@@ -2090,7 +2131,7 @@ fn gallery_view(
             false => cell.into_element(),
         }
     });
-    let (count, step_open) = (items.len(), open.clone());
+    let step_open = open.clone();
     let names: Vec<String> = items.iter().map(|item| item.display.clone()).collect();
     let mut typed = use_state(|| (String::new(), std::time::Instant::now()));
     VStack::new()
@@ -2106,11 +2147,11 @@ fn gallery_view(
             let at = selection.peek().last().copied();
             match (&event.key, at) {
                 (Key::Named(NamedKey::ArrowDown), Some(at)) if command => step_open(vec![at]),
-                (Key::Named(NamedKey::ArrowLeft), Some(at)) => {
-                    selection.set(vec![at.saturating_sub(1)])
-                }
-                (Key::Named(NamedKey::ArrowRight), Some(at)) => {
-                    selection.set(vec![(at + 1).min(count.saturating_sub(1))])
+                (Key::Named(key), _) if !command => {
+                    let chosen = selection.peek().clone();
+                    if let Some(next) = gallery_step(*key, event.modifiers, &chosen, &names) {
+                        selection.set(next);
+                    }
                 }
                 // Typed letters pick an item, as in the other views.
                 (Key::Character(letters), _)
@@ -2226,6 +2267,50 @@ mod tests {
         // The chain ends at the volume's root: its first folder's own parent is on another volume, or none.
         assert_eq!(chain_prefix(&chain).len(), chain.len());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn gallery_keys_step_extend_jump_and_tab_by_name() {
+        let names: Vec<String> = ["c", "a", "b"].map(String::from).to_vec();
+        let none = Modifiers::empty();
+        assert_eq!(
+            gallery_step(NamedKey::ArrowRight, none, &[0], &names),
+            Some(vec![1])
+        );
+        assert_eq!(
+            gallery_step(NamedKey::ArrowLeft, none, &[0], &names),
+            Some(vec![0])
+        );
+        assert_eq!(
+            gallery_step(NamedKey::ArrowRight, Modifiers::SHIFT, &[0, 1], &names),
+            Some(vec![0, 1, 2])
+        );
+        assert_eq!(
+            gallery_step(NamedKey::ArrowRight, Modifiers::ALT, &[0], &names),
+            Some(vec![2])
+        );
+        assert_eq!(
+            gallery_step(NamedKey::Home, none, &[2], &names),
+            Some(vec![0])
+        );
+        assert_eq!(
+            gallery_step(NamedKey::End, none, &[0], &names),
+            Some(vec![2])
+        );
+        // By name: a (1), b (2), c (0).
+        assert_eq!(
+            gallery_step(NamedKey::Tab, none, &[1], &names),
+            Some(vec![2])
+        );
+        assert_eq!(
+            gallery_step(NamedKey::Tab, Modifiers::SHIFT, &[1], &names),
+            Some(vec![1])
+        );
+        assert_eq!(
+            gallery_step(NamedKey::Tab, none, &[0], &names),
+            Some(vec![0])
+        );
+        assert_eq!(gallery_step(NamedKey::Enter, none, &[0], &names), None);
     }
 
     #[test]
