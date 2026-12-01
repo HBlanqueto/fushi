@@ -46,6 +46,7 @@ thread_local! {
     static OWNER: Cell<Option<u64>> = const { Cell::new(None) };
     static WINDOWS: RefCell<HashMap<u64, Publisher<(u64, isize)>>> = RefCell::new(HashMap::new());
     static NEXT_WINDOW: Cell<u64> = const { Cell::new(0) };
+    static FULL_SCREEN: Cell<bool> = const { Cell::new(false) };
     static SLIDESHOW: Cell<bool> = const { Cell::new(false) };
     static PLAY: RefCell<Option<Publisher<u64>>> = const { RefCell::new(None) };
 }
@@ -89,6 +90,12 @@ pub fn show(open_window: &OpenWindowAction, owner: u64, items: Vec<PathBuf>) {
 /// Finder's slideshow (⌥⌘Y): the panel opens on `items` in full screen and plays them from the first.
 pub fn slideshow(open_window: &OpenWindowAction, owner: u64, items: Vec<PathBuf>) {
     SLIDESHOW.set(true);
+    full_screen(open_window, owner, items);
+}
+
+/// Finder's ⌥Space: the panel opens on `items` in full screen.
+pub fn full_screen(open_window: &OpenWindowAction, owner: u64, items: Vec<PathBuf>) {
+    FULL_SCREEN.set(true);
     PLAY.with(|play| {
         if let Some(publisher) = play.borrow().as_ref() {
             thread_local!(static SERIAL: Cell<u64> = const { Cell::new(0) });
@@ -170,10 +177,12 @@ impl Component for QuickLookPanel {
         let fullscreen = controls.clone();
         use_side_effect(move || {
             let _ = play.read();
-            if SLIDESHOW.replace(false) {
-                let (mut at, mut playing) = (at, playing);
-                at.set(0);
-                playing.set(true);
+            if FULL_SCREEN.replace(false) {
+                if SLIDESHOW.replace(false) {
+                    let (mut at, mut playing) = (at, playing);
+                    at.set(0);
+                    playing.set(true);
+                }
                 if !fullscreen.status.peek().fullscreen {
                     fullscreen.toggle_fullscreen();
                 }

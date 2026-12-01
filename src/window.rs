@@ -935,6 +935,7 @@ impl Component for FinderWindow {
         let menu_quick_look = toggle_quick_look.clone();
         let place_opener = open_window.clone();
         let settings_opener = open_window.clone();
+        let space_opener = open_window.clone();
         let handle = std::rc::Rc::new(move |id: &str| {
             let (mut history, mut mode, mut selection) = (history, mode, selection);
             let (mut sidebar_shown, mut path_bar_shown, mut status_bar_shown) =
@@ -2090,6 +2091,19 @@ impl Component for FinderWindow {
                                 && !typing
                             {
                                 toggle_quick_look();
+                            }
+                            // ⌥Space types a no-break space on macOS, so the key is matched by its code.
+                            let option_only = event.modifiers.contains(Modifiers::ALT)
+                                && !event
+                                    .modifiers
+                                    .intersects(Modifiers::META | Modifiers::CONTROL);
+                            let selected = files.selected();
+                            if event.code == Code::Space
+                                && option_only
+                                && !typing
+                                && !selected.is_empty()
+                            {
+                                quick_look::full_screen(&space_opener, quick_look_key, selected);
                             }
                         }
                     })
