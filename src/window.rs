@@ -1604,7 +1604,6 @@ impl Component for FinderWindow {
         let pasteable_here = pasteable > 0 && !in_trash && real_folder;
         use_menu_enabled(PASTE.id, pasteable_here);
         use_menu_enabled(MOVE_ITEM_HERE.id, pasteable_here);
-        // shortcut: Finder's Paste Exactly also keeps the owners, which needs an administrator; Fushi pastes as Paste does.
         use_menu_enabled(PASTE_EXACTLY.id, pasteable_here);
         use_menu_label(
             PASTE_EXACTLY.id,
