@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use bk::app::{COPY, OpenWindowAction, Publisher, use_dismiss_window, use_published};
 use bk::buttons::MenuButton;
 use bk::pasteboard::Pasteboard;
-use bk::platform::WindowControls;
+use bk::platform::{Timers, WindowControls};
 use bk::prelude::*;
 use torin::prelude::Gaps;
 
@@ -32,6 +32,8 @@ const PICTURE_MAX: f32 = 1024.0;
 const THUMBNAIL: f32 = 800.0;
 // The thumbnail spec's xx-large flavor.
 const THUMBNAIL_PIXELS: u32 = 1024;
+// shortcut: the slideshow's pace was not measured in Finder (quick-look.md leaves full screen unentered).
+const SLIDE_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The value Fushi's Quick Look window opens with: one panel serves every window, as Finder's.
 #[derive(Clone, PartialEq)]
@@ -44,6 +46,8 @@ thread_local! {
     static OWNER: Cell<Option<u64>> = const { Cell::new(None) };
     static WINDOWS: RefCell<HashMap<u64, Publisher<(u64, isize)>>> = RefCell::new(HashMap::new());
     static NEXT_WINDOW: Cell<u64> = const { Cell::new(0) };
+    static SLIDESHOW: Cell<bool> = const { Cell::new(false) };
+    static PLAY: RefCell<Option<Publisher<u64>>> = const { RefCell::new(None) };
 }
 
 /// A browser window's key for the panel, and the steps (serial, ±1) the panel's arrow keys ask for.
@@ -80,6 +84,18 @@ pub fn show(open_window: &OpenWindowAction, owner: u64, items: Vec<PathBuf>) {
     if !sent {
         open_window.open_value(QuickLook);
     }
+}
+
+/// Finder's slideshow (⌥⌘Y): the panel opens on `items` in full screen and plays them from the first.
+pub fn slideshow(open_window: &OpenWindowAction, owner: u64, items: Vec<PathBuf>) {
+    SLIDESHOW.set(true);
+    PLAY.with(|play| {
+        if let Some(publisher) = play.borrow().as_ref() {
+            thread_local!(static SERIAL: Cell<u64> = const { Cell::new(0) });
+            publisher.send(SERIAL.with(|serial| serial.replace(serial.get() + 1) + 1));
+        }
+    });
+    show(open_window, owner, items);
 }
 
 /// Follows the selection of `owner` while the panel is open for it.
@@ -119,7 +135,13 @@ impl Component for QuickLookPanel {
         let items = use_published(shown, |publisher| {
             PANEL.with(|panel| *panel.borrow_mut() = Some(publisher));
         });
-        use_drop(|| PANEL.with(|panel| *panel.borrow_mut() = None));
+        let play = use_published(0u64, |publisher| {
+            PLAY.with(|play| *play.borrow_mut() = Some(publisher));
+        });
+        use_drop(|| {
+            PANEL.with(|panel| *panel.borrow_mut() = None);
+            PLAY.with(|play| *play.borrow_mut() = None);
+        });
         let dismiss = use_dismiss_window();
         // QuickLook's thumbnails arrive off the UI thread.
         icons::use_icon_updates();
@@ -143,6 +165,35 @@ impl Component for QuickLookPanel {
             let mut zoom = zoom;
             zoom.set(1.0);
         });
+        let controls = WindowControls::get();
+        let playing = use_state(|| false);
+        let fullscreen = controls.clone();
+        use_side_effect(move || {
+            let _ = play.read();
+            if SLIDESHOW.replace(false) {
+                let (mut at, mut playing) = (at, playing);
+                at.set(0);
+                playing.set(true);
+                if !fullscreen.status.peek().fullscreen {
+                    fullscreen.toggle_fullscreen();
+                }
+            }
+        });
+        let ticker = use_hook(move || {
+            Timers::get().every(SLIDE_EVERY, move || {
+                if !*playing.peek() {
+                    return;
+                }
+                let (mut at, mut playing) = (at, playing);
+                let count = items.peek().len();
+                let next = (*at.peek()).min(count.saturating_sub(1)) + 1;
+                match next {
+                    next if next < count => at.set(next),
+                    _ => playing.set(false),
+                }
+            })
+        });
+        use_drop(move || ticker.invalidate());
         let shown = items.read().get(index).cloned();
         let item = shown.as_deref().and_then(folder::item);
         let open_label = use_memo(move || {
@@ -158,7 +209,6 @@ impl Component for QuickLookPanel {
                 at.set(next as usize);
             }
         };
-        let controls = WindowControls::get();
         // Finder's 38 pt bar.
         let bar = Titlebar::new()
             .toolbar_style(WindowToolbarStyle::UnifiedCompact)
@@ -182,6 +232,22 @@ impl Component for QuickLookPanel {
                                 .disabled(index + 1 >= count || *sheet.read())
                                 .on_press(move |_| go(1)),
                         ),
+                ))
+                .toolbar(ToolbarItem::new(
+                    ToolbarItemPlacement::Navigation,
+                    match *playing.read() {
+                        true => IconButton::new(Symbol::Pause, tr!("quick-look-pause")),
+                        false => IconButton::new(Symbol::Play, tr!("quick-look-play")),
+                    }
+                    .disabled(*sheet.read())
+                    .on_press(move |_| {
+                        let (mut at, mut playing) = (at, playing);
+                        // Play on the last item starts over from the first.
+                        if !*playing.peek() && index + 1 >= count {
+                            at.set(0);
+                        }
+                        playing.toggle();
+                    }),
                 ))
                 .toolbar(ToolbarItem::new(
                     ToolbarItemPlacement::PrimaryAction,

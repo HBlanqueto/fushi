@@ -1283,6 +1283,12 @@ impl Component for FinderWindow {
                     shown.set(true);
                 }
                 _ if id == QUICK_LOOK.id => menu_quick_look(),
+                _ if id == SLIDESHOW.id => {
+                    let selected = files.selected();
+                    if !selected.is_empty() {
+                        quick_look::slideshow(&open_window, quick_look_key, selected);
+                    }
+                }
                 _ if id == COMPRESS.id => files.compress(),
                 _ if id == GET_SUMMARY_INFO.id => {
                     let selected = files.selected();
@@ -1424,6 +1430,7 @@ impl Component for FinderWindow {
             },
         );
         use_menu_enabled(QUICK_LOOK.id, has_selection);
+        use_menu_enabled(SLIDESHOW.id, has_selection);
         use_menu_enabled(SHARE.id, has_selection);
         use_menu_enabled(SELECT_ALL.id, !items.read().is_empty());
         use_menu_enabled(DESELECT_ALL.id, !selection.read().is_empty());
