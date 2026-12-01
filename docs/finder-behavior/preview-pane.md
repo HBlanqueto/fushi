@@ -118,9 +118,18 @@ Measured 2026-11-30 with foto.jpg selected in the lab window. View ▸ «Mostrar
 | «Lugar» (Location) | — | no |
 | «Mostrar acciones rápidas» (Show Quick Actions), under a separator | — | yes |
 
+- The other kinds, read the same way with documento.pdf, nota.txt and the Fotos folder selected; every row below is off by default, Tags, the dates and Show Quick Actions on:
+
+| Kind (panel title) | Height | Boxes after Tags and Dates |
+|---|---|---|
+| «Documento PDF» (PDF Document) | 527 | «General»: Palabras clave (Keywords), Procedencia (Where from), Título (Title), Autores (Authors), Descripción (Description), Versión, Páginas, Resolución, Seguridad, Creador del contenido (Content Creator), Software de codificación |
+| «Texto» (Text) | 479 | «General»: Palabras clave, Procedencia; «Más» (More): Título, Asunto (Subject), Organizaciones (Organizations), Autores, Comentario (Comment), Editores (Editors) |
+| «Carpeta» (Folder) | 311 | «General»: Palabras clave, Procedencia |
+
+- The titles are Spotlight's names for `kMDItemKeywords`, `kMDItemWhereFroms`, `kMDItemTitle`, `kMDItemAuthors`, `kMDItemDescription`, `kMDItemSubject`, `kMDItemOrganizations`, `kMDItemComment`, `kMDItemEditors`, `kMDItemCreator` and the Exif keys (`schema.strings`); an image's two «Creador del contenido» are `kMDItemCreator` and `kMDItemXMPDigitalSourceType`. Dimensions, Resolution, Location, the group titles and the panel's own strings are Finder's (`LocalizableMerged.strings` `PV40`–`PV56`, `IN_MD3`, `IN_MD4`; English «Show Info:» and «Show Quick Actions» from the nib). The es-419 «Cambiar detalle» is Finder's own string for English «Image Detail».
 - The rows that are on show collapsed; Show More adds the rows that are off and have a value. foto.jpg has no resolution, so collapsed it showed Dimensions alone (Show More above).
 - The choices are not in `com.apple.finder`'s `defaults`: its only preview keys are `PreviewPaneInfoExpanded`, `PreviewPaneWidth`, `PreviewPaneGalleryWidth` and `ShowPreviewPane`.
-- Not measured: the panel for a PDF, a text file or a folder, and what each box changes.
+- Not measured: another document's panel (a zip read «Carpeta», likely before the panel followed the selection), the panel for several items, Finder's formats for Resolution, Location and the Exif numbers, and pressing any box in Finder.
 
 ## Colours (Dark)
 

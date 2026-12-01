@@ -63,7 +63,7 @@ What Accessibility cannot do: hold a modifier, type into a field, or click a row
   - **One folder:** Abrir en una pestaña nueva in place of Abrir and Abrir con, and Personalizar carpeta… after Etiquetas….
   - **Several:** Nueva carpeta con la selección (3 elementos) first, Renombrar…, and Comprimir without a name.
   - ⌥ alternates in AX: Abrir siempre con esta app, Abrir en una ventana nueva, Pegar elemento exactamente, Mostrar inspector, Obtener resumen de información, Duplicar exactamente, Presentación de diapositivas, Copiar como ruta de acceso.
-- **Fushi:** the same rows by selection. Import from iPhone (Continuity Camera) and Services have no Linux standard and are left out ([linux-integration.md §13](../linux-integration.md#13-eject-burning-and-services)); the ⌥ alternates stay out as in the context menus (`menus.rs` `bare`); Show View Options opens the View Options panel; Show Preview Options stays disabled until its panel exists.
+- **Fushi:** the same rows by selection. Import from iPhone (Continuity Camera) and Services have no Linux standard and are left out ([linux-integration.md §13](../linux-integration.md#13-eject-burning-and-services)); the ⌥ alternates stay out as in the context menus (`menus.rs` `bare`); Show View Options opens the View Options panel; Show Preview Options opens the Preview Options panel.
 
 ## 7. Search
 

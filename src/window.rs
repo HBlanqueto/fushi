@@ -41,6 +41,7 @@ use crate::menus::*;
 use crate::ops::{self, Change, Refusal, Rename, Step};
 use crate::places::{Place, PlaceKind};
 use crate::platform::{App, Show, ShowRequest, Volume, trash};
+use crate::preview_options::{self, PreviewOptions};
 use crate::progress::{self, Job, PROGRESS_ID, Progress};
 use crate::quick_look;
 use crate::search;
@@ -1510,6 +1511,10 @@ impl Component for FinderWindow {
                     true => dismiss.dismiss_id(view_options::ID),
                     false => open_window.open_value(ViewOptions),
                 },
+                _ if id == SHOW_PREVIEW_OPTIONS.id => match panels::is_open(preview_options::ID) {
+                    true => dismiss.dismiss_id(preview_options::ID),
+                    false => open_window.open_value(PreviewOptions),
+                },
                 _ if id == GO_TO_FOLDER.id => {
                     let (mut text, mut row, mut shown) = (go_to_text, go_to_row, go_to_shown);
                     text.set(String::new());
@@ -1799,6 +1804,7 @@ impl Component for FinderWindow {
             },
         );
         use_menu_enabled(SHOW_VIEW_OPTIONS.id, true);
+        use_menu_enabled(SHOW_PREVIEW_OPTIONS.id, preview_on());
         use_menu_label(
             SHOW_VIEW_OPTIONS.id,
             match panels_open.read().contains(view_options::ID) {

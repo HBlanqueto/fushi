@@ -580,7 +580,7 @@ fn action_items(chosen: &Chosen, mode: ViewMode, grouped: bool) -> Vec<MenuItem>
         view_options_item(),
     ]);
     if count > 0 {
-        menu.push(SHOW_PREVIEW_OPTIONS.item(false));
+        menu.push(SHOW_PREVIEW_OPTIONS.item(true));
     }
     bare(menu)
 }

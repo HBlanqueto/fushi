@@ -41,7 +41,7 @@ use crate::menus::{
 };
 use crate::ops::Rename;
 use crate::view_options::{self, ListColumns, Options};
-use crate::{format, icons, info, location::Location, platform, progress, tags};
+use crate::{format, icons, info, location::Location, platform, preview_options, progress, tags};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
@@ -105,15 +105,6 @@ const QUICK_ACTION_WIDTH: f32 = 74.0;
 const INFO_ROW_HEIGHT: f32 = 22.0;
 // Finder's row text is 16 pt tall in a 22 pt row, and a wrapped value keeps the 3 pt above and below.
 const INFO_ROW_INSET: f32 = 3.0;
-// Spotlight's keys behind Finder's Show More rows, in its order: a picture's two, then a PDF's four.
-const SHOW_MORE_KEYS: [&str; 6] = [
-    "kMDItemColorSpace",
-    "kMDItemProfileName",
-    "kMDItemVersion",
-    "kMDItemNumberOfPages",
-    "kMDItemSecurityMethod",
-    "kMDItemEncodingApplications",
-];
 // Finder starts a date's field 6 pt after its title, and writes the medium date where it fits with the
 // field's 2 pt on each side, the short one elsewhere (a 140 pt field holds «15 ene 2025, 12:00 pm»).
 const INFO_GAP: f32 = 6.0;
@@ -462,7 +453,13 @@ impl Component for PreviewPane {
     fn render(&self) -> impl IntoElement {
         let mut viewport = use_state(|| f32::INFINITY);
         let mut under_band = use_state(|| false);
+        let choices = preview_options::use_choices();
         let shown = !self.items.is_empty();
+        let band = shown
+            && choices.read().shows(
+                preview_options::kind_of(&self.items),
+                preview_options::QUICK_ACTIONS,
+            );
         VStack::new()
             .expanded()
             .spacing(0.0)
@@ -492,7 +489,7 @@ impl Component for PreviewPane {
                             })),
                     )
                     // Finder draws a hairline over the band's top only while the pane's content runs under the band.
-                    .maybe_child((shown && *under_band.read()).then(|| {
+                    .maybe_child((band && *under_band.read()).then(|| {
                         rect()
                             .position(Position::new_absolute().left(0.0).bottom(0.0))
                             .width(Size::fill())
@@ -501,7 +498,7 @@ impl Component for PreviewPane {
                             .child(Divider::new())
                     })),
             )
-            .maybe_child(shown.then(|| quick_actions(&self.items, self.on_action.clone())))
+            .maybe_child(band.then(|| quick_actions(&self.items, self.on_action.clone())))
     }
 }
 
@@ -1845,6 +1842,14 @@ impl Component for Preview {
     fn render(&self) -> impl IntoElement {
         let (items, width) = (&self.items, self.width);
         let paths: Vec<PathBuf> = items.iter().map(|item| item.path.clone()).collect();
+        let fields_kind = use_hook({
+            let items = items.clone();
+            move || {
+                let kind = preview_options::kind_of(&items);
+                preview_options::show(kind);
+                kind
+            }
+        });
         // Finder counts folders and reads Last Opened without holding up the pane: «--» until they land.
         // shortcut: a count runs on after the selection moves on; add a stop flag if big folders show the cost.
         let found = use_published(None, {
@@ -1859,13 +1864,10 @@ impl Component for Preview {
                         .collect::<Vec<_>>();
                     let more = match &shown[..] {
                         [path] => (
-                            platform::metadata_date(path, "kMDItemContentCreationDate"),
-                            SHOW_MORE_KEYS
-                                .iter()
-                                .map(|key| platform::metadata_text(path, key))
-                                .collect(),
+                            platform::metadata_date(path, preview_options::CONTENT_CREATED),
+                            preview_options::texts(path, fields_kind),
                         ),
-                        _ => (None, Vec::new()),
+                        _ => (None, BTreeMap::new()),
                     };
                     publisher.send(Some((bytes, opened, more)));
                 });
@@ -1884,6 +1886,7 @@ impl Component for Preview {
             }
         });
         let expanded = use_app_storage("preview_info_expanded", false);
+        let choices = preview_options::use_choices();
         let tokens = use_state({
             let paths = paths.clone();
             move || common_tags(&paths)
@@ -1907,7 +1910,7 @@ impl Component for Preview {
         });
         let (counted, opened, (content, more)) = match found.read().clone() {
             Some((bytes, opened, more)) => (Some(bytes), opened, more),
-            None => (None, Vec::new(), (None, Vec::new())),
+            None => (None, Vec::new(), (None, BTreeMap::new())),
         };
         let size = match counted {
             Some(bytes) => format::byte_count(bytes),
@@ -1962,11 +1965,11 @@ impl Component for Preview {
             },
             _ => stack(items, width.min(picture)),
         };
-        let created = paths
+        let created: Vec<SystemTime> = paths
             .iter()
             .filter_map(|path| fs::metadata(path).ok()?.created().ok())
             .collect();
-        let modified = items.iter().filter_map(|item| item.modified).collect();
+        let modified: Vec<SystemTime> = items.iter().filter_map(|item| item.modified).collect();
         let measure = |text: &str| bk::menu::measure_text(text, SUBHEADLINE.size as f32);
         let dates = |title: &'static str, times: Vec<SystemTime>| {
             let span = times.iter().min().zip(times.iter().max());
@@ -1983,51 +1986,35 @@ impl Component for Preview {
             });
             (title, text)
         };
-        // Finder's Show More: a picture adds its content date, color space and profile; a PDF its version,
-        // pages, security and encoder.
-        let pdf = items.len() == 1
-            && (items[0].path.extension())
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
-        let more_shown = match (dimensions, pdf) {
-            (Some(_), _) => 0..2,
-            (None, true) => 2..6,
-            _ => 0..0,
+        // Finder shows the rows Show Preview Options leaves on; Show More adds the others that have a value.
+        let choices = choices.read();
+        let row = |field: &preview_options::Field| {
+            let title = (field.title)();
+            let row = match field.key {
+                preview_options::CREATED => dates(title, created.clone()),
+                preview_options::MODIFIED => dates(title, modified.clone()),
+                preview_options::LAST_OPENED => dates(title, opened.clone()),
+                preview_options::CONTENT_CREATED => dates(title, content.into_iter().collect()),
+                preview_options::DIMENSIONS => (
+                    title,
+                    dimensions.map(|(across, down)| format!("{across} × {down}")),
+                ),
+                key => (title, more.get(key).cloned()),
+            };
+            (choices.shows(fields_kind, field.key), row)
         };
-        let more_titles = [
-            tr!("preview-color-space"),
-            tr!("preview-color-profile"),
-            tr!("preview-version"),
-            tr!("preview-pages"),
-            tr!("preview-security"),
-            tr!("preview-encoding-software"),
-        ];
-        let more_rows: Vec<(&'static str, Option<String>)> = more_titles
+        let all: Vec<_> = preview_options::fields(fields_kind)
+            .filter(|field| field.key != preview_options::TAGS)
+            .map(row)
+            .collect();
+        let expandable = all.iter().any(|(on, (_, value))| !on && value.is_some());
+        let open = expandable && *expanded.read();
+        let rows = all
             .into_iter()
-            .zip(more)
-            .enumerate()
-            .filter(|(index, _)| more_shown.contains(index))
+            .filter(|(on, _)| *on || open)
             .map(|(_, row)| row)
             .collect();
-        let content_row = dates(
-            tr!("preview-content-created"),
-            dimensions.and(content).into_iter().collect(),
-        );
-        let expandable =
-            content_row.1.is_some() || more_rows.iter().any(|(_, value)| value.is_some());
-        let open = expandable && *expanded.read();
-        let rows = [
-            dates(tr!("preview-created"), created),
-            dates(tr!("preview-modified"), modified),
-            dates(tr!("preview-last-opened"), opened),
-        ]
-        .into_iter()
-        .chain(open.then_some(content_row))
-        .chain([(
-            tr!("preview-dimensions"),
-            dimensions.map(|(across, down)| format!("{across} × {down}")),
-        )])
-        .chain(more_rows.into_iter().filter(|_| open))
-        .collect();
+        let tags_shown = choices.shows(fields_kind, preview_options::TAGS);
         let toggle = expandable.then(|| {
             let mut expanded = expanded;
             Button::new(match open {
@@ -2084,15 +2071,15 @@ impl Component for Preview {
                     ),
             )
             .child(information(rows, toggle))
-            .child(
+            .maybe_child(tags_shown.then(|| {
                 rect()
                     .width(Size::fill())
                     .height(Size::px(34.0))
                     .main_align(Alignment::End)
                     .padding(below(0.0, 5.0))
-                    .child(Text::new(tr!("tags")).font(CALLOUT).bold(true)),
-            )
-            .child(
+                    .child(Text::new(tr!("tags")).font(CALLOUT).bold(true))
+            }))
+            .maybe_child(tags_shown.then(|| {
                 // Finder's tag field is a borderless strip in the content's colour (the window background
                 // is the role nearest it), its placeholder faint.
                 TokenField::new(tokens, tr!("info-add-tags"))
@@ -2104,8 +2091,8 @@ impl Component for Preview {
                         border: None,
                         shadows: Vec::new(),
                         ..style
-                    }),
-            )
+                    })
+            }))
     }
 }
 

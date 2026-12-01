@@ -18,6 +18,7 @@ mod ops;
 mod panels;
 mod places;
 mod platform;
+mod preview_options;
 mod progress;
 mod quick_look;
 mod rotate;
@@ -141,6 +142,20 @@ fn main() -> Result<(), RunError> {
                     .size((286, 607))
                     .window_resizability(WindowResizability::ContentSize)
                     // Finder's panel floats and never takes the keyboard: the browser keeps the menu bar.
+                    .panel(PanelBehavior::UTILITY)
+            }),
+        )
+        .scene(
+            WindowGroup::for_value(
+                preview_options::ID,
+                localize::tr!("preview-options"),
+                |_: preview_options::PreviewOptions| preview_options::PreviewOptionsPanel,
+            )
+            // Finder's panel is 240 pt wide and as tall as the boxes of the selection's kind.
+            .options(|window| {
+                window
+                    .size((240, 816))
+                    .window_resizability(WindowResizability::ContentSize)
                     .panel(PanelBehavior::UTILITY)
             }),
         )
