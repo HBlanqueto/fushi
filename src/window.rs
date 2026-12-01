@@ -215,6 +215,8 @@ impl Component for FinderWindow {
         let other_column_space = use_state(|| None::<Vec<usize>>);
         let other_expanded = use_state(HashSet::<PathBuf>::new);
         let (recents, recents_request) = use_worker(Vec::new(), |()| platform::recents());
+        let (known_tags, known_request) =
+            use_worker(Vec::new(), |root: PathBuf| tags::known(&root));
         let (tagged, tagged_request) = use_worker(
             (String::new(), Vec::new()),
             |(root, tag): (PathBuf, String)| {
@@ -273,6 +275,9 @@ impl Component for FinderWindow {
                     .collect()
             } else if folder == Location::Computer {
                 volumes.read().iter().filter_map(volume_item).collect()
+            } else if folder == Location::AllTags {
+                // Settings ▸ Tags' order stands, as Finder lists the tags.
+                return tag_items(&preferences.read(), &known_tags.read());
             } else {
                 folder
                     .as_local()
@@ -828,6 +833,9 @@ impl Component for FinderWindow {
                 Location::Tag(tag) => {
                     let _ = tagged_request.send((tag_root.clone(), tag.clone()));
                 }
+                Location::AllTags => {
+                    let _ = known_request.send(tag_root.clone());
+                }
                 _ => {}
             }
         });
@@ -982,7 +990,10 @@ impl Component for FinderWindow {
                 .filter_map(|&index| items.peek().get(index).cloned())
                 .collect();
             for item in chosen {
-                if item.is_dir && !platform::is_package(&item.path) {
+                if *history.peek().current() == Location::AllTags {
+                    let mut history = history;
+                    history.write().push(Location::Tag(item.name));
+                } else if item.is_dir && !platform::is_package(&item.path) {
                     let mut history = history;
                     history.write().push(Location::Local(item.path));
                 } else if item
@@ -2708,6 +2719,32 @@ fn recent_item(path: &Path) -> Option<Item> {
         modified: metadata.modified().ok(),
         tags: tags::tags(path),
     })
+}
+
+// A folder at the root, which only an administrator could make, so an operation on a tag's row fails instead of
+// reaching a file, while icon lookups still take its path.
+const TAG_ROWS: &str = "/.fushi-tags";
+
+// «Todas las etiquetas»: Settings ▸ Tags' tags in their order, then the others the items carry, each an item whose own tag
+// draws its dot.
+fn tag_items(preferences: &Preferences, known: &[String]) -> Vec<Item> {
+    let listed = preferences.tags.iter().map(|tag| tag.name.clone());
+    let others = known
+        .iter()
+        .filter(|name| !preferences.tags.iter().any(|tag| tag.name == **name))
+        .cloned();
+    listed
+        .chain(others)
+        .map(|name| Item {
+            display: name.clone(),
+            path: Path::new(TAG_ROWS).join(&name),
+            is_dir: true,
+            size: 0,
+            modified: None,
+            tags: vec![name.clone()],
+            name,
+        })
+        .collect()
 }
 
 // Built from the mount list alone: a volume that stops answering must not hold up the window.

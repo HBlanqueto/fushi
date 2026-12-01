@@ -128,6 +128,8 @@ pub struct Preferences {
     pub sidebar_pictures: bool,
     pub sidebar_home: bool,
     pub sidebar_this_computer: bool,
+    /// The sidebar's Tags section is open.
+    pub sidebar_tags_open: bool,
     pub sidebar_computer: bool,
     pub sidebar_external_disks: bool,
     pub sidebar_connected_servers: bool,
@@ -175,6 +177,7 @@ impl Default for Preferences {
             sidebar_pictures: false,
             sidebar_home: false,
             sidebar_this_computer: false,
+            sidebar_tags_open: true,
             sidebar_computer: false,
             sidebar_external_disks: true,
             sidebar_connected_servers: true,

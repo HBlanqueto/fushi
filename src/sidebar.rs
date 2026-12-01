@@ -124,7 +124,11 @@ pub fn sidebar(
         menu(row, location, true)
     });
     let favorites = favorites.chain(added);
-    let tags_expanded = use_state(|| false);
+    let tags_expanded = use_state(|| preferences.sidebar_tags_open);
+    // Finder keeps the Tags section open or folded across launches (`SidebarTagsSctionDisclosedState`).
+    use_side_effect(move || {
+        let _ = set_default(ID, "sidebar_tags_open", &*tags_expanded.read());
+    });
     let mounted: Vec<(platform::Volume, PathBuf)> = volumes
         .iter()
         .filter(|volume| preferences.shows_volume(volume))
@@ -169,16 +173,21 @@ pub fn sidebar(
                 location,
                 true,
             );
+            // Finder's dot here is flat in the system color, not the views' paler fill.
             match tag.color {
                 Some(color) => {
-                    let rgba = color.rgba();
+                    let rgba = color.rim();
                     row.symbol(Symbol::CircleFill)
                         .style(move |style| SidebarItemStyle {
                             symbol: StateValue::new(ShapeStyle::Color(rgba)),
+                            symbol_size: TAG_DOT,
                             ..finder_glyph(style)
                         })
                 }
-                None => row.symbol(Symbol::Circle).style(gray_symbol),
+                None => row.symbol(Symbol::Circle).style(|style| SidebarItemStyle {
+                    symbol_size: TAG_DOT,
+                    ..gray_symbol(style)
+                }),
             }
         })
         .collect();
@@ -237,9 +246,15 @@ pub fn sidebar(
         )
         .child(SidebarSection::new(tr!("locations")).children(locations))
         .maybe_child((!tags.is_empty()).then(|| {
+            // Built from Finder's known behaviour, not measured on this Mac: it needs a click in Finder.
+            let all_tags = SidebarItem::new(tr!("all-tags-row"))
+                .symbol(Symbol::CircleBadge2)
+                .tag(place, Location::AllTags)
+                .style(gray_symbol);
             SidebarSection::new(tr!("tags"))
                 .is_expanded(tags_expanded)
                 .children(tags)
+                .child(all_tags)
         }))
 }
 
@@ -376,6 +391,9 @@ fn gray_symbol(style: SidebarItemStyle) -> SidebarItemStyle {
         ..style
     })
 }
+
+// The circle at this size is Finder's 12 pt tag dot, 13 px with its edge (owner capture 16), centred where a glyph is.
+const TAG_DOT: f32 = 16.0;
 
 // Finder centers a row's symbol on x 29.5 and floors its origin, a point right of the kit's; the title stays put.
 fn finder_glyph(style: SidebarItemStyle) -> SidebarItemStyle {

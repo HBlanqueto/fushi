@@ -18,6 +18,8 @@ pub enum Location {
     Trash,
     Tag(String),
     Computer,
+    /// Finder's «Todas las etiquetas»: every tag, each an item that opens its `Tag`.
+    AllTags,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -54,6 +56,7 @@ const RECENT_URIS: [&str; 3] = ["recent:///", "recent:", "recents:"];
 const TRASH_URIS: [&str; 3] = ["trash:///", "trash:/", "trash:"];
 const COMPUTER_URIS: [&str; 2] = ["computer:///", "computer:"];
 const TAG: &str = "tag:";
+const ALL_TAGS: &str = "tags:";
 
 impl Location {
     /// An absolute path or a URI Fushi knows; relative paths and other schemes are refused.
@@ -72,6 +75,9 @@ impl Location {
         }
         if COMPUTER_URIS.contains(&text) {
             return Some(Location::Computer);
+        }
+        if text == ALL_TAGS {
+            return Some(Location::AllTags);
         }
         if let Some(name) = text.strip_prefix(TAG) {
             return (!name.is_empty()).then(|| Location::Tag(decode(name)));
@@ -97,6 +103,7 @@ impl Location {
             Location::Trash => TRASH_URIS[0].to_owned(),
             Location::Tag(name) => format!("{TAG}{}", encode(name)),
             Location::Computer => COMPUTER_URIS[0].to_owned(),
+            Location::AllTags => ALL_TAGS.to_owned(),
         }
     }
 
@@ -108,6 +115,7 @@ impl Location {
             Location::Trash => tr!("trash").to_owned(),
             Location::Tag(name) => name.clone(),
             Location::Computer => computer_name().to_owned(),
+            Location::AllTags => tr!("all-tags").to_owned(),
             Location::Remote(remote) => self
                 .file_name()
                 .unwrap_or_else(|| remote.authority().to_owned()),
@@ -130,7 +138,11 @@ impl Location {
                     uri: remote.uri[..cut].to_owned(),
                 }))
             }
-            Location::Recent | Location::Trash | Location::Tag(_) | Location::Computer => None,
+            Location::Recent
+            | Location::Trash
+            | Location::Tag(_)
+            | Location::Computer
+            | Location::AllTags => None,
         }
     }
 
@@ -147,7 +159,11 @@ impl Location {
                     .filter(|&cut| cut >= remote.root_end())?;
                 Some(decode(&remote.uri[cut + 1..]))
             }
-            Location::Recent | Location::Trash | Location::Tag(_) | Location::Computer => None,
+            Location::Recent
+            | Location::Trash
+            | Location::Tag(_)
+            | Location::Computer
+            | Location::AllTags => None,
         }
     }
 
@@ -290,6 +306,7 @@ mod tests {
             ("computer:///", Some(Location::Computer)),
             ("computer:", Some(Location::Computer)),
             ("tag:Rojo", Some(Location::Tag("Rojo".into()))),
+            ("tags:", Some(Location::AllTags)),
             (
                 "tag:Mi%20etiqueta",
                 Some(Location::Tag("Mi etiqueta".into())),
@@ -327,6 +344,7 @@ mod tests {
             (Some(Location::Recent), "recent:///"),
             (Some(Location::Trash), "trash:///"),
             (Some(Location::Computer), "computer:///"),
+            (Some(Location::AllTags), "tags:"),
             (
                 Some(Location::Tag("Mi etiqueta".into())),
                 "tag:Mi%20etiqueta",
