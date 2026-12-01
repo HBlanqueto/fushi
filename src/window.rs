@@ -887,6 +887,19 @@ impl Component for FinderWindow {
             }
         });
         let open_window = use_open_window();
+        // A drop on this window's tab goes into its folder; folders dropped on its tab bar's «+» open in new tabs.
+        let tab_opener = open_window.clone();
+        bk::app::use_tab_drop(move |(paths, new_tab): (Vec<PathBuf>, bool)| {
+            let current = files.current();
+            match new_tab {
+                true => paths
+                    .into_iter()
+                    .filter(|path| path.is_dir())
+                    .for_each(|folder| open_folder(&tab_opener, Location::Local(folder), true)),
+                false if current.is_dir() => files.drop_into(paths, current),
+                false => {}
+            }
+        });
         let go_to_shown = use_state(|| false);
         let rename_shown = use_state(|| false);
         let rename_items = use_state(Vec::<PathBuf>::new);
