@@ -671,22 +671,37 @@ impl Component for IconOptions {
             |shown| shown.view.options.background.is_some() as usize,
             |shown, index| {
                 let mut view = shown.view;
-                view.options.background = (index == 1).then(|| {
-                    shown.view.options.background.unwrap_or(WHITE)
-                });
+                view.options.background =
+                    (index == 1).then(|| shown.view.options.background.unwrap_or(WHITE));
                 Change::View(view)
             },
         );
         // «Color»'s well: Finder starts it white; a change paints the folder's background.
-        let color = use_state(|| rgba(shown.peek().as_ref().and_then(|s| s.view.options.background)));
+        let color = use_state(|| {
+            rgba(
+                shown
+                    .peek()
+                    .as_ref()
+                    .and_then(|s| s.view.options.background),
+            )
+        });
         use_side_effect(move || {
             let mut color = color;
-            color.set_if_modified(rgba(shown.read().as_ref().and_then(|s| s.view.options.background)));
+            color.set_if_modified(rgba(
+                shown
+                    .read()
+                    .as_ref()
+                    .and_then(|s| s.view.options.background),
+            ));
         });
         use_side_effect(move || {
             let chosen = components(*color.read());
             if let Some(current) = &*shown.peek()
-                && current.view.options.background.is_some_and(|stored| stored != chosen)
+                && current
+                    .view
+                    .options
+                    .background
+                    .is_some_and(|stored| stored != chosen)
             {
                 let mut view = current.view;
                 view.options.background = Some(chosen);
