@@ -43,6 +43,7 @@ use crate::places::{Place, PlaceKind};
 use crate::platform::{App, Show, ShowRequest, Volume, trash};
 use crate::progress::{self, Job, PROGRESS_ID, Progress};
 use crate::quick_look;
+use crate::search;
 use crate::settings::Preferences;
 use crate::split::{self, Focus, PaneId, Split};
 use crate::tags;
@@ -193,6 +194,29 @@ impl Component for FinderWindow {
         let sidebar_width = use_app_storage("sidebar_width", 229.0f32);
         let search = use_state(String::new);
         let search_presented = use_state(|| false);
+        // The criteria rows under the scope bar (search.md): their keywords join the typed text.
+        let criteria = use_state(Vec::<search::Row>::new);
+        let query = use_memo(move || {
+            let today = search::day_of(std::time::SystemTime::now());
+            let keywords = criteria
+                .read()
+                .iter()
+                .filter_map(|row| row.keyword(today))
+                .collect::<Vec<_>>();
+            [search.read().trim().to_owned()]
+                .into_iter()
+                .chain(keywords)
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+        // Closing the field ends the search, rows and all.
+        use_side_effect(move || {
+            if !*search_presented.read() && search.read().is_empty() {
+                let mut criteria = criteria;
+                criteria.set_if_modified(Vec::new());
+            }
+        });
         let icon_size = use_state(|| CollectionViewStyle::tengen().icon_size);
         let revision = use_state(|| 0u64);
         // Split View, a Linux extra (docs/split-view.md): the window's state is the active pane's; the other pane keeps
@@ -236,7 +260,7 @@ impl Component for FinderWindow {
             Some(folder) if in_folder && folder.is_dir() => folder.to_path_buf(),
             _ => platform::this_computer(),
         };
-        let found = crate::live::use_search(search.read().clone(), scope);
+        let found = crate::live::use_search(query.read().clone(), scope);
         let volumes = crate::live::use_volumes();
         let silent = crate::live::use_silent_volumes(&volumes.read());
         let network = crate::live::use_network_items(
@@ -257,7 +281,7 @@ impl Component for FinderWindow {
             // Names follow «Mostrar extensiones…»: set before listing, so a change lists again.
             platform::show_all_extensions(preferences.read().show_all_extensions);
             let folder = history.read().current().clone();
-            let mut items = if !search.read().is_empty() {
+            let mut items = if !query.read().is_empty() || !criteria.read().is_empty() {
                 found
                     .read()
                     .iter()
@@ -2033,7 +2057,7 @@ impl Component for FinderWindow {
             open_with.set(Some((path, apps)));
             menu
         });
-        let searching = !search.read().is_empty();
+        let searching = !search.read().is_empty() || !criteria.read().is_empty();
         // Sort By None in icon view is Finder's free arrangement; groups and search results stay arranged.
         let free_arrangement = (*mode.read() == ViewMode::Icons
             && arrangement.read().is_none()
@@ -2099,15 +2123,21 @@ impl Component for FinderWindow {
                 .child(content)
                 .safe_area_bar(
                     VerticalEdge::Top,
-                    bars::scope_bar(
-                        &current,
-                        in_folder,
-                        Callback::new(move |here: bool| {
-                            let (mut chosen, mut previous) = (search_in_folder, previous_in_folder);
-                            chosen.set(Some(here));
-                            previous.set(here);
-                        }),
-                    ),
+                    VStack::new()
+                        .spacing(0.0)
+                        .width(Size::fill())
+                        .child(bars::scope_bar(
+                            &current,
+                            in_folder,
+                            Callback::new(move |here: bool| {
+                                let (mut chosen, mut previous) =
+                                    (search_in_folder, previous_in_folder);
+                                chosen.set(Some(here));
+                                previous.set(here);
+                            }),
+                            Callback::new(move |()| bars::add_criterion(criteria, None)),
+                        ))
+                        .child(bars::criteria_bar(criteria)),
                 )
                 .into_element(),
             false => content,

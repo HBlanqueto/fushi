@@ -9,6 +9,8 @@ use torin::prelude::{Gaps, Position};
 use crate::localize::tr;
 use crate::location::Location;
 use crate::platform::Volume;
+use crate::search::{ATTRIBUTES, Attribute, DATE_OPERATORS, DateOperator, Row};
+use crate::view_options::use_field;
 use crate::{format, icons, menus, platform};
 
 // Finder's path bar starts at the folder's disk and ends with the one selected item, if any.
@@ -137,7 +139,12 @@ pub const ICON_SIZES: std::ops::RangeInclusive<f32> = 16.0..=512.0;
 
 // The slider shows in icon view only; it edits the icon size the icon view reads.
 // Finder's search scope bar (micro-animations.md §1): "Search:", then This Mac and the window's folder; the chosen one is toggled.
-pub fn scope_bar(folder: &Path, in_folder: bool, choose: Callback<bool, ()>) -> Element {
+pub fn scope_bar(
+    folder: &Path,
+    in_folder: bool,
+    choose: Callback<bool, ()>,
+    add: Callback<(), ()>,
+) -> Element {
     let scope = |label: String, here: bool| {
         let choose = choose.clone();
         Button::new(label)
@@ -147,6 +154,7 @@ pub fn scope_bar(folder: &Path, in_folder: bool, choose: Callback<bool, ()>) -> 
     HStack::new()
         .spacing(SPACE_2)
         .padding(Gaps::new(0.0, SPACE_4, 0.0, SPACE_4))
+        .width(Size::fill())
         .height(Size::px(32.0))
         .cross_align(Alignment::Center)
         .child(Text::new(tr!("search-scope")).font(FOOTNOTE))
@@ -155,7 +163,208 @@ pub fn scope_bar(folder: &Path, in_folder: bool, choose: Callback<bool, ()>) -> 
             tr!("quoted", name = platform::display_name(folder)),
             true,
         ))
+        .child(rect().width(Size::flex(1.0)))
+        .child(symbol_button(tr!("criteria-add"), Symbol::Plus).on_press(move |_| add.call(())))
         .into_element()
+}
+
+// Finder's round − and + of the scope bar and the rows: the symbol alone, the label for accessibility.
+fn symbol_button(label: &'static str, symbol: Symbol) -> Button {
+    Button::new(label).label(move || Image::system(symbol))
+}
+
+/// Adds a criteria row after the row `after`, or at the end.
+pub fn add_criterion(mut rows: State<Vec<Row>>, after: Option<u64>) {
+    let id = rows.peek().iter().map(|row| row.id + 1).max().unwrap_or(0);
+    let mut rows = rows.write();
+    let at = after
+        .and_then(|after| rows.iter().position(|row| row.id == after))
+        .map_or(rows.len(), |index| index + 1);
+    rows.insert(at, Row::new(id));
+}
+
+/// Finder's criteria rows under the scope bar (search.md): each row's pop-ups and value, then − and +.
+pub fn criteria_bar(rows: State<Vec<Row>>) -> Element {
+    let ids: Vec<u64> = rows.read().iter().map(|row| row.id).collect();
+    VStack::new()
+        .spacing(0.0)
+        .width(Size::fill())
+        .children(ids.into_iter().map(|id| {
+            rect()
+                .key(id)
+                .width(Size::fill())
+                .child(CriteriaRow { rows, id })
+                .into_element()
+        }))
+        .into_element()
+}
+
+#[derive(PartialEq)]
+struct CriteriaRow {
+    rows: State<Vec<Row>>,
+    id: u64,
+}
+
+// A field of the row `id` as a control's state; the row may be gone while a removal renders.
+fn row_field<T: Clone + Default + PartialEq + 'static>(
+    rows: State<Vec<Row>>,
+    id: u64,
+    read: fn(&Row) -> T,
+    write: fn(&mut Row, T),
+) -> State<T> {
+    use_field(
+        rows,
+        move |rows| {
+            rows.iter()
+                .find(|row| row.id == id)
+                .map(read)
+                .unwrap_or_default()
+        },
+        move |rows, value| {
+            if let Some(row) = rows.iter_mut().find(|row| row.id == id) {
+                write(row, value);
+            }
+        },
+    )
+}
+
+impl Component for CriteriaRow {
+    fn render(&self) -> impl IntoElement {
+        let (rows, id) = (self.rows, self.id);
+        let attribute = row_field(
+            rows,
+            id,
+            |row| {
+                ATTRIBUTES
+                    .iter()
+                    .position(|attribute| *attribute == row.attribute)
+                    .unwrap_or(0)
+            },
+            |row, index| {
+                row.attribute = ATTRIBUTES[index];
+                row.operator = 0;
+                row.value.clear();
+            },
+        );
+        let operator = row_field(
+            rows,
+            id,
+            |row| row.operator,
+            |row, index| row.operator = index,
+        );
+        let value = row_field(
+            rows,
+            id,
+            |row| row.value.clone(),
+            |row, value| row.value = value,
+        );
+        let unit = row_field(rows, id, |row| row.unit, |row, index| row.unit = index);
+        let popup = |label: &'static str, selection: State<usize>, items: Vec<&'static str>| {
+            items
+                .into_iter()
+                .fold(PopUpButton::new(label, selection), |popup, item| {
+                    popup.item(item)
+                })
+                .size(ControlSize::Small)
+                .into_element()
+        };
+        let text = |text: &'static str| Text::new(text).font(FOOTNOTE).into_element();
+        let field = |width: f32, placeholder: &'static str| {
+            TextField::new(value, placeholder)
+                .size(ControlSize::Small)
+                .width(Size::px(width))
+                .into_element()
+        };
+        let attributes = vec![
+            tr!("criteria-kind"),
+            tr!("criteria-modified"),
+            tr!("criteria-created"),
+            tr!("criteria-name"),
+            tr!("criteria-contents"),
+        ];
+        let rest: Vec<Element> = match ATTRIBUTES[*attribute.read()] {
+            Attribute::Kind => vec![
+                text(tr!("criteria-is")),
+                popup(
+                    tr!("criteria-kind"),
+                    operator,
+                    vec![
+                        tr!("criteria-kind-any"),
+                        tr!("criteria-kind-application"),
+                        tr!("criteria-kind-archive"),
+                        tr!("criteria-kind-document"),
+                        tr!("criteria-kind-folder"),
+                        tr!("criteria-kind-image"),
+                        tr!("criteria-kind-movie"),
+                        tr!("criteria-kind-music"),
+                        tr!("criteria-kind-pdf"),
+                        tr!("criteria-kind-presentation"),
+                        tr!("criteria-kind-text"),
+                    ],
+                ),
+            ],
+            Attribute::Modified | Attribute::Created => {
+                let operators = popup(
+                    tr!("criteria-is"),
+                    operator,
+                    vec![
+                        tr!("criteria-within-last"),
+                        tr!("criteria-exactly"),
+                        tr!("criteria-before"),
+                        tr!("criteria-after"),
+                        tr!("criteria-today"),
+                        tr!("criteria-yesterday"),
+                        tr!("criteria-this-week"),
+                        tr!("criteria-this-month"),
+                        tr!("criteria-this-year"),
+                    ],
+                );
+                let mut parts = vec![text(tr!("criteria-is")), operators];
+                match DATE_OPERATORS[*operator.read()] {
+                    DateOperator::WithinLast => parts.extend([
+                        field(44.0, ""),
+                        popup(
+                            tr!("criteria-days"),
+                            unit,
+                            vec![
+                                tr!("criteria-days"),
+                                tr!("criteria-weeks"),
+                                tr!("criteria-months"),
+                                tr!("criteria-years"),
+                            ],
+                        ),
+                    ]),
+                    DateOperator::Exactly | DateOperator::Before | DateOperator::After => {
+                        parts.push(field(96.0, tr!("criteria-date-format")))
+                    }
+                    _ => {}
+                }
+                parts
+            }
+            Attribute::Name | Attribute::Contents => {
+                vec![text(tr!("criteria-contains")), field(180.0, "")]
+            }
+        };
+        HStack::new()
+            .spacing(SPACE_2)
+            .padding(Gaps::new(0.0, SPACE_4, 0.0, SPACE_4))
+            .width(Size::fill())
+            .height(Size::px(32.0))
+            .cross_align(Alignment::Center)
+            .child(popup(tr!("criteria-kind"), attribute, attributes))
+            .children(rest)
+            .child(rect().width(Size::flex(1.0)))
+            .child(
+                symbol_button(tr!("criteria-remove"), Symbol::Minus).on_press(move |_| {
+                    let mut rows = rows;
+                    rows.write().retain(|row| row.id != id);
+                }),
+            )
+            .child(
+                symbol_button(tr!("criteria-add"), Symbol::Plus)
+                    .on_press(move |_| add_criterion(rows, Some(id))),
+            )
+    }
 }
 
 // Finder's title path menu (macOS 27.2): the folder, checked, then each folder holding it up to the disk, with icons.

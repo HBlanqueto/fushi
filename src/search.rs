@@ -146,6 +146,30 @@ fn date(field: DateField, value: &str, today: i64) -> Option<Criterion> {
     Some(Criterion::Date(field, comparison, day))
 }
 
+/// Days since 1970-01-01 as `YYYY-MM-DD`.
+pub fn iso_date(day: i64) -> String {
+    let (year, month, day) = civil(day);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+// Days since 1970-01-01 as year, month and day (Howard Hinnant's civil_from_days).
+fn civil(day: i64) -> (i64, i64, i64) {
+    let shifted = day + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    (year_of_era + era * 400 + i64::from(month <= 2), month, day)
+}
+
 // `YYYY-MM-DD` as days since 1970-01-01 (Howard Hinnant's days_from_civil).
 fn civil_day(text: &str) -> Option<i64> {
     let mut parts = text.splitn(3, '-').map(str::parse::<i64>);
@@ -163,6 +187,145 @@ fn civil_day(text: &str) -> Option<i64> {
     let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     Some(era * 146_097 + day_of_era - 719_468)
+}
+
+/// A criteria row under the scope bar, as Finder's: its attribute, the operator chosen in its pop-up (a kind for
+/// Kind) and its value (`SlicesStrings.strings`, docs/finder-behavior/search.md).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    /// Tells rows apart while they are added and removed.
+    pub id: u64,
+    pub attribute: Attribute,
+    pub operator: usize,
+    pub value: String,
+    pub unit: usize,
+}
+
+/// The attributes of the first pop-up, in Finder's order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Attribute {
+    Kind,
+    Modified,
+    Created,
+    Name,
+    Contents,
+}
+
+pub const ATTRIBUTES: [Attribute; 5] = [
+    Attribute::Kind,
+    Attribute::Modified,
+    Attribute::Created,
+    Attribute::Name,
+    Attribute::Contents,
+];
+
+/// Kind's second pop-up: «cualquiera», then the kinds.
+pub const ROW_KINDS: [Option<Kind>; 11] = [
+    None,
+    Some(Kind::Application),
+    Some(Kind::Archive),
+    Some(Kind::Document),
+    Some(Kind::Folder),
+    Some(Kind::Image),
+    Some(Kind::Movie),
+    Some(Kind::Music),
+    Some(Kind::Pdf),
+    Some(Kind::Presentation),
+    Some(Kind::Text),
+];
+
+/// A date's operator pop-up, in Finder's order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DateOperator {
+    WithinLast,
+    Exactly,
+    Before,
+    After,
+    Today,
+    Yesterday,
+    ThisWeek,
+    ThisMonth,
+    ThisYear,
+}
+
+pub const DATE_OPERATORS: [DateOperator; 9] = [
+    DateOperator::WithinLast,
+    DateOperator::Exactly,
+    DateOperator::Before,
+    DateOperator::After,
+    DateOperator::Today,
+    DateOperator::Yesterday,
+    DateOperator::ThisWeek,
+    DateOperator::ThisMonth,
+    DateOperator::ThisYear,
+];
+
+/// «en los últimos N» days, weeks, months or years, as days.
+pub const UNIT_DAYS: [i64; 4] = [1, 7, 30, 365];
+
+impl Row {
+    pub fn new(id: u64) -> Self {
+        Row {
+            id,
+            attribute: Attribute::Kind,
+            operator: 0,
+            value: String::new(),
+            unit: 0,
+        }
+    }
+
+    /// The row as the keyword `parse` reads; None while it narrows nothing (Kind «cualquiera», an empty value).
+    pub fn keyword(&self, today: i64) -> Option<String> {
+        let quoted = |value: &str| format!("\"{}\"", value.replace('"', ""));
+        let value = self.value.trim();
+        match self.attribute {
+            Attribute::Kind => ROW_KINDS
+                .get(self.operator)
+                .copied()
+                .flatten()
+                .map(|kind| format!("kind:{}", kind_keyword(kind))),
+            Attribute::Name => (!value.is_empty()).then(|| format!("name:{}", quoted(value))),
+            Attribute::Contents => (!value.is_empty()).then(|| quoted(value)),
+            Attribute::Modified => date_keyword("modified", self, today),
+            Attribute::Created => date_keyword("created", self, today),
+        }
+    }
+}
+
+fn kind_keyword(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Application => "application",
+        Kind::Archive => "archive",
+        Kind::Document => "document",
+        Kind::Folder => "folder",
+        Kind::Image => "image",
+        Kind::Movie => "movie",
+        Kind::Music => "music",
+        Kind::Pdf => "pdf",
+        Kind::Presentation => "presentation",
+        Kind::Text => "text",
+    }
+}
+
+fn date_keyword(key: &str, row: &Row, today: i64) -> Option<String> {
+    let (year, _, day) = civil(today);
+    let value = row.value.trim();
+    let since = |first: i64| Some(format!("{key}:>={}", iso_date(first)));
+    match DATE_OPERATORS.get(row.operator)? {
+        DateOperator::WithinLast => {
+            let count: i64 = value.parse().ok().filter(|count| *count > 0)?;
+            since(today - count * UNIT_DAYS.get(row.unit)?)
+        }
+        DateOperator::Exactly => civil_day(value).map(|_| format!("{key}:{value}")),
+        DateOperator::Before => civil_day(value).map(|_| format!("{key}:<{value}")),
+        DateOperator::After => civil_day(value).map(|_| format!("{key}:>{value}")),
+        DateOperator::Today => Some(format!("{key}:today")),
+        DateOperator::Yesterday => Some(format!("{key}:yesterday")),
+        // 1970-01-01 was a Thursday: a week starts on Monday, as the ISO calendar's.
+        DateOperator::ThisWeek => since(today - (today + 3).rem_euclid(7)),
+        DateOperator::ThisMonth => since(today - (day - 1)),
+        DateOperator::ThisYear => since(civil_day(&format!("{year}-01-01"))?),
+    }
 }
 
 #[cfg(test)]
@@ -191,11 +354,68 @@ mod tests {
     }
 
     #[test]
+    fn criteria_rows_become_keywords_and_empty_ones_none() {
+        let today = civil_day("2026-11-30").unwrap();
+        let row = |attribute, operator, value: &str, unit| Row {
+            id: 0,
+            attribute,
+            operator,
+            value: value.into(),
+            unit,
+        };
+        assert_eq!(
+            row(Attribute::Kind, 8, "", 0).keyword(today).as_deref(),
+            Some("kind:pdf")
+        );
+        assert_eq!(row(Attribute::Kind, 0, "", 0).keyword(today), None);
+        assert_eq!(
+            row(Attribute::Name, 0, "old notes", 0)
+                .keyword(today)
+                .as_deref(),
+            Some("name:\"old notes\"")
+        );
+        assert_eq!(row(Attribute::Contents, 0, " ", 0).keyword(today), None);
+        assert_eq!(
+            row(Attribute::Modified, 0, "2", 1)
+                .keyword(today)
+                .as_deref(),
+            Some("modified:>=2026-11-16")
+        );
+        assert_eq!(
+            row(Attribute::Created, 2, "2026-01-05", 0)
+                .keyword(today)
+                .as_deref(),
+            Some("created:<2026-01-05")
+        );
+        assert_eq!(
+            row(Attribute::Modified, 6, "", 0).keyword(today).as_deref(),
+            Some("modified:>=2026-11-30")
+        );
+        assert_eq!(
+            row(Attribute::Modified, 7, "", 0).keyword(today).as_deref(),
+            Some("modified:>=2026-11-01")
+        );
+        assert_eq!(
+            row(Attribute::Modified, 8, "", 0).keyword(today).as_deref(),
+            Some("modified:>=2026-01-01")
+        );
+        let parsed = parse(
+            &row(Attribute::Name, 0, "old notes", 0)
+                .keyword(today)
+                .unwrap(),
+            today,
+        );
+        assert_eq!(parsed.criteria, [Criterion::Name("old notes".into())]);
+    }
+
+    #[test]
     fn days_count_from_1970_both_ways() {
         assert_eq!(civil_day("1970-01-01"), Some(0));
         assert_eq!(civil_day("2000-03-01"), Some(11_017));
         assert_eq!(civil_day("1969-12-31"), Some(-1));
         assert_eq!(civil_day("2026-13-01"), None);
+        assert_eq!(iso_date(-1), "1969-12-31");
+        assert_eq!(iso_date(civil_day("2026-02-28").unwrap() + 1), "2026-03-01");
         assert_eq!(
             day_of(UNIX_EPOCH + std::time::Duration::from_secs(86_400 * 3 + 5)),
             3
