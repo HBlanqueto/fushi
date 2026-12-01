@@ -14,7 +14,7 @@ use crate::folder::Item;
 use crate::localize::tr;
 use crate::location::Location;
 use crate::menus::*;
-use crate::views::ViewMode;
+use crate::views::{GroupBy, ViewMode};
 
 // Finder's view pop-up capsule, glass included (docs/finder-window.md, toolbar item 2).
 const VIEW_POPUP_WIDTH: f32 = 47.0;
@@ -59,7 +59,7 @@ pub fn toolbar(
     on_action: Callback<String, ()>,
     shown: bool,
     search: State<String>,
-    grouped: bool,
+    grouping: Option<GroupBy>,
     search_presented: State<bool>,
     (tokens, suggestions, choose): (
         State<Vec<String>>,
@@ -160,12 +160,12 @@ pub fn toolbar(
                         ),
                         ..style
                     })
-                    .child(group_menu(grouped, mode, on_action.clone())),
+                    .child(group_menu(grouping, mode, on_action.clone())),
             )
             .label(tr!("group"))
             .id("group")
             .menu_form(
-                vec![MenuItem::submenu(tr!("group-by"), group_items(grouped))],
+                vec![MenuItem::submenu(tr!("group-by"), group_items(grouping))],
                 on_action.clone(),
             ),
         )
@@ -221,7 +221,7 @@ pub fn toolbar(
                 MenuButton::system_image(
                     tr!("action"),
                     Symbol::Ellipsis,
-                    action_items(&chosen, mode, grouped),
+                    action_items(&chosen, mode, grouping.is_some()),
                 )
                 .on_activate(on_action.clone()),
             )
@@ -229,7 +229,7 @@ pub fn toolbar(
             .menu_form(
                 vec![MenuItem::submenu(
                     tr!("action"),
-                    action_items(&chosen, mode, grouped),
+                    action_items(&chosen, mode, grouping.is_some()),
                 )],
                 on_action.clone(),
             ),
@@ -429,30 +429,38 @@ fn view_menu(mode: ViewMode, on_action: Callback<String, ()>) -> MenuButton {
 // Finder's Group menu (docs/finder-window.md, "Group menu"); Fushi does not group yet, so None stays checked.
 pub const GROUP_NONE: &str = "group-none";
 pub const GROUP_KIND: &str = "group-kind";
+pub const GROUP_TAGS: &str = "group-tags";
 
-fn group_items(grouped: bool) -> Vec<MenuItem> {
+fn group_items(grouping: Option<GroupBy>) -> Vec<MenuItem> {
     let by = |id: &str, label: &'static str| MenuItem::action(id, label).with_enabled(false);
     vec![
-        MenuItem::action(GROUP_NONE, tr!("none")).with_check(CheckState::Checkbox(!grouped)),
+        MenuItem::action(GROUP_NONE, tr!("none"))
+            .with_check(CheckState::Checkbox(grouping.is_none())),
         MenuItem::Separator,
         by("group-name", tr!("name")),
-        MenuItem::action(GROUP_KIND, tr!("kind")).with_check(CheckState::Checkbox(grouped)),
+        MenuItem::action(GROUP_KIND, tr!("kind"))
+            .with_check(CheckState::Checkbox(grouping == Some(GroupBy::Kind))),
         by("group-application", tr!("application")),
         by("group-last-opened", tr!("date-last-opened")),
         by("group-added", tr!("date-added")),
         by("group-modified", tr!("date-modified")),
         by("group-created", tr!("date-created")),
         by("group-size", tr!("size")),
-        by("group-tags", tr!("tags")),
+        MenuItem::action(GROUP_TAGS, tr!("tags"))
+            .with_check(CheckState::Checkbox(grouping == Some(GroupBy::Tags))),
     ]
 }
 
 // Holding Option turns Finder's Group menu into Sort By (TL_HELP_ARNG).
-fn group_menu(grouped: bool, mode: ViewMode, on_action: Callback<String, ()>) -> MenuButton {
+fn group_menu(
+    grouping: Option<GroupBy>,
+    mode: ViewMode,
+    on_action: Callback<String, ()>,
+) -> MenuButton {
     MenuButton::system_image(
         tr!("group"),
         Symbol::SquareGrid3x1BelowLineGrid1x2,
-        group_items(grouped),
+        group_items(grouping),
     )
     .menu_indicator(Visibility::Visible)
     .alternate_items(bare(sort_items(mode == ViewMode::Icons)))

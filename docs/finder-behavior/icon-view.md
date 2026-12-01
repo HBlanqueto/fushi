@@ -273,6 +273,18 @@ Group By «Clase» (Kind), 104 pt icons ([icon-view-groups-collapsed.png](../ref
 - The button works only while the window is key: pressed in an inactive window it reports success and does nothing, and AX marks it disabled.
 - Groups that fit show no button.
 
+### Tags as the sort or the groups
+
+Measured 2026-12-01 in the lab window (window id 7780) on eight new scratch files, a.txt to h.txt, tagged through their `com.apple.metadata:_kMDItemUserTags` with names from the owner's tag list: a «Rojo\n6», b «Azul\n4», c «Verde\n2», d «Amarillo\n5», f «Azul\n4», «Rojo\n6», g «Rojo\n6», «Azul\n4», e and h none. Sort By and Group By were switched through the toolbar's Action and Group menus (`AXPress`, Finder kept in the background), read, and put back to «Ninguno»; both menus read «Ninguno» again afterwards. Source of the groups: [icon-view-tag-groups.png](../reference/finder-behavior/icon-view-tag-groups.png).
+
+| Fact | Value |
+|---|---|
+| Sort By ▸ Etiquetas | d, b, f, a, g, c, e, h: by the first tag's name, alphabetically (Amarillo, Azul, Rojo, Verde: not the sidebar's order, not the colour numbers), then the rest of the tags; untagged items last, by name. |
+| Group By ▸ Etiquetas | One group per tag, alphabetically, and «Sin etiquetas» (No Tags, `GV12`) last. |
+| An item with two tags | In both groups: f and g sit under Azul and under Rojo. |
+| Group header | The tag's 14 pt dot, then its name; «Sin etiquetas» has an empty circle. |
+| Inside a group | «Ordenar grupos por» (Sort Groups By, in the Action menu while groups are on) ▸ «Nombre» ✓ by default: b, f, g under Azul. |
+
 ## Keyboard
 
 Keys could not be posted. Every row below comes from a menu shortcut, a nib item or an Apple page, and is **(not measured)** as a live behavior.

@@ -166,7 +166,7 @@ impl Component for FinderWindow {
         let content_size = use_state(|| (0.0f32, 0.0f32));
         // What the preview pane covers of that width, where the views lay out under it.
         let covered = use_state(|| 0.0f32);
-        let grouped = use_state(|| false);
+        let grouping = use_state(|| None::<views::GroupBy>);
         let snaps_to_grid = use_state(|| false);
         // View ▸ Show View Options: the folder's options for each view.
         let view_settings = use_state(view_options::Options::default);
@@ -379,8 +379,10 @@ impl Component for FinderWindow {
         let items = use_memo(move || {
             let mut items = listing.read().clone();
             views::sort_by_folder_sizes(&mut items, *listed_order.read(), &folder_sizes.read());
-            if *grouped.read() {
-                items.sort_by_key(views::kind_group);
+            match *grouping.read() {
+                Some(views::GroupBy::Kind) => items.sort_by_key(views::kind_group),
+                Some(views::GroupBy::Tags) => items.sort_by_key(views::tag_group),
+                None => {}
             }
             views::disclose(
                 items,
@@ -566,13 +568,13 @@ impl Component for FinderWindow {
             let view = views::stored_view(&folder_views.peek(), &folder)
                 .unwrap_or(preferences.default_view(pane));
             let (mut mode, mut sort_order) = (mode, sort_order);
-            let (mut icon_size, mut grouped) = (icon_size, grouped);
+            let (mut icon_size, mut grouping) = (icon_size, grouping);
             mode.set_if_modified(view.mode);
             sort_order.set_if_modified(view.sort_order());
             let mut arrangement = arrangement;
             arrangement.set_if_modified(view.arrangement());
             icon_size.set_if_modified(view.icon_size);
-            grouped.set_if_modified(view.grouped);
+            grouping.set_if_modified(view.grouping());
             let mut snaps_to_grid = snaps_to_grid;
             snaps_to_grid.set_if_modified(view.snaps_to_grid);
             let mut view_settings = view_settings;
@@ -583,9 +585,10 @@ impl Component for FinderWindow {
                 *mode.read(),
                 (*sort_order.read(), *arrangement.read()),
                 *icon_size.read(),
-                *grouped.read(),
+                grouping.read().is_some(),
                 *snaps_to_grid.read(),
             );
+            view.group_by_tags = *grouping.read() == Some(views::GroupBy::Tags);
             view.options = *view_settings.read();
             view
         };
@@ -634,13 +637,13 @@ impl Component for FinderWindow {
                 }
             };
             let (mut mode, mut sort_order, mut arrangement) = (mode, sort_order, arrangement);
-            let (mut icon_size, mut grouped, mut snaps_to_grid) =
-                (icon_size, grouped, snaps_to_grid);
+            let (mut icon_size, mut grouping, mut snaps_to_grid) =
+                (icon_size, grouping, snaps_to_grid);
             mode.set_if_modified(view.mode);
             sort_order.set_if_modified(view.sort_order());
             arrangement.set_if_modified(view.arrangement());
             icon_size.set_if_modified(view.icon_size);
-            grouped.set_if_modified(view.grouped);
+            grouping.set_if_modified(view.grouping());
             snaps_to_grid.set_if_modified(view.snaps_to_grid);
             let mut view_settings = view_settings;
             view_settings.set_if_modified(view.options);
@@ -1214,15 +1217,17 @@ impl Component for FinderWindow {
                 _ if id == AS_GALLERY.id => mode.set(ViewMode::Gallery),
                 _ if id == USE_GROUPS.id
                     || id == toolbar::GROUP_KIND
+                    || id == toolbar::GROUP_TAGS
                     || id == toolbar::GROUP_NONE =>
                 {
-                    let mut grouped = grouped;
-                    let on = match id {
-                        _ if id == toolbar::GROUP_KIND => true,
-                        _ if id == toolbar::GROUP_NONE => false,
-                        _ => !*grouped.peek(),
+                    let mut grouping = grouping;
+                    let by = match id {
+                        _ if id == toolbar::GROUP_KIND => Some(views::GroupBy::Kind),
+                        _ if id == toolbar::GROUP_TAGS => Some(views::GroupBy::Tags),
+                        _ if id == toolbar::GROUP_NONE => None,
+                        _ => grouping.peek().xor(Some(views::GroupBy::Kind)),
                     };
-                    grouped.set(on);
+                    grouping.set(by);
                 }
                 _ if id == SORT_BY_NONE.id || id == SNAP_TO_GRID.id => {
                     let (mut arrangement, mut snaps_to_grid) = (arrangement, snaps_to_grid);
@@ -1993,14 +1998,14 @@ impl Component for FinderWindow {
         use_menu_checked(AS_COLUMNS.id, *mode.read() == ViewMode::Columns);
         use_menu_enabled(AS_GALLERY.id, true);
         use_menu_enabled(USE_GROUPS.id, true);
-        use_menu_checked(USE_GROUPS.id, *grouped.read());
+        use_menu_checked(USE_GROUPS.id, grouping.read().is_some());
         use_menu_checked(AS_GALLERY.id, *mode.read() == ViewMode::Gallery);
         let icons = *mode.read() == ViewMode::Icons;
         let shown_sort = match icons {
             true => *arrangement.read(),
             false => *sort_order.read(),
         };
-        let free = icons && shown_sort.is_none() && !*grouped.read();
+        let free = icons && shown_sort.is_none() && grouping.read().is_none();
         use_submenu_items(SORT_BY, sort_items(icons));
         use_menu_checked(SORT_BY_NONE.id, free && !*snaps_to_grid.read());
         use_menu_checked(SNAP_TO_GRID.id, free && *snaps_to_grid.read());
@@ -2144,7 +2149,7 @@ impl Component for FinderWindow {
         // Sort By None in icon view is Finder's free arrangement; groups and search results stay arranged.
         let free_arrangement = (*mode.read() == ViewMode::Icons
             && arrangement.read().is_none()
-            && !*grouped.read()
+            && grouping.read().is_none()
             && !searching)
             .then(|| {
                 let folder = location.clone();
@@ -2186,7 +2191,7 @@ impl Component for FinderWindow {
             (browser_path, column_rows, &column_chain.read()),
             *show_hidden.read(),
             (&current, expanded, *content_size.read()),
-            *grouped.read(),
+            *grouping.read(),
             open_with_menu,
             Callback::new(move |(sources, folder)| files.drop_into(sources, folder)),
             free_arrangement,
@@ -2328,7 +2333,7 @@ impl Component for FinderWindow {
                         (other_column_path, other_column_rows, &[]),
                         *show_hidden.read(),
                         (&path, other_expanded, (0.0, 0.0)),
-                        view.grouped,
+                        view.grouping(),
                         Callback::new(|_: Vec<usize>| Vec::new()),
                         Callback::new(move |(sources, folder)| files.drop_into(sources, folder)),
                         None,
@@ -2526,7 +2531,7 @@ impl Component for FinderWindow {
                     on_action,
                     *toolbar_shown.read(),
                     search,
-                    *grouped.read(),
+                    *grouping.read(),
                     search_presented,
                     (
                         tokens,

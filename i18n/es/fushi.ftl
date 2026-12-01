@@ -577,6 +577,7 @@ kind-png = PNG
 group-folders = Carpetas
 group-applications = Aplicaciones
 group-documents = Documentos
+group-no-tags = Sin etiquetas
 group-images = Imágenes
 group-movies = Videos
 group-music = Música

@@ -144,7 +144,7 @@ pub fn content(
     columns: (State<Vec<usize>>, State<Vec<usize>>, &[ChainLevel]),
     show_hidden: bool,
     (current, expanded, content_size): (&Path, State<HashSet<PathBuf>>, (f32, f32)),
-    grouped: bool,
+    grouping: Option<GroupBy>,
     open_with_menu: Callback<Vec<usize>, Vec<MenuItem>>,
     drop_into: Callback<(Vec<PathBuf>, PathBuf), ()>,
     free: Option<Arrangement>,
@@ -154,6 +154,7 @@ pub fn content(
     list_columns: ListColumns,
     folder_sizes: &HashMap<PathBuf, u64>,
 ) -> Element {
+    let grouped = grouping.is_some();
     let menu = {
         let (listed, view) = (items.to_vec(), (mode, grouped, free.is_some()));
         Rc::new(move |targets: Vec<usize>| {
@@ -168,7 +169,7 @@ pub fn content(
     match mode {
         ViewMode::Icons => {
             let menu = menu.clone();
-            let view = icon_view(items, selection, open, icon_size, grouped, options)
+            let view = icon_view(items, selection, open, icon_size, grouping, options)
                 .on_selection_frame(selection_frame)
                 .context_menu(move |targets| menu(targets), on_action)
                 .rename_action(on_start_rename)
@@ -673,6 +674,23 @@ pub fn kind_group(item: &Item) -> usize {
     }
 }
 
+/// Group By ▸ Tags' order: by the first tag's name, untagged items last.
+pub fn tag_group(item: &Item) -> (bool, String) {
+    let first = item.tags.first().map(|tag| tag.to_lowercase());
+    (first.is_none(), first.unwrap_or_default())
+}
+
+// shortcut: an item with several tags shows in its first tag's group only, and the header has no tag dot; Finder shows
+// the item in each of its tags' groups, behind the tag's dot. Upgrade when icon view maps tiles to items.
+fn group_title(by: GroupBy, item: &Item) -> String {
+    match by {
+        GroupBy::Kind => kind_group_title(kind_group(item)),
+        GroupBy::Tags => {
+            (item.tags.first().cloned()).unwrap_or_else(|| tr!("group-no-tags").to_string())
+        }
+    }
+}
+
 fn kind_group_title(group: usize) -> String {
     match group {
         0 => tr!("group-folders"),
@@ -692,7 +710,7 @@ pub fn descending_first(column: usize) -> bool {
 
 /// View ▸ Sort By's items with a list view column, and the order each asks for: names and kinds
 /// A to Z, the newest and the largest first.
-pub const SORT_MENU: [(Action, SortOrder); 4] = [
+pub const SORT_MENU: [(Action, SortOrder); 5] = [
     (
         SORT_BY_NAME,
         SortOrder {
@@ -719,6 +737,13 @@ pub const SORT_MENU: [(Action, SortOrder); 4] = [
         SortOrder {
             column: SIZE,
             ascending: false,
+        },
+    ),
+    (
+        SORT_BY_TAGS,
+        SortOrder {
+            column: TAGS,
+            ascending: true,
         },
     ),
 ];
@@ -754,7 +779,15 @@ pub fn sort(items: &mut [Item], order: Option<SortOrder>) {
                 items.iter().map(|item| column_date(item, column)).collect();
             sort_by_keys(items, &dates, ordered);
         }
-        VERSION | COMMENTS | TAGS => {
+        // Finder sorts by the first tag's name, then the rest, and puts untagged items last.
+        TAGS => {
+            let keys: Vec<(bool, String)> = items
+                .iter()
+                .map(|item| (item.tags.is_empty(), column_text(item, TAGS).to_lowercase()))
+                .collect();
+            sort_by_keys(items, &keys, ordered);
+        }
+        VERSION | COMMENTS => {
             let texts: Vec<String> = items
                 .iter()
                 .map(|item| column_text(item, column).to_lowercase())
@@ -866,6 +899,13 @@ fn item_image(item: &Item, size: f32) -> Image {
     .size(size)
 }
 
+/// Finder's Group By, for the keys icon view groups by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupBy {
+    Kind,
+    Tags,
+}
+
 /// What Fushi keeps of a folder's view, so the folder opens as it was left: Finder keeps it in the
 /// folder's `.DS_Store`, Nautilus in GVfs metadata (`metadata::nautilus-*`, nautilus-metadata.h);
 /// Fushi, without GIO, in its own storage.
@@ -878,6 +918,9 @@ pub struct FolderView {
     arrangement: Option<(usize, bool)>,
     pub icon_size: f32,
     pub grouped: bool,
+    /// Group By ▸ Tags rather than Kind, while `grouped`.
+    #[serde(default)]
+    pub group_by_tags: bool,
     /// Sort By ▸ Snap to Grid, which only a free arrangement (Sort By None) uses.
     #[serde(default)]
     pub snaps_to_grid: bool,
@@ -923,10 +966,18 @@ impl FolderView {
             arrangement: stored(sorts.1),
             icon_size,
             grouped,
+            group_by_tags: false,
             snaps_to_grid,
             options: Options::default(),
             columns: COLUMN_ORDER,
         }
+    }
+
+    pub fn grouping(&self) -> Option<GroupBy> {
+        self.grouped.then_some(match self.group_by_tags {
+            true => GroupBy::Tags,
+            false => GroupBy::Kind,
+        })
     }
 
     pub fn sort_order(&self) -> Option<SortOrder> {
@@ -1393,7 +1444,7 @@ fn icon_view(
     selection: State<Vec<usize>>,
     open: impl Fn(Vec<usize>) + 'static,
     icon_size: f32,
-    grouped: bool,
+    grouping: Option<GroupBy>,
     options: Options,
 ) -> CollectionView {
     let (tile_width, tile_height) = grid_pitch(icon_size, options);
@@ -1422,10 +1473,10 @@ fn icon_view(
                 ..style
             }),
             |view, item| {
-                let view = match kind_group(item) {
-                    of_item if grouped && group != Some(of_item) => {
-                        group = Some(of_item);
-                        view.section(kind_group_title(of_item))
+                let view = match grouping.map(|by| group_title(by, item)) {
+                    Some(title) if group.as_ref() != Some(&title) => {
+                        group = Some(title.clone());
+                        view.section(title)
                     }
                     _ => view,
                 };
@@ -2842,6 +2893,39 @@ mod tests {
         assert!(
             !folder.iter().any(shortcut),
             "context menus show no shortcuts"
+        );
+    }
+
+    #[test]
+    fn tags_sort_and_group_by_the_first_tag_with_untagged_items_last() {
+        let tagged = |name: &str, tags: &[&str]| Item {
+            tags: tags.iter().map(|tag| tag.to_string()).collect(),
+            ..item(name, false, 1, 1)
+        };
+        // Finder's order for these tags and files, measured on macOS 27.2 (preview-pane.md's lab, icon-view.md).
+        let listed = vec![
+            tagged("a.txt", &["Rojo"]),
+            tagged("b.txt", &["Azul"]),
+            tagged("c.txt", &["Verde"]),
+            tagged("d.txt", &["Amarillo"]),
+            tagged("e.txt", &[]),
+            tagged("f.txt", &["Azul", "Rojo"]),
+            tagged("g.txt", &["Rojo", "Azul"]),
+            tagged("h.txt", &[]),
+        ];
+        let finders = [
+            "d.txt", "b.txt", "f.txt", "a.txt", "g.txt", "c.txt", "e.txt", "h.txt",
+        ];
+        let mut sorted = listed.clone();
+        sort(&mut sorted, sort_for(SORT_BY_TAGS.id));
+        assert_eq!(names(&sorted), finders);
+        let mut grouped = listed;
+        grouped.sort_by_key(tag_group);
+        assert_eq!(names(&grouped), finders);
+        assert_eq!(group_title(GroupBy::Tags, &grouped[0]), "Amarillo");
+        assert_eq!(
+            group_title(GroupBy::Tags, &grouped[7]),
+            tr!("group-no-tags").to_string()
         );
     }
 

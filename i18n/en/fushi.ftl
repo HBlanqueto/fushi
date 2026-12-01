@@ -582,6 +582,7 @@ kind-png = PNG
 group-folders = Folders
 group-applications = Applications
 group-documents = Documents
+group-no-tags = No Tags
 group-images = Images
 group-movies = Movies
 group-music = Music
