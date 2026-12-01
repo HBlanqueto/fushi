@@ -608,6 +608,7 @@ impl Component for FinderWindow {
             }),
             renaming: use_state(|| None),
             rename_text: use_state(String::new),
+            fixing: use_state(|| None),
             prompt: use_state(|| Prompt::Notice(String::new(), String::new())),
             alert_shown: use_state(|| false),
             queued: use_state(Vec::new),
@@ -835,6 +836,23 @@ impl Component for FinderWindow {
         use_side_effect(move || {
             if let Some(path) = choosing_app.read().clone() {
                 spawn(platform::open_with_other(path, chooser.clone()));
+            }
+        });
+        // Fix Alias…: an alert button has no window to present the open panel from, so an effect does it.
+        let fixer = bk::platform::WindowControls::get();
+        use_side_effect(move || {
+            if let Some(alias) = files.fixing.read().clone() {
+                let window = fixer.clone();
+                spawn(async move {
+                    let title = tr!("fix-alias-choose", name = platform::display_name(&alias));
+                    let chosen = bk::file_dialog::FileDialog::open()
+                        .title(title)
+                        .present(&window)
+                        .await;
+                    if let Some(target) = chosen.into_iter().next() {
+                        let _ = ops::relink(&alias, &target);
+                    }
+                });
             }
         });
         let open_window = use_open_window();
@@ -2425,6 +2443,8 @@ enum Prompt {
     EmptyTrash(PathBuf),
     Notice(String, String),
     DeleteImmediately(Vec<PathBuf>),
+    /// Show Original on a link whose original is gone (Finder's N6): Delete Alias or Fix Alias….
+    BrokenAlias(PathBuf),
     /// A volume in use, which Force Eject unmounts anyway (Finder's NE31); `bool` is Eject Only.
     EjectBusy(platform::Volume, bool),
     /// A volume on a disk with this many volumes: Eject only it, or Eject All (Finder's N202, N203).
@@ -2835,6 +2855,8 @@ struct Files {
     reveal: State<Option<Reveal>>,
     renaming: State<Option<PathBuf>>,
     rename_text: State<String>,
+    /// A broken link whose new original Fix Alias… is choosing.
+    fixing: State<Option<PathBuf>>,
     prompt: State<Prompt>,
     alert_shown: State<bool>,
     queued: State<Vec<Prompt>>,
@@ -2973,6 +2995,23 @@ impl Files {
             Prompt::Notice(title, message) => warning(title, message)
                 .confirm(tr!("ok"), |_| {})
                 .single_button(),
+            // shortcut: Finder's button order for N6 was not seen on screen.
+            Prompt::BrokenAlias(alias) => {
+                let fixed = alias.clone();
+                warning(
+                    tr!("original-missing", name = platform::display_name(&alias)),
+                    "",
+                )
+                .confirm(tr!("ok"), |_| {})
+                .add_button(tr!("delete-alias"), move |_| {
+                    self.trash_items(vec![alias.clone()])
+                })
+                .add_button(tr!("fix-alias"), move |_| {
+                    let mut fixing = self.fixing;
+                    fixing.set(Some(fixed.clone()));
+                })
+                .single_button()
+            }
             Prompt::ExtensionChange {
                 from,
                 name,
@@ -3322,10 +3361,7 @@ impl Files {
             let folder = original.parent()?.to_path_buf();
             Some((original, folder))
         }) else {
-            return self.notice(
-                tr!("original-missing", name = platform::display_name(&alias)),
-                "",
-            );
+            return self.alert(Prompt::BrokenAlias(alias));
         };
         self.select_in(folder, vec![original]);
     }

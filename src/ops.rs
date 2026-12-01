@@ -317,6 +317,16 @@ pub fn remove_item(path: &Path) -> io::Result<()> {
 }
 
 /// Moves `from` to the new path `to`; across devices it copies, then deletes `from` once the whole copy succeeded.
+/// Points the symbolic link `link` at `target`, replacing it in one rename so the link never goes missing.
+pub fn relink(link: &Path, target: &Path) -> io::Result<()> {
+    let name = link.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let staged = link.with_file_name(format!(".{}.relink", name.to_string_lossy()));
+    std::os::unix::fs::symlink(target, &staged)?;
+    fs::rename(&staged, link).inspect_err(|_| {
+        let _ = fs::remove_file(&staged);
+    })
+}
+
 pub fn move_item(from: &Path, to: &Path) -> io::Result<()> {
     match rename_item(from, to) {
         Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
@@ -576,6 +586,19 @@ mod tests {
         redo.revert().unwrap();
         assert_eq!(crate::tags::tags(&file), after);
         fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn relink_points_a_broken_link_at_the_new_target() {
+        let dir = std::env::temp_dir().join(format!("fushi-relink-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("new"), "n").unwrap();
+        std::os::unix::fs::symlink(dir.join("gone"), dir.join("alias")).unwrap();
+        relink(&dir.join("alias"), &dir.join("new")).unwrap();
+        assert_eq!(fs::read_link(dir.join("alias")).unwrap(), dir.join("new"));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
