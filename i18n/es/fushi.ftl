@@ -53,6 +53,7 @@ edit-tags = Etiquetas…
 customize-folder = Personalizar carpeta…
 folder-group-people = Personas
 folder-group-animals = Animales y naturaleza
+folder-group-food = Alimentos y bebidas
 folder-group-activity = Actividad
 folder-group-travel = Viajes y lugares
 folder-group-objects = Objetos

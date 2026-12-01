@@ -11,35 +11,40 @@ use crate::tags::TagColor;
 /// What Customize Folder adds to a folder besides its color (folder-customization.md §6).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Adornment {
-    /// A folder of the icon theme with a figure pressed in: `folder-music`, `user-home`…
+    /// A folder of the icon theme with a figure pressed in, as Fushi chose before it offered symbols: `folder-music`.
     Figure(String),
+    /// A symbol of the platform's set pressed into the folder: an SF Symbol on macOS, a theme symbolic icon on Linux.
+    Symbol(String),
     Emoji(String),
 }
 
 impl Adornment {
-    /// The record's value: a theme icon name, else an emoji.
+    /// The record's value: a theme folder's name (`folder-…`, `user-…`), a symbol's name, else an emoji.
     pub fn parse(value: &[u8]) -> Option<Self> {
         let value = std::str::from_utf8(value).ok()?.trim();
-        let name = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+        let name = |byte: u8| byte.is_ascii_alphanumeric() || b"-._".contains(&byte);
+        let figure = value.starts_with("folder-") || value.starts_with("user-");
         match value {
             "" => None,
-            _ if value.bytes().all(name) => Some(Self::Figure(value.to_owned())),
-            _ => Some(Self::Emoji(value.to_owned())),
+            _ if !value.bytes().all(name) => Some(Self::Emoji(value.to_owned())),
+            _ if figure && !value.ends_with("-symbolic") => Some(Self::Figure(value.to_owned())),
+            _ => Some(Self::Symbol(value.to_owned())),
         }
     }
 
     pub fn value(&self) -> &str {
         match self {
-            Self::Figure(name) | Self::Emoji(name) => name,
+            Self::Figure(name) | Self::Symbol(name) | Self::Emoji(name) => name,
         }
     }
 }
 
-/// Finder's groups of folder symbols that the theme has figures for; it has none for Food and Drink.
+/// Finder's groups of folder symbols, in its order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Group {
     People,
     AnimalsAndNature,
+    FoodAndDrink,
     Activity,
     TravelAndPlaces,
     Objects,
@@ -47,10 +52,21 @@ pub enum Group {
 }
 
 impl Group {
+    const ALL: [(Group, &str); 7] = [
+        (Group::People, "people"),
+        (Group::AnimalsAndNature, "animals_and_nature"),
+        (Group::FoodAndDrink, "food_and_drink"),
+        (Group::Activity, "activity"),
+        (Group::TravelAndPlaces, "travel_and_places"),
+        (Group::Objects, "objects"),
+        (Group::Symbols, "symbols"),
+    ];
+
     pub fn title(self) -> String {
         match self {
             Group::People => tr!("folder-group-people"),
             Group::AnimalsAndNature => tr!("folder-group-animals"),
+            Group::FoodAndDrink => tr!("folder-group-food"),
             Group::Activity => tr!("folder-group-activity"),
             Group::TravelAndPlaces => tr!("folder-group-travel"),
             Group::Objects => tr!("folder-group-objects"),
@@ -60,48 +76,32 @@ impl Group {
     }
 }
 
-/// One folder per distinct figure of the Malaysia theme (`tools/color/build.py`, `FOLDERS`), in Finder's group order.
-pub const FIGURES: [(&str, Group); 39] = [
-    ("folder-publicshare", Group::People),
-    ("folder-cloud", Group::AnimalsAndNature),
-    ("folder-remote", Group::AnimalsAndNature),
-    ("folder-games", Group::Activity),
-    ("user-home", Group::TravelAndPlaces),
-    ("folder-notes", Group::Objects),
-    ("folder-trash", Group::Objects),
-    ("folder-bookmark", Group::Objects),
-    ("folder-locked", Group::Objects),
-    ("folder-unlocked", Group::Objects),
-    ("folder-podcast", Group::Objects),
-    ("folder-tar", Group::Objects),
-    ("folder-documents", Group::Objects),
-    ("folder-templates", Group::Objects),
-    ("folder-book", Group::Objects),
-    ("folder-pictures", Group::Objects),
-    ("folder-calculate", Group::Objects),
-    ("folder-videos", Group::Objects),
-    ("folder-mail", Group::Objects),
-    ("folder-root", Group::Objects),
-    ("folder-build", Group::Objects),
-    ("folder-paint", Group::Objects),
-    ("folder-extension", Group::Objects),
-    ("folder-print", Group::Objects),
-    ("folder-presentation", Group::Objects),
-    ("user-desktop", Group::Objects),
-    ("folder-temp", Group::Objects),
-    ("folder-music", Group::Symbols),
-    ("folder-important", Group::Symbols),
-    ("folder-git", Group::Symbols),
-    ("folder-chart", Group::Symbols),
-    ("folder-table", Group::Symbols),
-    ("folder-log", Group::Symbols),
-    ("folder-design", Group::Symbols),
-    ("folder-database", Group::Symbols),
-    ("folder-code", Group::Symbols),
-    ("folder-script", Group::Symbols),
-    ("folder-download", Group::Symbols),
-    ("folder-projects", Group::Symbols),
-];
+// Finder's symbols by group, for macOS's SF Symbols (`sf`) and the theme's symbolic icons (`theme`).
+const SYMBOLS: &str = include_str!("../data/folder-symbols.tsv");
+
+/// The symbols of `set` (`platform::FOLDER_SYMBOLS`) in Finder's groups and order.
+pub fn symbols(set: &str) -> Vec<(Group, Vec<&'static str>)> {
+    let listed: Vec<(&str, &str)> = SYMBOLS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            let group = fields.next()?;
+            (fields.next()? == set).then_some((group, fields.next()?))
+        })
+        .collect();
+    Group::ALL
+        .iter()
+        .map(|&(group, key)| {
+            let names = listed
+                .iter()
+                .filter(|(of, _)| *of == key)
+                .map(|(_, name)| *name);
+            (group, names.collect::<Vec<_>>())
+        })
+        .filter(|(_, names)| !names.is_empty())
+        .collect()
+}
 
 /// A folder's color (its last color tag) and adornment, when it has either.
 #[derive(Clone, Debug, PartialEq)]
@@ -158,6 +158,37 @@ fn composed(
 /// Where an emoji sits on a folder and its height, as fractions of the icon's edge (folder-customization.md §2).
 pub const EMOJI_CENTER: (f32, f32) = (0.5, 0.555);
 pub const EMOJI_SIZE: f32 = 0.32;
+/// Where a symbol sits on a folder and the box it is fitted in, as fractions of the icon's edge (§2: centred at 0.56
+/// down, about 0.46 × 0.39 of the edge).
+pub const SYMBOL_CENTER: (f32, f32) = (0.5, 0.56);
+pub const SYMBOL_BOX: (f32, f32) = (0.46, 0.39);
+
+/// The ink of a symbol pressed into the folder `tint` gives: Finder's face color at 85 % (measured: green 216 → 183),
+/// from the middle of the theme's face. None without the Malaysia theme.
+pub fn symbol_ink(tint: Option<Rgba>) -> Option<Rgba> {
+    let (_, palette) = MALAYSIA.as_ref()?;
+    // The face is the third and fourth replacement, after the two back colors.
+    let face: Vec<String> = match tint {
+        Some(tint) => palette
+            .replacements(tint)
+            .into_iter()
+            .skip(2)
+            .take(2)
+            .map(|(_, to)| to)
+            .collect(),
+        None => palette.light.front.to_vec(),
+    };
+    let [top, bottom] = [face.first()?, face.get(1)?].map(|hex| rgb(hex));
+    Some(top?.mix(bottom?, 0.5).darken(1.0 - SYMBOL_SHADE))
+}
+
+// Finder draws a folder's symbol in its face color at this share (folder-customization.md §2).
+const SYMBOL_SHADE: f32 = 0.85;
+
+fn rgb(hex: &str) -> Option<Rgba> {
+    let rgb = u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()?;
+    Some(Rgba::rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8))
+}
 
 #[cfg(test)]
 mod tests {
@@ -175,6 +206,22 @@ mod tests {
             Some(Adornment::Emoji("😍".into()))
         );
         assert_eq!(Adornment::parse(b" "), None);
+        assert_eq!(
+            Adornment::parse(b"music.note"),
+            Some(Adornment::Symbol("music.note".into()))
+        );
+        assert_eq!(
+            Adornment::parse(b"pencil"),
+            Some(Adornment::Symbol("pencil".into()))
+        );
+        assert_eq!(
+            Adornment::parse(b"user-trash-symbolic"),
+            Some(Adornment::Symbol("user-trash-symbolic".into()))
+        );
+        assert_eq!(
+            Adornment::parse(b"user-home"),
+            Some(Adornment::Figure("user-home".into()))
+        );
         let emoji = Adornment::Emoji("👩‍💻".into());
         assert_eq!(Adornment::parse(emoji.value().as_bytes()), Some(emoji));
     }
@@ -230,19 +277,32 @@ mod tests {
 
     // The theme's build writes each light color once per folder; a template change would leave folders untinted.
     #[test]
-    fn every_installed_figure_takes_each_replacement() {
+    fn the_installed_folder_takes_each_replacement() {
         let Some((theme, palette)) = MALAYSIA.as_ref() else {
             return;
         };
-        for (name, _) in FIGURES {
-            let svg =
-                fs::read_to_string(theme.join(format!("scalable/places/{name}.svg"))).unwrap();
-            let hits = palette
-                .replacements(Rgba::rgb8(255, 0, 0))
+        let svg = fs::read_to_string(theme.join("scalable/places/folder.svg")).unwrap();
+        let hits = palette
+            .replacements(Rgba::rgb8(255, 0, 0))
+            .iter()
+            .filter(|(from, _)| svg.contains(from.as_str()))
+            .count();
+        assert_eq!(hits, 6);
+    }
+
+    #[test]
+    fn each_set_lists_finders_groups_in_order() {
+        let sf = symbols("sf");
+        assert_eq!(sf.len(), 7);
+        assert_eq!(sf[0], (Group::People, sf[0].1.clone()));
+        assert_eq!(sf[0].1[0], "person.fill");
+        assert_eq!(sf.iter().map(|(_, names)| names.len()).sum::<usize>(), 527);
+        let theme = symbols("theme");
+        assert!(
+            theme
                 .iter()
-                .filter(|(from, _)| svg.contains(from.as_str()))
-                .count();
-            assert_eq!(hits, 6, "{name}");
-        }
+                .all(|(_, names)| names.iter().all(|name| name.ends_with("-symbolic")))
+        );
+        assert!(symbols("none").is_empty());
     }
 }

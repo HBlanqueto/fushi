@@ -336,6 +336,7 @@ Where it fails or falls short:
 |---|---|---|
 | Colour | Nothing new. Finder's colour is the last colour tag, kept in Fushi's tag store (`user.xdg.tags`). | colour only: the name `folder-<colour>` |
 | Figure | xattr `user.fushi.folder`, holding the theme name of the figure folder (`folder-music`) | figure only: the name `folder-<figure>`. Colour and figure: `folder-<colour>`, so they lose the figure. |
+| Symbol | the same xattr, holding the symbol's name on that platform (`dog.fill` on macOS, `avatar-default-symbolic` on Linux) | colour only |
 | Emoji | the same xattr, holding the emoji | nothing |
 | Custom image | a hidden PNG inside the folder, named in `.directory` `Icon=./…` and in GVfs `metadata::custom-icon`; a file gets GVfs only | the image |
 
@@ -343,7 +344,7 @@ Where it fails or falls short:
   - `.directory` `Icon=`, for Dolphin, which writes the same names itself;
   - GVfs `metadata::custom-icon-name`, for Nautilus (with dash fallback) and Nemo (exact name); Caja ignores it.
 - **What others can show.** A named theme icon is visible to other file managers. A free pair of colour and figure is not, unless the theme shipped every combination, which is what this design avoids.
-- **Theme names, not Apple's.** The record keeps the theme's name, which follows the theme's rule against copying Apple's table of names. Only the macOS body maps the offered figures to Finder's SF names, for the 51 pairs above.
+- **No art copied.** The grid's names are Fushi's data, `data/folder-symbols.tsv`: Finder's SF names by group, and the theme's symbolic names in the same groups. macOS draws an SF name at run time; Linux reads the theme's file.
 - **Reading order:**
   1. `user.fushi.folder` and the tags;
   2. otherwise `.directory` `Icon=`, GVfs `custom-icon-name` and `custom-icon` from other file managers. A `folder-<x>` name resolves through the theme.
@@ -353,7 +354,7 @@ Where it fails or falls short:
 
 1. It writes Finder's records: `com.apple.icon.folder#S` with the SF name, plus FinderInfo `0x0400`.
 2. `NSWorkspace` draws the folder with macOS's own art. This is the test platform only.
-3. A figure with no SF pair shows only the tint.
+3. A symbol is written by its SF name; a theme figure name has no SF pair and shows only the tint.
 
 ### What belongs in the theme, not in Fushi or BK
 
@@ -379,7 +380,7 @@ Where it fails or falls short:
 
 **Fushi:**
 
-- The popover from §1. Its grid offers the theme's figure folders, in Finder's group order.
+- The popover from §1. Its grid offers the platform's symbols, in Finder's groups.
 - The tag-row button that reads «Personalizar carpeta…» for one folder, in the context, File and Action menus.
 - The `AL15` alert.
 - The Settings switch `AppleDisableTagBasedIconTinting`, drawn disabled today.
@@ -393,8 +394,8 @@ Where it fails or falls short:
 **`platform` pair** (one name, two bodies). The JSON and the name maps are pure logic in a `cfg`-free module, with tests.
 
 ```rust
-pub enum Adornment { Figure(String), Emoji(String) }
-/// The folder's figure (a theme folder name) or emoji, if any.
+pub enum Adornment { Figure(String), Symbol(String), Emoji(String) }
+/// The folder's figure (a theme folder name), symbol or emoji, if any.
 pub fn folder_adornment(path: &Path) -> Option<Adornment>;
 /// `None` removes it.
 pub fn set_folder_adornment(path: &Path, adornment: Option<&Adornment>) -> std::io::Result<()>;
@@ -404,14 +405,14 @@ pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> std::io::Result<()>;
 
 | Function | macOS body | Linux body |
 |---|---|---|
-| `folder_adornment`, `set_folder_adornment` | Finder's `#S` JSON (theme name ↔ SF name) and FinderInfo `0x0400` | `user.fushi.folder` through `platform::set_attribute`, plus the interop name in `.directory` and GVfs |
+| `folder_adornment`, `set_folder_adornment` | Finder's `#S` JSON (`sym` or `emoji`) and FinderInfo `0x0400` | `user.fushi.folder` through `platform::set_attribute`, plus the interop name in `.directory` and GVfs |
 | `set_custom_icon` | `NSWorkspace setIcon:forFile:options:` | the hidden PNG, `.directory` and GVfs |
 
 **Omitted or disabled:**
 
 | Part | On Linux | Why |
 |---|---|---|
-| Finder symbols with no theme figure | left out of the grid until the theme adds them | No Apple art; the theme draws the figures. |
+| Finder symbols the theme lacks | left out of the grid; `symbolic/` offers 118 in Finder's groups (Food and Drink 5, People 9) | No Apple art; the theme draws the symbols. |
 | «Emojis» picker | the button leaves a focused field to type or paste an emoji into | Malaysia ships no picker Fushi can call without a new dependency; IBus types emoji in that field with its own shortcut. |
 | «Color de carpetas» | not Fushi's | The desktop's `appearance.icon_color` is the counterpart, owned by Malaysia's System Settings and portal. |
 | Image icon on a file | «Pegar» disabled when GVfs is missing | GVfs is its only Linux store; KDE has none. |
@@ -419,23 +420,25 @@ pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> std::io::Result<()>;
 
 ### What Fushi builds
 
-Code: `src/customize.rs` (the popover), `src/folder_style.rs` (records, figures, composition), `src/icons.rs` (resolution and cache), the `platform` pair above, and in BK `choices::IconPicker`, `symbol::overlay_text` and `ctdesign::FolderPalette`.
+Code: `src/customize.rs` (the popover), `src/folder_style.rs` (records, symbol list, composition), `data/folder-symbols.tsv` (the grid's names), `src/icons.rs` (resolution and cache), the `platform` pair above (`symbol_image`), and in BK `choices::IconPicker`, `symbol::overlay_text`, `symbol::overlay_image` and `ctdesign::FolderPalette`.
 
 1. **Menus.** For one folder that is not a package, «Personalizar carpeta…» takes the place of «Etiquetas…» under the dots, in the item's context menu and in the File menu.
-2. **Popover.** Finder's 346 × 696 frame and rows: the live preview, the name, the dots (applied ones first with a check, then a divider), «Borrar todas las etiquetas», the «+» menu (the tags with no color, «Editar etiquetas…» and «Editar todas las etiquetas…», which opens Settings ▸ Tags), the grid and «Borrar». The grid offers the theme's 39 distinct figures in Finder's group order (Food and Drink has none). A dot toggles its tag at once; a figure applies at once.
-3. **AL15.** A figure on a folder with its own image asks first; «Eliminar y personalizar» removes the image. BK's `Alert` stacks the two buttons, as `NSAlert` does when a title does not fit half the row.
-4. **Drawing.** `icons::icon` resolves the style for the four views, the path bar, the drag picture, Get Info and the popover. A color recolors the light file of the installed `Malaysia` theme; without a color, Linux looks the figure up by name in the current icon theme and macOS uses the theme's light file, as macOS's folders keep their color in both schemes, when the theme is under `$XDG_DATA_DIRS`, else Finder's records through `NSWorkspace`. An emoji is stamped at (0.5, 0.555), 0.32 of the edge.
-5. **Get Info.** A click selects the header icon. Edit ▸ Paste gives the item the pasteboard's image (on Linux, folders only), Copy copies the image, and Cut copies and removes it. A pasted image drops the folder's figure or emoji, without asking, as Finder does.
+2. **Popover.** Finder's 346 × 696 frame and rows: the live preview, the name, the dots (applied ones first with a check, then a divider), «Borrar todas las etiquetas», the «+» menu (the tags with no color, «Editar etiquetas…» and «Editar todas las etiquetas…», which opens Settings ▸ Tags), the grid and «Borrar». A hairline parts the dots from the grid. The grid holds the platform's symbols in Finder's seven groups: on macOS the SF names of Finder's grid, which macOS draws at run time (`NSImage(systemSymbolName:)`); on Linux the theme's symbolic icons. A name with no artwork is left out. Each symbol is drawn at Finder's 17 pt font in Finder's gray, the chosen one white on the accent circle. A dot toggles its tag at once; a symbol applies at once.
+3. **AL15.** A symbol on a folder with its own image asks first; «Eliminar y personalizar» removes the image. BK's `Alert` stacks the two buttons, as `NSAlert` does when a title does not fit half the row.
+4. **Drawing.** `icons::icon` resolves the style for the four views, the path bar, the drag picture, Get Info and the popover. A color recolors the light file of the installed `Malaysia` theme; without a color, Linux looks the figure up by name in the current icon theme and macOS uses the theme's light file, as macOS's folders keep their color in both schemes, when the theme is under `$XDG_DATA_DIRS`, else Finder's records through `NSWorkspace`. A symbol is pressed into the face at (0.5, 0.56), fitted in 0.46 × 0.39 of the edge, in the face colour at 85 % (§2), by BK's `symbol::overlay_image`. An emoji is stamped at (0.5, 0.555), 0.32 of the edge.
+5. **Get Info.** A click selects the header icon. Edit ▸ Paste gives the item the pasteboard's image (on Linux, folders only), Copy copies the image, and Cut copies and removes it. A pasted image drops the folder's symbol or emoji, without asking, as Finder does.
 6. **Settings.** «Tint folders based on tags» works; off, no tag tints a folder.
 
-Verified on macOS 27.2 with the theme at `af948bbfa` under `$XDG_DATA_DIRS`, in a lab instance, Dark and Light: the four views, the path bar, Get Info, the popover, AL15, Clear and remove tags. Linux was type-checked only.
+Verified on macOS 27.2 with the theme at `af948bbfa` under `$XDG_DATA_DIRS`, in a lab instance, Dark and Light: the four views, the path bar, Get Info, the preview, the popover, AL15, Clear and remove tags. Linux was type-checked only.
 
 **Differences left:**
 
 - The popover points at the last press in the window, near the item, not at its icon: BK's collection views do not report an item's frame yet.
 - The toolbar's Action menu has no tag row in Fushi yet, so it has no «Personalizar carpeta…».
 - «Emojis» shows a focused field in its place, with Finder's `face.smiling`, then the chosen emoji, on the button; on macOS it also opens the Character Viewer (`platform::show_character_picker`), not in a popover of its own as Finder's. Undo («Deshacer pegado») is not built. The «+» menu checks an applied tag, which Finder's was not measured for, and its «Editar etiquetas…» opens Fushi's Edit Tags, which did not open in the lab at 74f1f32.
-- A screen reader says a figure's theme name (`folder-music`), not a translated name.
+- A screen reader says a symbol's name (`music.note`, `avatar-default-symbolic`), not a translated name.
+- macOS 27.2 has no symbol named `figure.pregnant`, which Finder's People group draws, so Fushi's group has 40 of Finder's 41.
+- The folder face is the theme's colour, a little lighter than Finder's (green 93, 200, 118 against 55, 216, 98); the symbol keeps Finder's 85 % of it.
 - Records another app writes show the next time Fushi lists the folder: an item whose status-change time moved draws again (`icons::listed`). Linux lists again at once, as inotify reports attribute changes; macOS's kqueue watch does not, so there the icon changes on the next visit.
 - Fushi's sidebar draws symbols, as Finder's does; how Finder's sidebar shows a customized folder was not measured.
 - Malaysia's portal keeps its own copy of the palette arithmetic; it can call `ctdesign::FolderPalette`.

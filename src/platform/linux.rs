@@ -669,6 +669,17 @@ pub fn has_custom_icon(path: &Path) -> bool {
 /// Linux keeps a file's image only in GVfs, which KDE lacks: only folders take one.
 pub const FILE_ICONS: bool = false;
 
+/// Customize Folder's symbol set: the icon theme's symbolic icons.
+pub const FOLDER_SYMBOLS: &str = "theme";
+
+/// The size a symbolic icon is drawn at, one point of the font it stands in for.
+pub const SYMBOL_EM: u32 = 16;
+
+/// The icon theme's symbolic icon `name` as SVG bytes, for a template; None when the theme has none.
+pub fn symbol_image(name: &str) -> Option<Vec<u8>> {
+    fs::read(lock(&ICONS).find(vec![name.to_owned()], SYMBOL_EM)?).ok()
+}
+
 /// Malaysia ships no emoji picker Fushi can call, so «Emojis» leaves its field focused to type or paste into, where
 /// IBus types emoji with its own shortcut.
 pub fn show_character_picker() {}

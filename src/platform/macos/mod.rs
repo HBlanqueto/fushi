@@ -12,7 +12,7 @@ use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{AnyThread, msg_send};
 use objc2_app_kit::{
-    NSBitmapImageFileType, NSBitmapImageRep, NSCalibratedRGBColorSpace, NSColorSpace,
+    NSBitmapImageFileType, NSBitmapImageRep, NSCalibratedRGBColorSpace, NSColorSpace, NSFont,
     NSGraphicsContext, NSImage, NSWorkspace,
 };
 use objc2_foundation::{
@@ -92,6 +92,26 @@ pub fn show_character_picker() {
     }
 }
 
+/// Customize Folder's symbol set: SF Symbols, which macOS draws at run time.
+pub const FOLDER_SYMBOLS: &str = "sf";
+
+/// The pixels of one point of the font a symbol image is drawn at, for a grid cell or a folder's face at any size.
+pub const SYMBOL_EM: u32 = 128;
+
+/// The SF Symbol `name` as a PNG at a `SYMBOL_EM` font, black on clear for a template; None when this macOS has no
+/// symbol of that name.
+pub fn symbol_image(name: &str) -> Option<Vec<u8>> {
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(name),
+        None,
+    )?;
+    let natural = image.size();
+    // A symbol's natural size is at the system font's size.
+    let scale = f64::from(SYMBOL_EM) / NSFont::systemFontSize();
+    let size = |side: f64| (side * scale).round() as u32;
+    png(&image, (size(natural.width), size(natural.height)))
+}
+
 // shortcut: the QLThumbnailMinimumDimension of macOS 27.2's own QuickLook extensions
 // (/System/Library/ExtensionKit/Extensions/*ThumbnailExtension.appex; PDF's QLThumbnailMinimumSize in
 // /System/Library/QuickLook/PDF.qlgenerator), below which Finder draws the kind's artwork; a third-party
@@ -128,14 +148,18 @@ fn thumbnail_minimum(path: &Path) -> f64 {
 
 // `image` drawn `size` pixels square, fitted inside with its proportions kept.
 fn square_png(image: &NSImage, size: u32) -> Option<Vec<u8>> {
-    let pixels = size as isize;
+    png(image, (size, size))
+}
+
+// `image` drawn in `width` × `height` pixels, fitted inside with its proportions kept.
+fn png(image: &NSImage, (width, height): (u32, u32)) -> Option<Vec<u8>> {
     // SAFETY: null planes make the bitmap own its pixels, and the color space name is AppKit's constant.
     let bitmap = unsafe {
         NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
             NSBitmapImageRep::alloc(),
             std::ptr::null_mut(),
-            pixels,
-            pixels,
+            width as isize,
+            height as isize,
             8,
             4,
             true,
@@ -149,12 +173,15 @@ fn square_png(image: &NSImage, size: u32) -> Option<Vec<u8>> {
     let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap)?;
     let previous = NSGraphicsContext::currentContext();
     NSGraphicsContext::setCurrentContext(Some(&context));
-    let side = f64::from(size);
+    let (room_width, room_height) = (f64::from(width), f64::from(height));
     let natural = image.size();
-    let scale = (side / natural.width.max(1.0)).min(side / natural.height.max(1.0));
-    let (width, height) = (natural.width * scale, natural.height * scale);
-    let origin = NSPoint::new((side - width) / 2.0, (side - height) / 2.0);
-    image.drawInRect(NSRect::new(origin, NSSize::new(width, height)));
+    let scale = (room_width / natural.width.max(1.0)).min(room_height / natural.height.max(1.0));
+    let (drawn_width, drawn_height) = (natural.width * scale, natural.height * scale);
+    let origin = NSPoint::new(
+        (room_width - drawn_width) / 2.0,
+        (room_height - drawn_height) / 2.0,
+    );
+    image.drawInRect(NSRect::new(origin, NSSize::new(drawn_width, drawn_height)));
     NSGraphicsContext::setCurrentContext(previous.as_deref());
     // SAFETY: an empty properties dictionary is valid for PNG.
     let png = unsafe {
@@ -890,39 +917,6 @@ const FINDER_RECORD: &str = "com.apple.icon.folder#S";
 const FINDER_INFO: &str = "com.apple.FinderInfo";
 const HAS_CUSTOM_ICON: u16 = 0x0400;
 
-// The theme's figures that Finder offers a symbol for, by the object drawn (folder-customization.md §5).
-const SYMBOLS: [(&str, &str); 29] = [
-    ("folder-publicshare", "person.2.fill"),
-    ("folder-cloud", "cloud.fill"),
-    ("folder-remote", "globe.americas.fill"),
-    ("folder-games", "gamecontroller.fill"),
-    ("user-home", "house.fill"),
-    ("folder-notes", "pencil"),
-    ("folder-trash", "trash.fill"),
-    ("folder-bookmark", "bookmark.fill"),
-    ("folder-locked", "lock.fill"),
-    ("folder-podcast", "microphone.fill"),
-    ("folder-tar", "shippingbox.fill"),
-    ("folder-documents", "document"),
-    ("folder-book", "book.fill"),
-    ("folder-pictures", "photo"),
-    ("folder-calculate", "calculator.fill"),
-    ("folder-videos", "film.fill"),
-    ("folder-mail", "envelope.fill"),
-    ("folder-root", "gear"),
-    ("folder-paint", "paintpalette.fill"),
-    ("folder-extension", "puzzlepiece.extension.fill"),
-    ("folder-print", "printer.filled.and.paper"),
-    ("user-desktop", "display"),
-    ("folder-temp", "clock.fill"),
-    ("folder-music", "music.note"),
-    ("folder-important", "exclamationmark"),
-    ("folder-git", "arrow.trianglehead.branch"),
-    ("folder-chart", "chart.bar.xaxis.ascending"),
-    ("folder-table", "tablecells"),
-    ("folder-log", "list.bullet"),
-];
-
 #[derive(Default, serde::Deserialize, serde::Serialize)]
 struct FinderFolder {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -933,15 +927,11 @@ struct FinderFolder {
 
 fn finder_folder(adornment: &Adornment) -> Option<FinderFolder> {
     match adornment {
-        Adornment::Figure(name) => {
-            SYMBOLS
-                .iter()
-                .find(|(figure, _)| figure == name)
-                .map(|(_, symbol)| FinderFolder {
-                    sym: Some(symbol.to_string()),
-                    emoji: None,
-                })
-        }
+        Adornment::Figure(_) => None,
+        Adornment::Symbol(name) => Some(FinderFolder {
+            sym: Some(name.clone()),
+            emoji: None,
+        }),
         Adornment::Emoji(emoji) => Some(FinderFolder {
             sym: None,
             emoji: Some(emoji.clone()),
@@ -953,10 +943,7 @@ fn from_finder(record: &[u8]) -> Option<Adornment> {
     let folder: FinderFolder = serde_json::from_slice(record).ok()?;
     match (folder.sym, folder.emoji) {
         (_, Some(emoji)) => Some(Adornment::Emoji(emoji)),
-        (Some(symbol), None) => SYMBOLS
-            .iter()
-            .find(|(_, finder)| *finder == symbol)
-            .map(|(figure, _)| Adornment::Figure(figure.to_string())),
+        (Some(symbol), None) => Some(Adornment::Symbol(symbol)),
         (None, None) => None,
     }
 }
@@ -1051,23 +1038,24 @@ mod tests {
     }
 
     #[test]
-    fn finders_record_maps_figures_to_symbols_and_back() {
-        let music = Adornment::Figure("folder-music".into());
-        let json = serde_json::to_vec(&finder_folder(&music).unwrap()).unwrap();
-        assert_eq!(json, br#"{"sym":"music.note"}"#);
-        assert_eq!(from_finder(&json), Some(music));
+    fn finders_record_holds_the_symbol_or_the_emoji() {
+        let dog = Adornment::Symbol("dog.fill".into());
+        let json = serde_json::to_vec(&finder_folder(&dog).unwrap()).unwrap();
+        assert_eq!(json, br#"{"sym":"dog.fill"}"#);
+        assert_eq!(from_finder(&json), Some(dog));
         let emoji = Adornment::Emoji("😍".into());
         let json = serde_json::to_vec(&finder_folder(&emoji).unwrap()).unwrap();
         assert_eq!(from_finder(&json), Some(emoji));
         assert!(finder_folder(&Adornment::Figure("folder-code".into())).is_none());
-        assert_eq!(from_finder(br#"{"sym":"dog.fill"}"#), None);
+        assert!(symbol_image("dog.fill").is_some());
+        assert!(symbol_image("no.such.symbol").is_none());
     }
 
     #[test]
     fn a_folders_records_survive_a_round_trip() {
         let folder = std::env::temp_dir().join(format!("fushi-adornment-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let star = Adornment::Figure("folder-important".into());
+        let star = Adornment::Symbol("star.fill".into());
         set_folder_adornment(&folder, Some(&star)).unwrap();
         assert_eq!(folder_adornment(&folder), Some(star));
         assert!(attribute(&folder, FINDER_RECORD).is_some());

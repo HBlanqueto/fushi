@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use bk::platform::{Timers, WakeHandle};
 use bk::prelude::{Bytes, Platform, WritableUtils, use_drop, use_hook, use_state};
 
-use crate::folder_style::{self, Adornment, EMOJI_CENTER, EMOJI_SIZE, Style};
+use crate::folder_style::{
+    self, Adornment, EMOJI_CENTER, EMOJI_SIZE, SYMBOL_BOX, SYMBOL_CENTER, Style,
+};
 use crate::platform;
 use crate::tags::{self, TagColor};
 
@@ -17,7 +19,8 @@ type Key = (PathBuf, u32, u64);
 thread_local! {
     static CACHE: RefCell<HashMap<Key, Option<Bytes>>> = RefCell::new(HashMap::new());
     static KINDS: RefCell<HashMap<Key, Option<Bytes>>> = RefCell::new(HashMap::new());
-    static FIGURES: RefCell<HashMap<(String, u32), Option<Bytes>>> = RefCell::new(HashMap::new());
+    // Customize Folder's symbols by name, as the platform draws them.
+    static SYMBOLS: RefCell<HashMap<String, Option<Bytes>>> = RefCell::new(HashMap::new());
     static THUMBNAILS_ARRIVED: Cell<u64> = const { Cell::new(0) };
     // The tags that tint a folder, by name; none while Settings ▸ Tags turns folder tints off.
     static TINTS: RefCell<Vec<(String, TagColor)>> = const { RefCell::new(Vec::new()) };
@@ -75,20 +78,14 @@ pub fn kind_icon(path: &Path, size: f32) -> Option<Bytes> {
     })
 }
 
-/// The theme's folder with the figure `name`, as Customize Folder's grid shows it.
-pub fn figure(name: &str, size: f32) -> Option<Bytes> {
-    let pixels = pixels(size);
-    FIGURES.with(|figures| {
-        figures
+/// The platform's symbol `name`, black for a template, as Customize Folder's grid shows it; None when the platform
+/// has no artwork for it.
+pub fn symbol(name: &str) -> Option<Bytes> {
+    SYMBOLS.with(|symbols| {
+        symbols
             .borrow_mut()
-            .entry((name.to_owned(), pixels))
-            .or_insert_with(|| {
-                let style = Style {
-                    tint: None,
-                    adornment: Some(Adornment::Figure(name.to_owned())),
-                };
-                styled(&style, pixels).map(Bytes::from)
-            })
+            .entry(name.to_owned())
+            .or_insert_with(|| platform::symbol_image(name).map(Bytes::from))
             .clone()
     })
 }
@@ -130,6 +127,12 @@ fn styled(style: &Style, pixels: u32) -> Option<Vec<u8>> {
     match &style.adornment {
         Some(Adornment::Emoji(emoji)) => {
             bk::symbol::overlay_text(&base, pixels, emoji, EMOJI_CENTER, EMOJI_SIZE)
+        }
+        // Finder presses a symbol into the folder in the face's own color, a little darker.
+        Some(Adornment::Symbol(name)) => {
+            let ink = folder_style::symbol_ink(style.tint.map(TagColor::folder_tint))?;
+            let mark = symbol(name)?;
+            bk::symbol::overlay_image(&base, pixels, &mark, SYMBOL_CENTER, SYMBOL_BOX, ink)
         }
         _ => Some(base),
     }

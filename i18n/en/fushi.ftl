@@ -53,6 +53,7 @@ edit-tags = Tags…
 customize-folder = Customize Folder…
 folder-group-people = People
 folder-group-animals = Animals & Nature
+folder-group-food = Food & Drink
 folder-group-activity = Activity
 folder-group-travel = Travel & Places
 folder-group-objects = Objects

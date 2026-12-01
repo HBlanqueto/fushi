@@ -5,10 +5,11 @@ use bk::choices::IconPicker;
 use bk::menu::{CheckState, MenuItem};
 use bk::popover::Popover;
 use bk::prelude::*;
+use bk::styles::IconPickerStyle;
 use bk::views::feedback::Alert;
 use torin::prelude::{Area, Gaps};
 
-use crate::folder_style::{Adornment, FIGURES};
+use crate::folder_style::{self, Adornment, Group};
 use crate::localize::tr;
 use crate::menus::EDIT_TAGS;
 use crate::tags::{self, COLORS, TagColor};
@@ -26,6 +27,14 @@ const MORE: f32 = 28.0;
 const MORE_PLUS: f32 = 17.0;
 // The disc's ink: white at this alpha in Dark lifts Finder's popover from 50 to 85 (capture 02).
 const MORE_DISC: f32 = 0.17;
+// Finder's grid draws its symbols at a 17 pt font: `person.crop.circle` is 17 pt across (capture 02).
+const SYMBOL: f32 = 17.0;
+// The longest side a symbol reaches at that font, which its raster is drawn at.
+const SYMBOL_ROOM: f32 = 2.0 * SYMBOL;
+// Its ink: white at this alpha in Dark gives Finder's gray of 181 over the popover's 52.
+const SYMBOL_INK: f32 = 0.64;
+// Finder's hairline sits this far under the color row; the grid's first heading stays 33 under it.
+const DIVIDER_GAP: f32 = 31.0;
 // Between a chosen emoji and «Emojis» on Finder's button (capture 03).
 const EMOJI_GAP: f32 = 9.0;
 // The «+» menu's ids: a tag's name after this prefix, else an action the window performs.
@@ -94,7 +103,23 @@ impl Component for CustomizeFolder {
             let folder = folder.clone();
             move || platform::folder_adornment(&folder)
         });
-        let chosen = use_state(|| figure_index(recorded.peek().as_ref()));
+        // The platform's symbols in Finder's groups; one it has no artwork for is left out, never drawn as a folder.
+        let groups: Vec<(Group, Vec<(&'static str, Bytes)>)> =
+            folder_style::symbols(platform::FOLDER_SYMBOLS)
+                .into_iter()
+                .map(|(group, names)| {
+                    let cells = names
+                        .into_iter()
+                        .filter_map(|name| Some((name, icons::symbol(name)?)));
+                    (group, cells.collect::<Vec<_>>())
+                })
+                .filter(|(_, cells)| !cells.is_empty())
+                .collect();
+        let names: Vec<&'static str> = groups
+            .iter()
+            .flat_map(|(_, cells)| cells.iter().map(|(name, _)| *name))
+            .collect();
+        let chosen = use_state(|| symbol_index(recorded.peek().as_ref(), &names));
         // A choice that waits for AL15: the folder's own image goes first.
         let waiting = use_state(|| None::<Adornment>);
         let alert_shown = use_state(|| false);
@@ -122,12 +147,13 @@ impl Component for CustomizeFolder {
             }
         };
         use_side_effect({
-            let choose = choose.clone();
+            let (choose, names) = (choose.clone(), names.clone());
             move || {
-                let figure =
-                    (*chosen.read()).map(|index| Adornment::Figure(FIGURES[index].0.to_owned()));
-                if figure.is_some() && figure != *recorded.peek() {
-                    choose(figure);
+                let symbol = (*chosen.read())
+                    .and_then(|index| names.get(index))
+                    .map(|name| Adornment::Symbol(name.to_string()));
+                if symbol.is_some() && symbol != *recorded.peek() {
+                    choose(symbol);
                 }
             }
         });
@@ -183,12 +209,7 @@ impl Component for CustomizeFolder {
             height: MORE,
             icon_size: MORE_PLUS,
             shape: Shape::Capsule,
-            icon_only_background: StateValue::new(ShapeStyle::Color(
-                match bk::theme::resolved().scheme.is_dark() {
-                    true => Rgba::rgba8(255, 255, 255, MORE_DISC),
-                    false => Rgba::rgba8(0, 0, 0, MORE_DISC),
-                },
-            )),
+            icon_only_background: StateValue::new(ShapeStyle::Color(ink(MORE_DISC))),
             chevron: StateValue::new(ShapeStyle::Role(Role::Label)),
             ..style
         })
@@ -241,17 +262,21 @@ impl Component for CustomizeFolder {
             .children(rest.into_iter().map(|color| dot(color).into_element()))
             .child(more);
 
-        let picker = FIGURES.chunk_by(|a, b| a.1 == b.1).fold(
-            IconPicker::new(tr!("folder-symbols"), chosen),
-            |picker, group| {
+        let picker = groups.iter().fold(
+            IconPicker::new(tr!("folder-symbols"), chosen).style(|style| IconPickerStyle {
+                image_size: SYMBOL_ROOM,
+                image: StateValue::new(ShapeStyle::Color(ink(SYMBOL_INK))),
+                ..style
+            }),
+            |picker, (group, cells)| {
                 picker.group(
-                    group[0].1.title(),
-                    group.iter().map(|(name, _)| {
-                        let image = match icons::figure(name, 32.0) {
-                            Some(svg) => Image::data(svg),
-                            None => Image::system(Symbol::Folder),
-                        };
-                        // shortcut: a screen reader says the theme's icon name; translate the figures' names.
+                    group.title(),
+                    cells.iter().map(|(name, image)| {
+                        // shortcut: a screen reader says the symbol's name (`music.note`); translate the names.
+                        let (width, height) = symbol_frame(image);
+                        let image = Image::data(image.clone())
+                            .rendering_mode(TemplateRenderingMode::Template)
+                            .frame(width, height);
                         (name.to_string(), image)
                     }),
                 )
@@ -291,9 +316,16 @@ impl Component for CustomizeFolder {
                     .child(Text::new(name)),
             )
             .child(dots)
+            // Finder's hairline between the color row and the grid (folder-customization.md capture 02).
             .child(
                 rect()
-                    .margin(Gaps::new(33.0, 0.0, 0.0, 0.0))
+                    .width(Size::fill())
+                    .margin(Gaps::new(DIVIDER_GAP, 0.0, 0.0, 0.0))
+                    .child(Divider::new()),
+            )
+            .child(
+                rect()
+                    .margin(Gaps::new(33.0 - DIVIDER_GAP - 1.0, 0.0, 0.0, 0.0))
                     .width(Size::fill())
                     .height(Size::px(GRID_HEIGHT))
                     .child(ScrollView::new().expanded().child(picker)),
@@ -335,7 +367,7 @@ impl Component for CustomizeFolder {
                     }),
             )
             .alert(alert_shown, move || {
-                let (apply, folder) = (apply.clone(), folder.clone());
+                let (apply, folder, names) = (apply.clone(), folder.clone(), names.clone());
                 Alert::new(tr!("remove-icon-to-customize"), "")
                     .critical()
                     .confirm(tr!("remove-and-customize"), move |_| {
@@ -346,7 +378,7 @@ impl Component for CustomizeFolder {
                     .destructive()
                     .cancel(tr!("keep-current-icon"), move |_| {
                         let mut chosen = chosen;
-                        chosen.set(figure_index(recorded.peek().as_ref()));
+                        chosen.set(symbol_index(recorded.peek().as_ref(), &names));
                     })
             })
     }
@@ -369,9 +401,25 @@ fn more_items(plain: &[String], applied: &[String]) -> Vec<MenuItem> {
         .collect()
 }
 
-fn figure_index(adornment: Option<&Adornment>) -> Option<usize> {
+// White at `alpha` in Dark, as measured on Finder's popover; black in Light, mirrored.
+fn ink(alpha: f32) -> Rgba {
+    match bk::theme::resolved().scheme.is_dark() {
+        true => Rgba::rgba8(255, 255, 255, alpha),
+        false => Rgba::rgba8(0, 0, 0, alpha),
+    }
+}
+
+// A symbol's own width and height at Finder's font, from the pixels the platform drew it at.
+fn symbol_frame(image: &[u8]) -> (f32, f32) {
+    let em = platform::SYMBOL_EM;
+    let (width, height) = bk::symbol::pixel_size(image).unwrap_or((em, em));
+    let points = |pixels: u32| pixels as f32 / em as f32 * SYMBOL;
+    (points(width), points(height))
+}
+
+fn symbol_index(adornment: Option<&Adornment>, names: &[&str]) -> Option<usize> {
     match adornment {
-        Some(Adornment::Figure(name)) => FIGURES.iter().position(|(figure, _)| figure == name),
+        Some(Adornment::Symbol(name)) => names.iter().position(|symbol| symbol == name),
         _ => None,
     }
 }
