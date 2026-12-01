@@ -1144,7 +1144,7 @@ impl Component for FinderWindow {
                 _ if id == BACK.id => history.write().back(),
                 _ if id == FORWARD.id => history.write().forward(),
                 _ if id == ENCLOSING_FOLDER.id => {
-                    let parent = history.read().current().parent();
+                    let parent = enclosing(history.read().current(), &volumes.peek());
                     if let Some(parent) = parent {
                         history.write().push(parent);
                     }
@@ -1506,7 +1506,7 @@ impl Component for FinderWindow {
         let real_folder = current.is_dir();
         use_menu_enabled(
             ENCLOSING_FOLDER.id,
-            real_folder && current.parent().is_some(),
+            real_folder && enclosing(&location, &volumes.read()).is_some(),
         );
         use_menu_enabled(OPEN.id, has_selection);
         use_menu_enabled(OPEN_IN_NEW_TAB.id, has_selection);
@@ -2637,6 +2637,20 @@ fn volume_item(volume: &Volume) -> Option<Item> {
         modified: None,
         tags: Vec::new(),
     })
+}
+
+/// The folder Enclosing Folder opens: from a volume's root, the Computer view, as Finder's.
+fn enclosing(location: &Location, volumes: &[Volume]) -> Option<Location> {
+    let volume_root = location.as_local().is_some_and(|path| {
+        path == Path::new("/")
+            || volumes
+                .iter()
+                .any(|volume| volume.path.as_deref() == Some(path))
+    });
+    match volume_root {
+        true => Some(Location::Computer),
+        false => location.parent(),
+    }
 }
 
 /// Opens `folder` in a tab of this window or in a window of its own.
@@ -4080,6 +4094,24 @@ fn recent_folder_items(folders: &[PathBuf]) -> Vec<MenuItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enclosing_folder_goes_from_a_volume_root_to_the_computer() {
+        let volumes = [Volume {
+            name: "Card".to_owned(),
+            path: Some(PathBuf::from("/media/ana/Card")),
+            ejectable: true,
+            id: String::new(),
+        }];
+        let at = |path: &str| enclosing(&Location::Local(PathBuf::from(path)), &volumes);
+        assert_eq!(at("/media/ana/Card"), Some(Location::Computer));
+        assert_eq!(at("/"), Some(Location::Computer));
+        assert_eq!(
+            at("/media/ana/Card/Fotos"),
+            Some(Location::Local(PathBuf::from("/media/ana/Card")))
+        );
+        assert_eq!(enclosing(&Location::Computer, &volumes), None);
+    }
 
     thread_local! {
         static SEEN: Cell<usize> = const { Cell::new(0) };

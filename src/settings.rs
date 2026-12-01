@@ -32,16 +32,24 @@ use crate::view_options::ColumnView;
 use crate::views::{self, FolderView, ViewMode};
 use crate::{icons, ops, sidebar, window};
 
-/// The places of Finder's «New Finder windows show:» pop-up that Fushi has, in its order, a separator after the first:
-/// no computer and no iCloud Drive.
-const NEW_WINDOW_PLACES: [Option<PlaceKind>; 5] = [
-    Some(PlaceKind::Computer),
-    Some(PlaceKind::Home),
-    Some(PlaceKind::Desktop),
-    Some(PlaceKind::Documents),
-    None,
+#[derive(Clone, Copy)]
+enum NewWindow {
+    Computer,
+    Place(PlaceKind),
+    Recents,
+}
+
+/// The choices of Finder's «New Finder windows show:» pop-up that Fushi has, in its order, a separator after the
+/// startup disk: no iCloud Drive.
+const NEW_WINDOW_PLACES: [NewWindow; 6] = [
+    NewWindow::Computer,
+    NewWindow::Place(PlaceKind::Computer),
+    NewWindow::Place(PlaceKind::Home),
+    NewWindow::Place(PlaceKind::Desktop),
+    NewWindow::Place(PlaceKind::Documents),
+    NewWindow::Recents,
 ];
-/// `new_windows_show` past the places: the folder chosen with Other….
+/// `new_windows_show_v2` past the places: the folder chosen with Other….
 const CHOSEN_FOLDER: usize = NEW_WINDOW_PLACES.len();
 
 /// How many recently used tags the sidebar keeps.
@@ -105,6 +113,7 @@ const CURRENT_FOLDER: usize = 1;
 #[serde(default)]
 pub struct Preferences {
     pub new_windows_show: usize,
+    pub new_windows_show_v2: Option<usize>,
     pub new_window_folder: PathBuf,
     pub tags: Vec<TagEntry>,
     pub favorite_tags: Vec<String>,
@@ -150,6 +159,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             new_windows_show: 1,
+            new_windows_show_v2: None,
             new_window_folder: PathBuf::new(),
             tags: default_tags(),
             favorite_tags: COLORS.map(TagColor::name).to_vec(),
@@ -308,11 +318,18 @@ impl Preferences {
             .collect()
     }
 
+    /// The pop-up's choice; one saved before the computer led the list moves down with the others.
+    fn new_window_choice(&self) -> usize {
+        self.new_windows_show_v2
+            .unwrap_or(self.new_windows_show + 1)
+    }
+
     /// The folder ⌘N opens; none when the chosen place or folder is gone.
     pub fn new_window_folder(&self, places: &[Place]) -> Option<Location> {
-        match NEW_WINDOW_PLACES.get(self.new_windows_show) {
-            Some(None) => Some(Location::Recent),
-            Some(Some(kind)) => sidebar::place_of(places, *kind).map(Location::Local),
+        match NEW_WINDOW_PLACES.get(self.new_window_choice()) {
+            Some(NewWindow::Computer) => Some(Location::Computer),
+            Some(NewWindow::Recents) => Some(Location::Recent),
+            Some(NewWindow::Place(kind)) => sidebar::place_of(places, *kind).map(Location::Local),
             None => Some(self.new_window_folder.clone())
                 .filter(|folder| folder.is_dir())
                 .map(Location::Local),
@@ -435,7 +452,8 @@ struct General;
 impl Component for General {
     fn render(&self) -> impl IntoElement {
         let defaults = Preferences::default();
-        let mut target = use_app_storage("new_windows_show", defaults.new_windows_show);
+        let saved = use_defaults::<Preferences>(ID);
+        let mut target = use_app_storage("new_windows_show_v2", saved.peek().new_window_choice());
         let mut folder = use_app_storage("new_window_folder", defaults.new_window_folder);
         let mut shown = use_state(|| *target.peek());
         let window = WindowControls::get();
@@ -476,26 +494,32 @@ impl Component for General {
         let places = platform::places(&home);
         let popup = NEW_WINDOW_PLACES.iter().enumerate().fold(
             PopUpButton::new(tr!("new-windows-show"), shown),
-            |popup, (index, &kind)| {
-                let path = match kind {
-                    Some(PlaceKind::Computer) => Some(PathBuf::from("/")),
-                    Some(PlaceKind::Home) => Some(home.clone()),
-                    Some(kind) => sidebar::place_of(&places, kind),
-                    None => None,
-                };
-                let title = match (kind, &path) {
-                    (None, _) => tr!("recents").to_owned(),
-                    (Some(PlaceKind::Desktop | PlaceKind::Documents), _) | (_, None) => {
-                        kind.map_or("", PlaceKind::title).to_owned()
+            |popup, (index, &choice)| {
+                let popup = match choice {
+                    NewWindow::Computer => popup.icon_item(
+                        Location::Computer.display_name(),
+                        MenuIcon::System(Symbol::DesktopComputer),
+                    ),
+                    NewWindow::Recents => {
+                        popup.icon_item(tr!("recents").to_owned(), MenuIcon::System(Symbol::Clock))
                     }
-                    (_, Some(path)) => platform::display_name(path),
-                };
-                let popup = match kind {
-                    None => popup.icon_item(title, MenuIcon::System(Symbol::Clock)),
-                    Some(_) => item(popup, title, path.as_deref()),
+                    NewWindow::Place(kind) => {
+                        let path = match kind {
+                            PlaceKind::Computer => Some(PathBuf::from("/")),
+                            PlaceKind::Home => Some(home.clone()),
+                            kind => sidebar::place_of(&places, kind),
+                        };
+                        let title = match (kind, &path) {
+                            (PlaceKind::Desktop | PlaceKind::Documents, _) | (_, None) => {
+                                kind.title().to_owned()
+                            }
+                            (_, Some(path)) => platform::display_name(path),
+                        };
+                        item(popup, title, path.as_deref())
+                    }
                 };
                 match index {
-                    0 => popup.separator(),
+                    1 => popup.separator(),
                     _ => popup,
                 }
             },
@@ -1887,22 +1911,39 @@ mod tests {
     }
 
     #[test]
+    fn a_new_window_choice_saved_before_the_computer_led_the_list_keeps_its_place() {
+        let places = [Place {
+            kind: PlaceKind::Home,
+            path: PathBuf::from("/home/ana"),
+        }];
+        let home = Preferences {
+            new_windows_show: 1,
+            ..Preferences::default()
+        };
+        assert_eq!(
+            home.new_window_folder(&places),
+            Some(Location::Local(PathBuf::from("/home/ana")))
+        );
+    }
+
+    #[test]
     fn new_windows_fall_back_when_the_chosen_folder_is_gone() {
         let places = [Place {
             kind: PlaceKind::Home,
             path: PathBuf::from("/home/ana"),
         }];
-        let at = |new_windows_show, folder: &str| {
+        let at = |choice, folder: &str| {
             Preferences {
-                new_windows_show,
+                new_windows_show_v2: Some(choice),
                 new_window_folder: PathBuf::from(folder),
                 ..Preferences::default()
             }
             .new_window_folder(&places)
         };
-        assert_eq!(at(4, ""), Some(Location::Recent));
-        assert_eq!(at(1, ""), Some(Location::Local(PathBuf::from("/home/ana"))));
-        assert_eq!(at(2, ""), None);
+        assert_eq!(at(0, ""), Some(Location::Computer));
+        assert_eq!(at(5, ""), Some(Location::Recent));
+        assert_eq!(at(2, ""), Some(Location::Local(PathBuf::from("/home/ana"))));
+        assert_eq!(at(3, ""), None);
         assert_eq!(at(CHOSEN_FOLDER, "/no/such/folder"), None);
         let temp = std::env::temp_dir();
         assert_eq!(
