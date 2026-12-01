@@ -53,8 +53,8 @@ pub use sys::{
     set_custom_icon, set_default_app, set_folder_adornment, set_folder_icon_name,
     show_character_picker, thumbnail, trash, utilities, watch, watch_volumes,
 };
-pub use sys::{this_computer, this_computer_labels};
 pub use sys::{date_added, version};
+pub use sys::{this_computer, this_computer_labels};
 
 /// An app that opens a file. `path` is its desktop entry (Linux) or bundle (macOS): `icon(&app.path, size)` draws it.
 #[derive(Clone, Debug, PartialEq)]
