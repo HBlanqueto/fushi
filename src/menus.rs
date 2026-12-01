@@ -552,8 +552,7 @@ pub const TAG_DOTS: [&str; 7] = [
     "tag-dot:6",
 ];
 
-/// Finder's row of color dots, in the File menu (macOS's menu bar does not draw palettes yet:
-/// barrierkit-gaps.md) and in an item's context menu.
+/// Finder's row of color dots, in the File menu and in an item's context menu.
 pub fn tag_dots(enabled: bool) -> MenuItem {
     MenuItem::palette(
         crate::tags::COLORS
