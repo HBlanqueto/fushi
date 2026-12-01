@@ -102,6 +102,7 @@ pub fn sidebar(
         };
         with_menu(row, location, removable, on_menu.clone())
     };
+    let own_favorites = shown(&FAVORITES).len();
     let favorites = shown(&FAVORITES).into_iter().map(|entry| {
         let location = Location::Local(entry.path.clone());
         let row = SidebarItem::new(place_name(places, &entry.path))
@@ -228,8 +229,9 @@ pub fn sidebar(
         .child(
             SidebarSection::new(tr!("favorites"))
                 // A folder dropped on Favorites joins them; dropping between rows to place it needs BK API.
-                .on_file_drop(|event: Event<FileEventData>| {
-                    let _ = add_favorites(&event.file_paths);
+                // Items dropped between the rows join the user's favorites there; Finder's own come first.
+                .on_insert(move |(before, paths): (usize, Vec<PathBuf>)| {
+                    let _ = place_favorites(before.saturating_sub(own_favorites), &paths);
                 })
                 .children(favorites),
         )
@@ -324,6 +326,25 @@ pub fn add_favorites(paths: &[PathBuf]) -> io::Result<()> {
     set_favorites(favorites)
 }
 
+/// Items dropped between the favorites: each takes its place before the `at`th one, a favorite moving from where it was.
+pub fn place_favorites(at: usize, paths: &[PathBuf]) -> io::Result<()> {
+    set_favorites(placed(read_favorites(), at, paths))
+}
+
+fn placed(favorites: Vec<PathBuf>, at: usize, paths: &[PathBuf]) -> Vec<PathBuf> {
+    let at = favorites
+        .iter()
+        .take(at)
+        .filter(|kept| !paths.contains(kept))
+        .count();
+    let mut rest: Vec<PathBuf> = favorites
+        .into_iter()
+        .filter(|kept| !paths.contains(kept))
+        .collect();
+    rest.splice(at..at, paths.iter().cloned());
+    rest
+}
+
 fn set_favorites(favorites: Vec<PathBuf>) -> io::Result<()> {
     let file = platform::bookmarks_file();
     let contents = fs::read_to_string(&file).unwrap_or_default();
@@ -362,5 +383,38 @@ fn finder_glyph(style: SidebarItemStyle) -> SidebarItemStyle {
         padding_x: style.padding_x + 1.0,
         spacing: style.spacing - 1.0,
         ..style
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(names: &[&str]) -> Vec<PathBuf> {
+        names
+            .iter()
+            .map(|name| PathBuf::from(format!("/home/ana/{name}")))
+            .collect()
+    }
+
+    #[test]
+    fn a_dropped_item_takes_its_place_and_a_favorite_moves_there() {
+        let favorites = paths(&["A", "B", "C"]);
+        assert_eq!(
+            placed(favorites.clone(), 1, &paths(&["N"])),
+            paths(&["A", "N", "B", "C"])
+        );
+        assert_eq!(
+            placed(favorites.clone(), 9, &paths(&["N"])),
+            paths(&["A", "B", "C", "N"])
+        );
+        assert_eq!(
+            placed(favorites.clone(), 0, &paths(&["C"])),
+            paths(&["C", "A", "B"])
+        );
+        assert_eq!(
+            placed(favorites, 3, &paths(&["A"])),
+            paths(&["B", "C", "A"])
+        );
     }
 }
