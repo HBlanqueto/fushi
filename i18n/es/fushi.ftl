@@ -160,6 +160,21 @@ all-tags-row = Todas las etiquetas…
 assign-tags-to = Asignar etiquetas a “{ $name }”
 assign-tags-to-items = Asignar etiquetas a { $count } elementos
 toolbar-preview = Vista previa
+# Finder's toolbar tooltips (Finder's TL_HELP_* strings, es_419).
+toolbar-help-back = Mostrar las carpetas visualizadas previamente
+toolbar-help-view = Mostrar elementos como íconos, como lista, como columnas o como galería
+toolbar-help-group = Modificar los grupos de los elementos (mantener presionada la tecla Opción para cambiar el orden)
+toolbar-help-share = Compartir los elementos seleccionados
+toolbar-help-tags = Editar etiquetas
+toolbar-help-action = Realizar tareas con los elementos seleccionados
+toolbar-help-new-folder = Crear una nueva carpeta en la ubicación actual
+toolbar-help-delete = Transferir los elementos seleccionados al basurero
+toolbar-help-connect = Conectarse a un servidor
+toolbar-help-info = Mostrar información de archivos y carpetas seleccionados
+toolbar-help-eject = Expulsar discos y desmontar servidores
+toolbar-help-path = Mostrar la ubicación de la carpeta actual
+toolbar-help-quick-look = Mostrar elementos con Vista rápida o como presentación de diapositivas instantánea
+toolbar-help-preview = Mostrar u ocultar el panel Vista previa
 forward = Adelante
 enclosing-folder = Carpeta contenedora
 # Menu alternates.

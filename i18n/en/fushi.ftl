@@ -160,6 +160,21 @@ all-tags-row = All Tags…
 assign-tags-to = Assign tags to “{ $name }”
 assign-tags-to-items = Assign tags to { $count } items
 toolbar-preview = Preview
+# Finder's toolbar tooltips (Finder's TL_HELP_* strings).
+toolbar-help-back = See folders you viewed previously
+toolbar-help-view = Show items as icons, in a list, in columns, or in a gallery
+toolbar-help-group = Change the item grouping (hold down Option to change the sort)
+toolbar-help-share = Share the selected items
+toolbar-help-tags = Edit Tags
+toolbar-help-action = Perform tasks with the selected items
+toolbar-help-new-folder = Create a new folder in the current location
+toolbar-help-delete = Move the selected items to the Trash
+toolbar-help-connect = Connect to a server
+toolbar-help-info = See information about the selected files and folders
+toolbar-help-eject = Eject disks and unmount servers
+toolbar-help-path = See the location of the current folder
+toolbar-help-quick-look = Show items with Quick Look or as an instant slideshow
+toolbar-help-preview = Show or hide the Preview pane
 forward = Forward
 enclosing-folder = Enclosing Folder
 # Menu alternates.

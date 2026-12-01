@@ -118,6 +118,7 @@ pub fn toolbar(
                     ),
             )
             .id("back-forward")
+            .help(tr!("toolbar-help-back"))
             .menu_form(
                 vec![MenuItem::action("back-forward", tr!("back-forward")).with_enabled(false)],
                 on_action.clone(),
@@ -144,6 +145,7 @@ pub fn toolbar(
                     .child(view_menu(mode, on_action.clone())),
             )
             .id("view")
+            .help(tr!("toolbar-help-view"))
             .menu_form(
                 vec![MenuItem::submenu(tr!("view"), view_items(mode))],
                 on_action.clone(),
@@ -164,6 +166,7 @@ pub fn toolbar(
             )
             .label(tr!("group"))
             .id("group")
+            .help(tr!("toolbar-help-group"))
             .menu_form(
                 vec![MenuItem::submenu(tr!("group-by"), group_items(grouping))],
                 on_action.clone(),
@@ -186,6 +189,7 @@ pub fn toolbar(
                 }),
             )
             .id("share")
+            .help(tr!("toolbar-help-share"))
             .menu_form(
                 vec![
                     MenuItem::submenu(tr!("share"), share_items(&chosen.items))
@@ -208,6 +212,7 @@ pub fn toolbar(
                     }),
             )
             .id("edit-tags")
+            .help(tr!("toolbar-help-tags"))
             .menu_form(
                 vec![
                     MenuItem::action(EDIT_TAGS.id, tr!("toolbar-edit-tags"))
@@ -227,6 +232,7 @@ pub fn toolbar(
                 .on_activate(on_action.clone()),
             )
             .id("action")
+            .help(tr!("toolbar-help-action"))
             .menu_form(
                 vec![MenuItem::submenu(
                     tr!("action"),
@@ -237,6 +243,7 @@ pub fn toolbar(
         )
         .toolbar(palette_item(
             NEW_FOLDER,
+            tr!("toolbar-help-new-folder"),
             Symbol::Folder,
             tr!("new-folder"),
             true,
@@ -244,6 +251,7 @@ pub fn toolbar(
         ))
         .toolbar(palette_item(
             MOVE_TO_TRASH,
+            tr!("toolbar-help-delete"),
             Symbol::Trash,
             tr!("toolbar-delete"),
             has_selection,
@@ -252,6 +260,7 @@ pub fn toolbar(
         // Linux connects through GIO and GVfs (linux-integration.md §11), as the Go menu's item does.
         .toolbar(palette_item(
             CONNECT_TO_SERVER,
+            tr!("toolbar-help-connect"),
             Symbol::Display,
             tr!("toolbar-connect"),
             crate::platform::can_connect(),
@@ -259,6 +268,7 @@ pub fn toolbar(
         ))
         .toolbar(palette_item(
             GET_INFO,
+            tr!("toolbar-help-info"),
             Symbol::InfoCircle,
             tr!("get-info"),
             has_selection,
@@ -266,6 +276,7 @@ pub fn toolbar(
         ))
         .toolbar(palette_item(
             EJECT,
+            tr!("toolbar-help-eject"),
             Symbol::Eject,
             tr!("eject"),
             true,
@@ -281,6 +292,7 @@ pub fn toolbar(
                     }),
             )
             .id("path")
+            .help(tr!("toolbar-help-path"))
             .label(tr!("toolbar-path"))
             .shows_by_default(false)
             .menu_form(
@@ -292,6 +304,7 @@ pub fn toolbar(
         )
         .toolbar(palette_item(
             QUICK_LOOK,
+            tr!("toolbar-help-quick-look"),
             Symbol::Eye,
             tr!("quick-look"),
             true,
@@ -299,6 +312,7 @@ pub fn toolbar(
         ))
         .toolbar(palette_item(
             TOGGLE_PREVIEW,
+            tr!("toolbar-help-preview"),
             Symbol::SidebarRight,
             tr!("toolbar-preview"),
             true,
@@ -346,6 +360,7 @@ fn folder_title(
 // An item of Finder's Customize Toolbar palette that runs one action; it shows once the user adds it.
 fn palette_item(
     action: Action,
+    help: &'static str,
     symbol: Symbol,
     label: &'static str,
     enabled: bool,
@@ -359,6 +374,7 @@ fn palette_item(
             .on_press(move |_| run.call(action.id.to_string())),
     )
     .id(action.id)
+    .help(help)
     .label(label)
     .shows_by_default(false)
     .menu_form(
