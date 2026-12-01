@@ -196,6 +196,9 @@ impl Component for FinderWindow {
         let search_presented = use_state(|| false);
         // The criteria rows under the scope bar (search.md): their keywords join the typed text.
         let criteria = use_state(Vec::<search::Row>::new);
+        // The save sheet's name and «Agregar a la barra lateral», as Finder's (on at first).
+        let save_name = use_state(String::new);
+        let save_to_sidebar = use_state(|| true);
         // The field's tokens as shown, and the keywords they search as; BK only pops the last token or clears all.
         let tokens = use_state(Vec::<String>::new);
         let token_keywords = use_state(Vec::<String>::new);
@@ -276,7 +279,7 @@ impl Component for FinderWindow {
             Some(folder) if in_folder && folder.is_dir() => folder.to_path_buf(),
             _ => platform::this_computer(),
         };
-        let found = crate::live::use_search(query.read().clone(), scope);
+        let found = crate::live::use_search(query.read().clone(), scope.clone());
         let volumes = crate::live::use_volumes();
         let silent = crate::live::use_silent_volumes(&volumes.read());
         let network = crate::live::use_network_items(
@@ -658,9 +661,27 @@ impl Component for FinderWindow {
                 }
             }
         });
+        // A saved search opens as its search where it was saved, from the sidebar or a view.
+        let open_saved_search = move |path: &Path| {
+            let Some((text, scope)) = platform::read_saved_search(path) else {
+                return;
+            };
+            let (mut history, mut in_folder, mut search, mut presented) =
+                (history, search_in_folder, search, search_presented);
+            let here = scope != platform::this_computer();
+            if here {
+                history.write().push(Location::Local(scope));
+            }
+            in_folder.set(Some(here));
+            search.set(text);
+            presented.set(true);
+        };
         use_side_effect(move || {
             let chosen = place.read().clone();
-            history.write().push(chosen);
+            match chosen.as_local().filter(|path| is_saved_search(path)) {
+                Some(path) => open_saved_search(path),
+                None => history.write().push(chosen),
+            }
         });
         let (finished_sender, finished) = use_hook(|| {
             let (sender, receiver) = mpsc::channel::<Finished>();
@@ -1077,6 +1098,8 @@ impl Component for FinderWindow {
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
                 {
                     files.expand(&item.path);
+                } else if is_saved_search(&item.path) {
+                    open_saved_search(&item.path);
                 } else {
                     platform::open(&item.path);
                 }
@@ -2176,6 +2199,19 @@ impl Component for FinderWindow {
                                 chosen.set(Some(here));
                                 previous.set(here);
                             }),
+                            Callback::new({
+                                let (text, scope) = (query.read().clone(), scope.clone());
+                                move |()| {
+                                    let mut name = save_name;
+                                    name.set(search.peek().trim().to_owned());
+                                    files.alert(Prompt::SaveSearch {
+                                        text: text.clone(),
+                                        scope: scope.clone(),
+                                        name: save_name,
+                                        to_sidebar: save_to_sidebar,
+                                    });
+                                }
+                            }),
                             Callback::new(move |()| bars::add_criterion(criteria, None)),
                         ))
                         .child(bars::criteria_bar(criteria)),
@@ -2790,6 +2826,18 @@ enum Prompt {
         old: String,
         new: String,
     },
+    /// Guardar in the scope bar: the search's text and scope, saved under the name the sheet asks for.
+    SaveSearch {
+        text: String,
+        scope: PathBuf,
+        name: State<String>,
+        to_sidebar: State<bool>,
+    },
+}
+
+fn is_saved_search(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == platform::SAVED_SEARCH_EXTENSION)
 }
 
 /// What to do with an item whose name the folder already has, as Finder's conflict alert offers.
@@ -3452,6 +3500,22 @@ impl Files {
 
     fn alert_view(self) -> Alert {
         match self.prompt.read().clone() {
+            Prompt::SaveSearch {
+                text,
+                scope,
+                name,
+                to_sidebar,
+            } => Alert::new(tr!("save-search-title"), "")
+                .accessory_view(
+                    VStack::new()
+                        .spacing(8.0)
+                        .cross_align(Alignment::Start)
+                        .child(TextField::new(name, "").width(Size::px(260.0)))
+                        .child(Checkbox::new(tr!("add-to-sidebar"), to_sidebar)),
+                )
+                .confirm(tr!("search-save"), move |_| {
+                    self.save_search(&name.peek(), &text, &scope, *to_sidebar.peek())
+                }),
             Prompt::EmptyTrash(trash) => warning(tr!("empty-trash-question"), tr!("cannot-undo"))
                 .destructive()
                 .confirm(tr!("empty-trash-button"), move |_| self.empty_trash(&trash)),
@@ -4496,6 +4560,33 @@ impl Files {
             });
         }
         self.rename_to(from, name);
+    }
+
+    /// Saves the search as `name` in the saved searches' folder and, with `to_sidebar`, lists it under Favorites; a name
+    /// in use or one the disk refuses is told, as a rename's.
+    fn save_search(self, name: &str, text: &str, scope: &Path, to_sidebar: bool) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        if ops::refusal(name).is_some() {
+            return self.notice(tr!("name-unusable", name = name.to_owned()), "");
+        }
+        let dir = platform::saved_searches_dir();
+        let path = dir.join(format!("{name}.{}", platform::SAVED_SEARCH_EXTENSION));
+        if path.exists() {
+            return self.notice(tr!("name-taken", name = name.to_owned()), "");
+        }
+        if let Err(error) =
+            fs::create_dir_all(&dir).and_then(|()| platform::save_search(&path, text, scope))
+        {
+            return self.notice(tr!("operation-failed"), error.to_string());
+        }
+        let mut listed = self.preferences.peek().saved_searches.clone();
+        if to_sidebar && !listed.contains(&path) {
+            listed.push(path);
+            let _ = set_default(ID, "saved_searches", &listed);
+        }
     }
 
     /// Renames `from` to `name` as one undo step, or tells why it cannot.

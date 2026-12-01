@@ -641,6 +641,12 @@ in-process ([baloo-searchstore]). Fushi cannot use it without KDE's library.
   type, the tag by `user.xdg.tags`, the dates by `statx` times. macOS turns
   them into a Spotlight predicate (`kMDItemContentTypeTree`, `kMDItemUserTags`,
   `kMDItemFSName`, `kMDItemFSContentChangeDate`, `kMDItemFSCreationDate`).
+- **Saved searches.** Fushi's own `.fushi-search` key files (desktop-entry
+  syntax: group `[Fushi Search]`, `Version`, `Query` with the field's text and
+  keywords, `Scope` as a file URI) under `$XDG_DATA_HOME/fushi/saved-searches`;
+  Nautilus dropped its saved searches and Dolphin keeps `baloosearch:` URLs in
+  `user-places.xbel`, so there is no shared format. The sidebar lists them from
+  Fushi's settings (`saved_searches`), not GTK's bookmarks.
 
 ## 10. Get Info
 

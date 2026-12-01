@@ -135,7 +135,19 @@ pub fn sidebar(
         );
         menu(row, location, true)
     });
-    let favorites = favorites.chain(added);
+    // Saved searches follow, as Finder's save sheet adds a Smart Folder to Favorites.
+    let searches = preferences.saved_searches.iter().map(|path| {
+        let location = Location::Local(path.clone());
+        let name = path
+            .file_stem()
+            .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+        let row = SidebarItem::new(name)
+            .symbol(Symbol::GearShape)
+            .tag(place, location.clone())
+            .style(finder_glyph);
+        menu(row, location, true)
+    });
+    let favorites = favorites.chain(added).chain(searches);
     let tags_expanded = use_state(|| preferences.sidebar_tags_open);
     // Finder keeps the Tags section open or folded across launches (`SidebarTagsSctionDisclosedState`): saved when it
     // changes, never when a window opens.
@@ -299,6 +311,17 @@ pub fn remove(places: &[Place], preferences: &Preferences, location: &Location) 
         .filter(|path| favorites.iter().any(|kept| kept == path))
     {
         return forget_favorite(path);
+    }
+    if let Some(path) = location
+        .as_local()
+        .filter(|path| preferences.saved_searches.iter().any(|kept| kept == path))
+    {
+        let kept: Vec<&PathBuf> = preferences
+            .saved_searches
+            .iter()
+            .filter(|kept| *kept != path)
+            .collect();
+        return set_default(ID, "saved_searches", &kept);
     }
     match location {
         Location::Recent => set_default(ID, "sidebar_recents", &false),

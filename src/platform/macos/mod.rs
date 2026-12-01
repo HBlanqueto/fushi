@@ -729,9 +729,14 @@ pub fn search(
 /// `query` as `mdfind` takes it: the words alone as Spotlight's free text (names and contents, as Finder's field),
 /// else a predicate over Spotlight's attributes with every criterion (File Metadata Query Expression Syntax).
 fn spotlight_query(query: &Query) -> String {
-    if query.criteria.is_empty() {
-        return query.words.join(" ");
+    match query.criteria.is_empty() {
+        true => query.words.join(" "),
+        false => spotlight_predicate(query),
     }
+}
+
+// Every word and criterion of `query` as a Spotlight predicate, as a `.savedSearch`'s `RawQuery` holds it.
+fn spotlight_predicate(query: &Query) -> String {
     // User text sits inside a quoted Spotlight string: escaped, it cannot end the string or add a wildcard.
     let text = |text: &str| {
         text.replace('\\', "\\\\")
@@ -785,6 +790,88 @@ fn content_type(kind: Kind) -> &'static str {
         Kind::Presentation => "public.presentation",
         Kind::Text => "public.text",
     }
+}
+
+/// Finder keeps a Smart Folder as a `.savedSearch` property list, in `~/Library/Saved Searches` unless the save sheet
+/// picks another folder.
+pub const SAVED_SEARCH_EXTENSION: &str = "savedSearch";
+
+pub fn saved_searches_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Saved Searches")
+}
+
+/// Writes a search to `path`: Finder's `RawQuery` and scope keys, so Finder opens it, and the search field's text and
+/// scope under Fushi's own keys, so Fushi opens it as typed.
+pub fn save_search(path: &Path, text: &str, scope: &Path) -> io::Result<()> {
+    let today = crate::search::day_of(std::time::SystemTime::now());
+    let predicate = spotlight_predicate(&crate::search::parse(text, today));
+    std::fs::write(
+        path,
+        saved_search_plist(text, &scope.to_string_lossy(), &predicate),
+    )
+}
+
+/// A `.savedSearch` Fushi wrote: its text and scope; None for one Finder made, whose query Fushi cannot read back.
+// shortcut: Finder's own Smart Folders hold only a Spotlight predicate; read RawQuery into a Query when users bring them.
+pub fn read_saved_search(path: &Path) -> Option<(String, PathBuf)> {
+    let plist = std::fs::read_to_string(path).ok()?;
+    let value = |key: &str| {
+        let start = plist.find(&format!("<key>{key}</key>"))?;
+        let rest = &plist[start..];
+        let open = rest.find("<string>")? + "<string>".len();
+        let close = rest.find("</string>")?;
+        Some(unescape_xml(rest.get(open..close)?))
+    };
+    Some((value("FushiQuery")?, PathBuf::from(value("FushiScope")?)))
+}
+
+fn saved_search_plist(text: &str, scope: &str, predicate: &str) -> String {
+    let (text, scope, predicate) = (escape_xml(text), escape_xml(scope), escape_xml(predicate));
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CompatibleVersion</key>
+	<integer>1</integer>
+	<key>FushiQuery</key>
+	<string>{text}</string>
+	<key>FushiScope</key>
+	<string>{scope}</string>
+	<key>RawQuery</key>
+	<string>{predicate}</string>
+	<key>RawQueryDict</key>
+	<dict>
+		<key>RawQuery</key>
+		<string>{predicate}</string>
+		<key>SearchScopes</key>
+		<array>
+			<string>{scope}</string>
+		</array>
+	</dict>
+	<key>SearchCriteria</key>
+	<dict>
+		<key>FXScopeArrayOfPaths</key>
+		<array>
+			<string>{scope}</string>
+		</array>
+	</dict>
+</dict>
+</plist>
+"#
+    )
+}
+
+fn escape_xml(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn unescape_xml(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
 }
 
 /// Finder's Last Opened: Spotlight's `kMDItemLastUsedDate`, which only opening an item sets.
@@ -1280,6 +1367,26 @@ pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_search_keeps_finders_keys_and_reads_back_as_typed() {
+        let path = std::env::temp_dir().join(format!("fushi-{}.savedSearch", std::process::id()));
+        save_search(&path, "a<b & c kind:pdf", Path::new("/tmp/Fotos & más")).unwrap();
+        let plist = std::fs::read_to_string(&path).unwrap();
+        assert!(plist.contains("<key>RawQuery</key>"));
+        assert!(plist.contains("kMDItemContentTypeTree == \"com.adobe.pdf\""));
+        assert_eq!(
+            read_saved_search(&path),
+            Some(("a<b & c kind:pdf".into(), PathBuf::from("/tmp/Fotos & más")))
+        );
+        std::fs::write(
+            &path,
+            "<plist><dict><key>RawQuery</key><string>x</string></dict></plist>",
+        )
+        .unwrap();
+        assert_eq!(read_saved_search(&path), None);
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn a_query_with_criteria_becomes_a_spotlight_predicate() {

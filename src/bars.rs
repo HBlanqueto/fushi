@@ -159,6 +159,7 @@ pub fn scope_bar(
     folder: &Path,
     in_folder: bool,
     choose: Callback<bool, ()>,
+    save: Callback<(), ()>,
     add: Callback<(), ()>,
 ) -> Element {
     let scope = |label: String, here: bool| {
@@ -180,6 +181,7 @@ pub fn scope_bar(
             true,
         ))
         .child(rect().width(Size::flex(1.0)))
+        .child(Button::new(tr!("search-save")).on_press(move |_| save.call(())))
         .child(symbol_button(tr!("criteria-add"), Symbol::Plus).on_press(move |_| add.call(())))
         .into_element()
 }

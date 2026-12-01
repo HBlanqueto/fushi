@@ -122,6 +122,63 @@ fn is_kind(mime: &str, kind: Kind) -> bool {
     }
 }
 
+/// A saved search as Fushi's `.fushi-search` key file (desktop-entry syntax): the search field's text and its scope
+/// as a file URI (settings-search-plan.md, agreed with the Linux session).
+pub fn saved_search_file(text: &str, scope_uri: &str) -> String {
+    format!(
+        "[Fushi Search]\nVersion=1\nQuery={}\nScope={}\n",
+        escape_value(text),
+        escape_value(scope_uri)
+    )
+}
+
+/// The text and scope URI of a `.fushi-search` file; None without its group or keys.
+pub fn read_saved_search_file(contents: &str) -> Option<(String, String)> {
+    let mut lines = contents.lines().map(str::trim_end);
+    lines.find(|line| *line == "[Fushi Search]")?;
+    let (mut query, mut scope) = (None, None);
+    for line in lines.take_while(|line| !line.starts_with('[')) {
+        match line.split_once('=') {
+            Some(("Query", value)) => query = Some(unescape_value(value)),
+            Some(("Scope", value)) => scope = Some(unescape_value(value)),
+            _ => {}
+        }
+    }
+    Some((query?, scope?))
+}
+
+// The Desktop Entry Specification's string escapes: `\\`, `\n`, `\t`, `\r` and `\s` for a leading space.
+fn escape_value(text: &str) -> String {
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\t', "\\t")
+        .replace('\r', "\\r");
+    match escaped.strip_prefix(' ') {
+        Some(rest) => format!("\\s{rest}"),
+        None => escaped,
+    }
+}
+
+fn unescape_value(text: &str) -> String {
+    let (mut plain, mut chars) = (String::new(), text.chars());
+    while let Some(char) = chars.next() {
+        if char != '\\' {
+            plain.push(char);
+            continue;
+        }
+        plain.push(match chars.next() {
+            Some('s') => ' ',
+            Some('n') => '\n',
+            Some('t') => '\t',
+            Some('r') => '\r',
+            Some(other) => other,
+            None => '\\',
+        });
+    }
+    plain
+}
+
 /// The typed text as full-text terms LocalSearch's `fts:match` takes: each run of letters and digits becomes a
 /// prefix term (`report*`), so FTS operators, quotes and punctuation in the text cannot change the match. None when
 /// the text has no word.
@@ -248,6 +305,21 @@ mod tests {
             )]
         ));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_saved_search_file_round_trips_its_text_and_scope() {
+        let text = " kind:pdf \"a\\b\"\nnext";
+        let file = saved_search_file(text, "file:///home/me/Fotos");
+        assert!(file.starts_with("[Fushi Search]\nVersion=1\nQuery=\\s"));
+        assert_eq!(
+            read_saved_search_file(&file),
+            Some((text.to_owned(), "file:///home/me/Fotos".to_owned()))
+        );
+        assert_eq!(
+            read_saved_search_file("[Desktop Entry]\nQuery=x\nScope=y\n"),
+            None
+        );
     }
 
     #[test]

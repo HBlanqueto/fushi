@@ -1417,6 +1417,26 @@ pub fn computer_name() -> String {
         })
 }
 
+/// Fushi's saved searches on Linux: `.fushi-search` key files under `$XDG_DATA_HOME/fushi/saved-searches`; GNOME and
+/// KDE have no shared format worth matching (docs/linux-integration.md, section 9).
+pub const SAVED_SEARCH_EXTENSION: &str = "fushi-search";
+
+pub fn saved_searches_dir() -> PathBuf {
+    data_home(&home()).join("fushi").join("saved-searches")
+}
+
+pub fn save_search(path: &Path, text: &str, scope: &Path) -> io::Result<()> {
+    fs::write(
+        path,
+        walk::saved_search_file(text, &bk::portal::file_uri(scope)),
+    )
+}
+
+pub fn read_saved_search(path: &Path) -> Option<(String, PathBuf)> {
+    let (text, scope) = walk::read_saved_search_file(&fs::read_to_string(path).ok()?)?;
+    Some((text, bk::portal::file_path(&scope)?))
+}
+
 /// Linux has no hidden-extension flag (docs/linux-integration.md §10): every name shows its extension.
 pub fn show_all_extensions(_on: bool) {}
 

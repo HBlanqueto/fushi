@@ -137,6 +137,8 @@ pub struct Preferences {
     pub sidebar_recent_tags: bool,
     /// Settings ▸ Advanced «Mostrar extensiones de los nombres de archivo», Finder's `AppleShowAllExtensions`.
     pub show_all_extensions: bool,
+    /// Saved searches shown under Favorites, as the save sheet's «Agregar a la barra lateral» adds them.
+    pub saved_searches: Vec<PathBuf>,
     pub warn_before_changing_extension: bool,
     pub warn_before_emptying_trash: bool,
     pub remove_old_trash_items: bool,
@@ -186,6 +188,7 @@ impl Default for Preferences {
             sidebar_trash: true,
             sidebar_recent_tags: true,
             show_all_extensions: false,
+            saved_searches: Vec::new(),
             warn_before_changing_extension: true,
             warn_before_emptying_trash: true,
             remove_old_trash_items: false,
