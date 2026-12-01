@@ -151,7 +151,7 @@ The View Options panel shows these for a column-view window. Source: AX dump of 
 ## What could not be measured
 
 - Keyboard behaviour. No key events were allowed. **(not measured)**: Up/Down Arrow move within a column; Right Arrow enters the selected folder's column and Left Arrow returns to the parent column (general macOS behaviour; Apple's shortcut list documents Right/Left Arrow only for list view, https://support.apple.com/en-us/102650). Command-3 switches to column view (same page).
-- Drag-resizing a column (normal drag resizes one column; Option-drag is commonly documented as resizing all) and the minimum column width **(not measured)**. AX cannot set column widths.
+- Drag-resizing a column (normal drag resizes one column; Option-drag is commonly documented as resizing all, and a double click on the divider as fitting the column, Option-double-click every column: [TidBITS](https://tidbits.com/2026/01/29/make-finder-window-columns-resize-to-fit-filenames/)) **(not measured)**: they need pointer input, and AX cannot set column widths.
 - What «Más…» in Quick Actions opens. Pressing it would leave a menu open. The strings «Personalizar…» (Customize…, `N274`) and «Menú de acciones rápidas» (Quick Actions, `QK1`) suggest a menu with more actions and a Customize item **(not measured)**.
 - Hover, click and drag behaviour. These need the pointer.
 - Light mode.
