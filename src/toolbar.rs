@@ -62,7 +62,19 @@ pub fn toolbar(
 ) -> Titlebar {
     // Finder's Hide Toolbar leaves a plain title bar and hides the sidebar with it.
     if !shown {
-        return Titlebar::new().title(title);
+        let current = history.read().current().clone();
+        return Titlebar::new()
+            .title(title)
+            .map(current.as_local(), |bar, path| {
+                let icon = crate::icons::icon(path, 16.0);
+                bar.title_icon(
+                    icon.map_or(Image::system(Symbol::Folder), Image::data)
+                        .size(16.0),
+                )
+            })
+            .title_menu(crate::bars::path_menu(&current), move |path: String| {
+                history.write().push(Location::Local(PathBuf::from(path)))
+            });
     }
     let current = history.read().current().clone();
     let has_selection = !chosen.items.is_empty();

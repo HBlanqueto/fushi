@@ -996,7 +996,9 @@ impl Component for FinderWindow {
         let last_press = pressed_at.clone();
         let double_click = move |rows: Vec<usize>| {
             let command = bk::platform::modifier_flags().contains(Modifiers::CONTROL);
-            if !opens_apart(command, last_press.get().map(|at| at.elapsed())) {
+            let since_press = last_press.get().map(|at| at.elapsed());
+            let shows_toolbar = *toolbar_shown.peek();
+            if !opens_apart(command, since_press, shows_toolbar) {
                 return open_rows(rows);
             }
             let folder = |index: &usize| {
@@ -1008,7 +1010,7 @@ impl Component for FinderWindow {
             };
             let (folders, rest): (Vec<usize>, Vec<usize>) =
                 rows.into_iter().partition(|index| folder(index).is_some());
-            let tabbed = preferences.peek().open_folders_in_tabs;
+            let tabbed = preferences.peek().open_folders_in_tabs && shows_toolbar;
             for path in folders.iter().filter_map(folder) {
                 open_folder(&row_opener, Location::Local(path), tabbed);
             }
@@ -2033,6 +2035,25 @@ impl Component for FinderWindow {
         };
 
         let preview_pane = views::preview_pane(&items.read(), selection, on_action.clone());
+        let status_bar = || {
+            bars::status_bar(
+                *free_space.read(),
+                items.read().len(),
+                selected.len(),
+                (*mode.read() == ViewMode::Icons).then_some(icon_size),
+            )
+        };
+        // With the toolbar hidden Finder moves the status bar to the top, under the title (Apple's «Toolbar»).
+        let status_on_top = *status_bar_shown.read() && !*toolbar_shown.read();
+        let content = match status_on_top {
+            true => rect()
+                .width(Size::fill())
+                .height(Size::fill())
+                .child(content)
+                .safe_area_bar(VerticalEdge::Top, status_bar())
+                .into_element(),
+            false => content,
+        };
         // Finder's path and status bars float over the views, which scroll behind them.
         let live_pane = rect()
             .width(Size::fill())
@@ -2055,14 +2076,7 @@ impl Component for FinderWindow {
                             path_menu.clone(),
                         )
                     }))
-                    .maybe_child(status_bar_shown.read().then(|| {
-                        bars::status_bar(
-                            *free_space.read(),
-                            items.read().len(),
-                            selected.len(),
-                            (*mode.read() == ViewMode::Icons).then_some(icon_size),
-                        )
-                    })),
+                    .maybe_child((*status_bar_shown.read() && !status_on_top).then(status_bar)),
             );
         let panes = match split_shown {
             false => live_pane.into_element(),
@@ -2418,8 +2432,15 @@ const APP_ICON: &[u8] =
     include_bytes!("../data/icons/hicolor/scalable/apps/org.malaysia.Fushi.svg");
 
 /// Whether an open is Finder's ⌘-double-click, which opens folders apart: ⌘ held and a press just before.
-fn opens_apart(command: bool, since_press: Option<std::time::Duration>) -> bool {
-    command && since_press.is_some_and(|since| since < std::time::Duration::from_millis(500))
+fn opens_apart(
+    command: bool,
+    since_press: Option<std::time::Duration>,
+    shows_toolbar: bool,
+) -> bool {
+    // With the toolbar hidden a double click opens a folder in a new window (Apple's «Open folders»).
+    let double_click =
+        since_press.is_some_and(|since| since < std::time::Duration::from_millis(500));
+    double_click && (command || !shows_toolbar)
 }
 
 /// An alert as Finder's: Fushi's icon badged on the caution sign, as Finder's warnings badge its own
@@ -4156,11 +4177,18 @@ mod tests {
     #[test]
     fn only_a_command_double_click_opens_folders_apart() {
         let just = Some(std::time::Duration::from_millis(80));
-        assert!(opens_apart(true, just));
-        assert!(!opens_apart(false, just));
+        assert!(opens_apart(true, just, true));
+        assert!(!opens_apart(false, just, true));
         // ⌘↓, or a spring-load long after the press that started the drag.
-        assert!(!opens_apart(true, None));
-        assert!(!opens_apart(true, Some(std::time::Duration::from_secs(2))));
+        assert!(!opens_apart(true, None, true));
+        assert!(!opens_apart(
+            true,
+            Some(std::time::Duration::from_secs(2)),
+            true
+        ));
+        // With the toolbar hidden any double click opens apart, and Open still opens in place.
+        assert!(opens_apart(false, just, false));
+        assert!(!opens_apart(false, None, false));
     }
 
     #[test]
