@@ -380,8 +380,9 @@ impl Component for FinderWindow {
         let items = use_memo(move || {
             let mut items = listing.read().clone();
             views::sort_by_folder_sizes(&mut items, *listed_order.read(), &folder_sizes.read());
-            match *grouping.read() {
-                Some(views::GroupBy::Kind) => items.sort_by_key(views::kind_group),
+            // Finder's gallery shows no groups, so it keeps the name order (sweep V25).
+            match (*grouping.read()).filter(|_| *mode.read() != ViewMode::Gallery) {
+                Some(views::GroupBy::Kind) => items.sort_by_cached_key(views::kind_group),
                 Some(views::GroupBy::Tags) => items.sort_by_key(views::tag_group),
                 None => {}
             }

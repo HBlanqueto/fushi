@@ -258,7 +258,7 @@ Group By «Clase» (Kind), 104 pt icons ([icon-view-groups-collapsed.png](../ref
 
 | Metric | Value | Source |
 |---|---|---|
-| Group order | «Carpetas» (Folders), «Aplicaciones» (Applications), «Documentos» (Documents), «Imágenes» (Images) | AX; keys `GROUP_DIRECTORIES`, `GROUP_APPLICATIONS`, `GROUP_DOCUMENTS`, `GROUP_IMAGES` |
+| Group order | «Carpetas» (Folders), «Aplicaciones» (Applications), «Documentos» (Documents), «Imágenes» (Images), then «Documentos PDF» (PDF Documents: documento.pdf), «Desarrollador» (Developer: script.sh) and «Otros» (Other: archivo.zip, grande.bin), read 2026-12-01 in the sweep's lab window | AX; keys `GROUP_DIRECTORIES`, `GROUP_APPLICATIONS`, `GROUP_DOCUMENTS`, `GROUP_IMAGES`; the last three are Spotlight's `PDF`, `SOURCE` and `OTHER` (`Metadata.framework` `GroupNames.strings`) |
 | Group | `AXSectionList` with the group name as description, full list width | AX |
 | Header | 32 pt tall at the section top | AX |
 | Header label | x = list left + 18, 21 pt tall frame, ink 11 pt cap height (about 15 pt bold), rgb(154,154,155) | AX, pixels |

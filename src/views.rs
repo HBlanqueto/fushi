@@ -41,7 +41,9 @@ use crate::menus::{
 };
 use crate::ops::Rename;
 use crate::view_options::{self, ListColumns, Options};
-use crate::{format, icons, info, location::Location, platform, preview_options, progress, tags};
+use crate::{
+    format, icons, info, location::Location, platform, preview_options, progress, quick_look, tags,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
@@ -651,8 +653,10 @@ fn finder_kind(item: &Item, width: f32) -> String {
     )
 }
 
-/// Finder's groups for Group By Kind, in Finder's order (`LocalizableMerged.strings` GROUP_*):
-/// folders, applications, documents, images, movies and music.
+/// Finder's groups for Group By Kind, in Finder's order: folders, applications, documents, images, movies, music, then
+/// Spotlight's PDF documents, developer and other (`GroupNames.strings`), as measured after images (sweep V21).
+// shortcut: extension lists stand in for the UTType tree, and movies and music before PDF documents is unmeasured;
+// read the content type when an item falls in the wrong group.
 pub fn kind_group(item: &Item) -> usize {
     let extension = item
         .path
@@ -670,7 +674,18 @@ pub fn kind_group(item: &Item) -> usize {
         ) => 3,
         (_, Some("mp4" | "mov" | "m4v" | "avi" | "mkv" | "webm" | "mpg" | "mpeg")) => 4,
         (_, Some("mp3" | "m4a" | "aac" | "wav" | "flac" | "aiff" | "ogg" | "opus")) => 5,
-        _ => 2,
+        (_, Some("pdf")) => 6,
+        (
+            _,
+            Some(
+                "sh" | "bash" | "zsh" | "fish" | "py" | "rs" | "c" | "h" | "cc" | "cpp" | "hpp"
+                | "m" | "swift" | "js" | "ts" | "java" | "go" | "rb" | "pl" | "php" | "lua",
+            ),
+        ) => 7,
+        (_, Some("txt" | "text" | "md" | "csv" | "rtf" | "doc" | "docx" | "odt" | "pages")) => 2,
+        // Spotlight's Other holds what is neither a known kind nor text: an archive, an unknown binary.
+        _ if quick_look::text(&item.path).is_some() => 2,
+        _ => 8,
     }
 }
 
@@ -698,6 +713,9 @@ fn kind_group_title(group: usize) -> String {
         3 => tr!("group-images"),
         4 => tr!("group-movies"),
         5 => tr!("group-music"),
+        6 => tr!("group-pdf"),
+        7 => tr!("group-developer"),
+        8 => tr!("group-other"),
         _ => tr!("group-documents"),
     }
     .to_string()
@@ -2937,6 +2955,10 @@ mod tests {
         assert_eq!(kind_group(&item("foto.PNG", false, 1, 1)), 3);
         assert_eq!(kind_group(&item("clip.mov", false, 1, 1)), 4);
         assert_eq!(kind_group(&item("tema.mp3", false, 1, 1)), 5);
+        assert_eq!(kind_group(&item("documento.pdf", false, 1, 1)), 6);
+        assert_eq!(kind_group(&item("script.sh", false, 1, 1)), 7);
+        assert_eq!(kind_group(&item("archivo.zip", false, 1, 1)), 8);
+        assert_eq!(kind_group(&item("grande.bin", false, 1, 1)), 8);
     }
 
     #[test]
