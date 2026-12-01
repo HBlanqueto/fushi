@@ -330,6 +330,6 @@ Each item `AXGroup` has `AXIndex` (1–17, row-major order here), `AXNextContent
 - **Mouse behavior:** rubber band, click, Command/Shift-click, drag and drop, hover tooltips, the horizontal scrolling of a collapsed group row.
 - **Keyboard behavior:** no key was posted (see Keyboard).
 - **Light appearance.** All colors are Dark mode.
-- **Item info for images.** The test PNG and JPG show no dimensions; why was not found.
+- **Item info for images.** The test PNG and JPG show no dimensions. They lay in `/private/tmp`, which Spotlight does not index, and Finder reads a picture's dimensions from Spotlight. In an indexed folder it was not measured: «Mostrar información» there is the panel's app-wide checkbox (AppleScript's `shows item info` is ignored and not kept).
 - **Arranged grid at other text sizes and with item info or right labels.** Only icon size and grid spacing were swept in arranged mode.
 - **Exact formulas.** The pitch rules above fit the measured points to ±1–2 pt; Finder's own constants were not found.

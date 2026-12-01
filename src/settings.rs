@@ -28,7 +28,7 @@ use crate::places::{Place, PlaceKind};
 use crate::platform::{self, Volume};
 use crate::split::PaneId;
 use crate::tags::{self, COLORS, TagColor};
-use crate::view_options::ColumnView;
+use crate::view_options::{ColumnView, Options, TEXT_SIZES, use_field};
 use crate::views::{self, FolderView, ViewMode};
 use crate::{icons, ops, sidebar, window};
 
@@ -1479,7 +1479,6 @@ const VIEW_LABEL_WIDTH: f32 = 170.0;
 const VIEW_POPUP_WIDTH: f32 = 180.0;
 // Leaves room for «512 × 512» after the icon size slider.
 const VIEW_SLIDER_WIDTH: f32 = 112.0;
-const TEXT_SIZES: [&str; 7] = ["10", "11", "12", "13", "14", "15", "16"];
 
 fn mode_index(mode: ViewMode) -> usize {
     MODES.iter().position(|&each| each == mode).unwrap_or(0)
@@ -1534,15 +1533,27 @@ fn text_sizes(selection: State<usize>) -> PopUpButton {
             |popup, size| popup.item(*size),
         )
         .width(Size::px(VIEW_POPUP_WIDTH))
-        .disabled(true)
 }
 
 fn slider(label: &'static str, value: State<f32>, width: f32) -> Slider {
     Slider::new(label, value).style(move |style: SliderStyle| SliderStyle { width, ..style })
 }
 
-fn row_of(label: &'static str, checked: bool) -> Rect {
-    row(26.0, 20.0, unavailable(label, checked))
+fn row_of(label: &'static str, checked: State<bool>) -> Rect {
+    row(26.0, 20.0, Checkbox::new(label, checked))
+}
+
+/// A text size popup's index (10 pt first) bound to a size in points.
+fn text_size_of<S: 'static>(
+    source: State<S>,
+    read: impl Fn(&S) -> f32 + Copy + 'static,
+    write: impl Fn(&mut S, f32) + Copy + 'static,
+) -> State<usize> {
+    use_field(
+        source,
+        move |stored| (read(stored) as usize).saturating_sub(10),
+        move |stored, index| write(stored, (index + 10) as f32),
+    )
 }
 
 #[derive(PartialEq)]
@@ -1564,6 +1575,7 @@ impl Component for ViewPane {
         });
         let grouped = use_state(|| stored.grouped);
         let icon_size = use_state(|| stored.icon_size);
+        let options = use_state(|| stored.options);
         let shown = use_state(|| 0usize);
         let asking = use_state(|| false);
         let d = Preferences::default();
@@ -1584,23 +1596,24 @@ impl Component for ViewPane {
                 .read()
                 .checked_sub(1)
                 .map(|index| views::SORT_MENU[index].1);
-            let view = FolderView::new(
+            let mut view = FolderView::new(
                 MODES[*mode.read()],
                 (arrangement.or(Some(views::SORT_MENU[0].1)), arrangement),
                 *icon_size.read(),
                 *grouped.read(),
                 defaults.peek().snaps_to_grid,
             );
+            view.options = *options.read();
             let mut defaults = defaults;
             defaults.set_if_modified(view);
         });
         let count = own.read().folder_views_v2.len();
         let titles = mode_titles();
         let options = match *shown.read() {
-            0 => IconOptions(icon_size).into_element(),
-            1 => ListOptions.into_element(),
+            0 => IconOptions(icon_size, options).into_element(),
+            1 => ListOptions(options).into_element(),
             2 => ColumnOptions.into_element(),
-            _ => GalleryOptions.into_element(),
+            _ => GalleryOptions(options).into_element(),
         };
         let open_as = mode_popup(tr!("open-folders-as"), mode);
         let sort_by = views::SORT_MENU
@@ -1682,14 +1695,28 @@ impl Component for ViewPane {
 }
 
 #[derive(PartialEq)]
-struct IconOptions(State<f32>);
+struct IconOptions(State<f32>, State<Options>);
 
 impl Component for IconOptions {
     fn render(&self) -> impl IntoElement {
-        let size = self.0;
-        let spacing = use_state(|| 40.0f32);
-        let text = use_state(|| 2usize);
-        let label = use_state(|| 0usize);
+        let (size, options) = (self.0, self.1);
+        let spacing = use_field(
+            options,
+            |o| o.grid_spacing,
+            |o, value| o.grid_spacing = value,
+        );
+        let text = text_size_of(
+            options,
+            |o| o.icon_text_size,
+            |o, size| o.icon_text_size = size,
+        );
+        let label = use_field(
+            options,
+            |o| o.label_right as usize,
+            |o, index| o.label_right = index == 1,
+        );
+        let info = use_field(options, |o| o.item_info, |o, on| o.item_info = on);
+        let preview = use_field(options, |o| o.icon_preview, |o, on| o.icon_preview = on);
         VStack::new()
             .spacing(0.0)
             .cross_align(Alignment::Start)
@@ -1709,63 +1736,86 @@ impl Component for IconOptions {
             ))
             .child(labeled(
                 tr!("grid-spacing"),
-                false,
-                slider(tr!("grid-spacing"), spacing, VIEW_POPUP_WIDTH)
-                    .range(0.0..=100.0)
-                    .disabled(true),
+                true,
+                slider(tr!("grid-spacing"), spacing, VIEW_POPUP_WIDTH).range(1.0..=100.0),
             ))
-            .child(labeled(tr!("text-size"), false, text_sizes(text)))
+            .child(labeled(tr!("text-size"), true, text_sizes(text)))
             .child(labeled(
                 tr!("label-position"),
-                false,
+                true,
                 PopUpButton::new(tr!("label-position"), label)
                     .item(tr!("label-bottom"))
                     .item(tr!("label-right"))
-                    .width(Size::px(VIEW_POPUP_WIDTH))
-                    .disabled(true),
+                    .width(Size::px(VIEW_POPUP_WIDTH)),
             ))
-            .child(row_of(tr!("show-item-info"), false))
-            .child(row_of(tr!("show-icon-preview"), true))
+            .child(row_of(tr!("show-item-info"), info))
+            .child(row_of(tr!("show-icon-preview"), preview))
     }
 }
 
 #[derive(PartialEq)]
-struct ListOptions;
+struct ListOptions(State<Options>);
 
 impl Component for ListOptions {
     fn render(&self) -> impl IntoElement {
-        let icons = use_state(|| 0usize);
-        let text = use_state(|| 3usize);
-        let column =
-            |label: &'static str, checked: bool| row(22.0, 38.0, unavailable(label, checked));
+        let options = self.0;
+        let icons = use_field(
+            options,
+            |o| o.list_large_icons as usize,
+            |o, index| o.list_large_icons = index == 1,
+        );
+        let text = text_size_of(
+            options,
+            |o| o.list_text_size,
+            |o, size| o.list_text_size = size,
+        );
+        let relative = use_field(options, |o| o.relative_dates, |o, on| o.relative_dates = on);
+        let sizes = use_field(
+            options,
+            |o| o.calculate_sizes,
+            |o, on| o.calculate_sizes = on,
+        );
+        let preview = use_field(
+            options,
+            |o| o.list_icon_preview,
+            |o, on| o.list_icon_preview = on,
+        );
+        let column = move |label: &'static str, column: usize, height: f32| {
+            let bit = 1u16 << column;
+            let shown = use_field(
+                options,
+                move |o| o.list_columns & bit != 0,
+                move |o, on| {
+                    o.list_columns = if on {
+                        o.list_columns | bit
+                    } else {
+                        o.list_columns & !bit
+                    }
+                },
+            );
+            row(height, 38.0, Checkbox::new(label, shown))
+        };
         VStack::new()
             .spacing(0.0)
             .cross_align(Alignment::Start)
             .child(labeled(
                 tr!("icon-size-label"),
-                false,
+                true,
                 PopUpButton::new(tr!("icon-size-label"), icons)
                     .item(tr!("icon-size-small"))
                     .item(tr!("icon-size-large"))
-                    .width(Size::px(VIEW_POPUP_WIDTH))
-                    .disabled(true),
+                    .width(Size::px(VIEW_POPUP_WIDTH)),
             ))
-            .child(labeled(tr!("text-size"), false, text_sizes(text)))
-            .child(row(
-                24.0,
-                20.0,
-                rect()
-                    .opacity(CheckboxStyle::tengen().disabled_opacity)
-                    .child(heading(tr!("show-columns"))),
-            ))
-            .child(column(tr!("date-modified"), true))
-            .child(column(tr!("date-created"), false))
-            .child(column(tr!("size"), true))
-            .child(column(tr!("kind"), true))
-            .child(row(26.0, 38.0, unavailable(tr!("tags"), false)))
-            .child(row_of(tr!("use-relative-dates"), true))
-            .child(row_of(tr!("calculate-all-sizes"), false))
-            .child(row_of(tr!("show-icon-preview"), true))
+            .child(labeled(tr!("text-size"), true, text_sizes(text)))
+            .child(row(24.0, 20.0, heading(tr!("show-columns"))))
+            .child(column(tr!("date-modified"), views::DATE_MODIFIED, 22.0))
+            .child(column(tr!("date-created"), views::DATE_CREATED, 22.0))
+            .child(column(tr!("size"), views::SIZE, 22.0))
+            .child(column(tr!("kind"), views::KIND, 22.0))
+            .child(column(tr!("tags"), views::TAGS, 26.0))
+            .child(row_of(tr!("use-relative-dates"), relative))
+            .child(row_of(tr!("calculate-all-sizes"), sizes))
+            .child(row_of(tr!("show-icon-preview"), preview))
     }
 }
 
@@ -1774,36 +1824,62 @@ struct ColumnOptions;
 
 impl Component for ColumnOptions {
     fn render(&self) -> impl IntoElement {
-        let text = use_state(|| 3usize);
+        // Column view's options are the app's, as the ⌘J panel's: one set under `column_view`.
+        let stored = use_app_storage("column_view", ColumnView::default());
+        let text = text_size_of(stored, |c| c.text_size, |c, size| c.text_size = size);
+        let icons = use_field(stored, |c| c.icons, |c, on| c.icons = on);
+        let icon_preview = use_field(stored, |c| c.icon_preview, |c, on| c.icon_preview = on);
+        let preview = use_field(stored, |c| c.preview, |c, on| c.preview = on);
+        let fits = use_field(stored, |c| c.fits_names, |c, on| c.fits_names = on);
         VStack::new()
             .spacing(0.0)
             .cross_align(Alignment::Start)
-            .child(labeled(tr!("text-size"), false, text_sizes(text)))
-            .child(row_of(tr!("show-icons"), true))
-            .child(row_of(tr!("show-icon-preview"), true))
-            .child(row_of(tr!("show-preview-column"), true))
+            .child(labeled(tr!("text-size"), true, text_sizes(text)))
+            .child(row_of(tr!("show-icons"), icons))
+            .child(row_of(tr!("show-icon-preview"), icon_preview))
+            .child(row_of(tr!("show-preview-column"), preview))
+            .child(row_of(tr!("resize-columns-to-fit"), fits))
     }
 }
 
 #[derive(PartialEq)]
-struct GalleryOptions;
+struct GalleryOptions(State<Options>);
 
 impl Component for GalleryOptions {
     fn render(&self) -> impl IntoElement {
-        let thumbnails = use_state(|| 48.0f32);
+        let options = self.0;
+        // Finder's three thumbnail sizes, 32, 48 and 64 pt: the slider snaps to them.
+        let thumbnails = use_field(
+            options,
+            |o| 32.0 + 16.0 * o.thumbnail_size as f32,
+            |o, value| o.thumbnail_size = ((value - 32.0) / 16.0).round().clamp(0.0, 2.0) as usize,
+        );
+        let preview = use_field(
+            options,
+            |o| o.gallery_preview,
+            |o, on| o.gallery_preview = on,
+        );
+        let icon_preview = use_field(
+            options,
+            |o| o.gallery_icon_preview,
+            |o, on| o.gallery_icon_preview = on,
+        );
+        let names = use_field(
+            options,
+            |o| o.gallery_filenames,
+            |o, on| o.gallery_filenames = on,
+        );
         VStack::new()
             .spacing(0.0)
             .cross_align(Alignment::Start)
             .child(labeled(
                 tr!("thumbnail-size"),
-                false,
-                slider(tr!("thumbnail-size"), thumbnails, VIEW_POPUP_WIDTH)
-                    .range(32.0..=80.0)
-                    .disabled(true),
+                true,
+                slider(tr!("thumbnail-size"), thumbnails, VIEW_POPUP_WIDTH).range(32.0..=64.0),
             ))
-            .child(row_of(tr!("show-preview-column"), true))
-            .child(row_of(tr!("show-icon-preview"), true))
-            .child(row_of(tr!("show-filename"), false))
+            .child(row_of(tr!("show-preview-column"), preview))
+            .child(row_of(tr!("show-icon-preview"), icon_preview))
+            .child(row_of(tr!("show-filename"), names))
     }
 }
 

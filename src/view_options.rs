@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -97,10 +98,14 @@ pub struct ColumnView {
 thread_local! {
     // Each folder's item count, kept while the folder's modification time stays: tiles draw often.
     static COUNTS: RefCell<HashMap<PathBuf, (SystemTime, usize)>> = RefCell::new(HashMap::new());
+    static PIXEL_SIZES: RefCell<HashMap<PathBuf, KnownSize>> = RefCell::new(HashMap::new());
 }
 
+/// A picture's pixel size as read at its modification time.
+type KnownSize = (SystemTime, Option<(u32, u32)>);
+
 /// Icon view's «Mostrar información» line, as Finder writes it (icon-view.md "Show item info"): a folder's item count,
-/// an archive's or a disk image's size; nothing for documents, pictures and apps.
+/// a picture's pixel size (Apple's Mac User Guide), an archive's or a disk image's size; nothing for documents and apps.
 pub fn item_info(item: &Item) -> Option<String> {
     if item.is_dir && !platform::is_package(&item.path) {
         let modified = std::fs::metadata(&item.path)
@@ -125,9 +130,34 @@ pub fn item_info(item: &Item) -> Option<String> {
         return Some(tr!("item-info-count", count = count).to_string());
     }
     let extension = item.path.extension()?.to_string_lossy().to_lowercase();
+    if views::PICTURES.contains(&extension.as_str()) {
+        // As Get Info's More Info writes dimensions.
+        return pixel_size(item).map(|(width, height)| format!("{width} × {height}"));
+    }
     SIZED
         .contains(&extension.as_str())
         .then(|| format::byte_count(item.size))
+}
+
+/// A picture's pixel size from its header, kept while its modification time stays: tiles draw often.
+fn pixel_size(item: &Item) -> Option<(u32, u32)> {
+    let modified = item.modified?;
+    let known = PIXEL_SIZES.with(|sizes| sizes.borrow().get(&item.path).copied());
+    if let Some((_, size)) = known.filter(|(when, _)| *when == modified) {
+        return size;
+    }
+    // Skia reads the size from the header; a JPEG's EXIF and colour profile can push it past the first few KB.
+    let mut header = Vec::new();
+    let size = std::fs::File::open(&item.path)
+        .and_then(|file| file.take(256 * 1024).read_to_end(&mut header))
+        .ok()
+        .and_then(|_| bk::symbol::pixel_size(&header));
+    PIXEL_SIZES.with(|sizes| {
+        sizes
+            .borrow_mut()
+            .insert(item.path.clone(), (modified, size))
+    });
+    size
 }
 
 // The file types whose Finder info line is their size, as the lab's zip and binaries showed.
@@ -227,21 +257,22 @@ pub struct ListColumns {
 }
 
 /// A window's State that follows one field of the folder's `Options` and writes it back when its control changes it.
-fn use_options_field<T: Clone + PartialEq + 'static>(
-    options: State<Options>,
-    read: fn(&Options) -> T,
-    write: fn(&mut Options, T),
+/// A control's state bound both ways to one field of a stored `source`, such as a folder's or the defaults' options.
+pub fn use_field<S: 'static, T: Clone + PartialEq + 'static>(
+    source: State<S>,
+    read: impl Fn(&S) -> T + Copy + 'static,
+    write: impl Fn(&mut S, T) + Copy + 'static,
 ) -> State<T> {
-    let field = use_state(|| read(&options.peek()));
+    let field = use_state(|| read(&source.peek()));
     use_side_effect(move || {
         let mut field = field;
-        field.set_if_modified(read(&options.read()));
+        field.set_if_modified(read(&source.read()));
     });
     use_side_effect(move || {
         let value = field.read().clone();
-        if read(&options.peek()) != value {
-            let mut options = options;
-            write(&mut options.write(), value);
+        if read(&source.peek()) != value {
+            let mut source = source;
+            write(&mut source.write(), value);
         }
     });
     field
@@ -270,17 +301,17 @@ fn widths_of(options: &Options) -> Vec<Option<f32>> {
 /// The list columns of the window's folder, which the panel, the header's menu, its drags and its dividers edit.
 pub fn use_list_columns(options: State<Options>) -> ListColumns {
     ListColumns {
-        hidden: use_options_field(options, hidden_of, |options, hidden| {
+        hidden: use_field(options, hidden_of, |options, hidden| {
             options.list_columns = shown_mask(&hidden)
         }),
-        order: use_options_field(options, order_of, |options, order| {
+        order: use_field(options, order_of, |options, order| {
             options
                 .list_order
                 .iter_mut()
                 .zip(order)
                 .for_each(|(slot, column)| *slot = column as u8)
         }),
-        widths: use_options_field(options, widths_of, |options, widths| {
+        widths: use_field(options, widths_of, |options, widths| {
             options
                 .list_widths
                 .iter_mut()
@@ -554,7 +585,7 @@ fn use_mirror<T: Clone + PartialEq + Default + 'static>(
 
 const MARGIN: f32 = 19.0;
 const POPUP_WIDTH: f32 = 173.0;
-const TEXT_SIZES: [&str; 7] = ["10", "11", "12", "13", "14", "15", "16"];
+pub const TEXT_SIZES: [&str; 7] = ["10", "11", "12", "13", "14", "15", "16"];
 
 fn at(x: f32, y: f32, child: impl IntoElement) -> Rect {
     rect()
@@ -1232,6 +1263,29 @@ mod tests {
         assert_eq!(folder_bytes(&dir.join("a"), &running), Some(2));
         assert_eq!(folder_bytes(&dir, &AtomicBool::new(true)), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_pictures_info_line_is_its_pixel_size() {
+        const PNG_3_BY_2: [u8; 73] = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 2,
+            8, 2, 0, 0, 0, 18, 22, 241, 77, 0, 0, 0, 16, 73, 68, 65, 84, 120, 156, 99, 248, 207,
+            192, 0, 65, 12, 112, 22, 0, 65, 210, 5, 251, 135, 240, 185, 72, 0, 0, 0, 0, 73, 69, 78,
+            68, 174, 66, 96, 130,
+        ];
+        let path = std::env::temp_dir().join(format!("fushi-picture-{}.png", std::process::id()));
+        std::fs::write(&path, PNG_3_BY_2).unwrap();
+        let picture = Item {
+            name: "picture.png".into(),
+            display: "picture.png".into(),
+            modified: std::fs::metadata(&path).unwrap().modified().ok(),
+            path: path.clone(),
+            is_dir: false,
+            size: 73,
+            tags: Vec::new(),
+        };
+        assert_eq!(item_info(&picture).as_deref(), Some("3 × 2"));
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

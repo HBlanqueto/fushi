@@ -1970,11 +1970,13 @@ fn stack(items: &[Item], side: f32) -> Element {
         .into_element()
 }
 
+/// The extensions of the pictures Fushi reads itself (Skia's decoders).
+pub const PICTURES: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+
 // Finder previews a picture itself, fitted to the box, not its thumbnail.
 // shortcut: pictures are told by their extension and read whole; read the MIME type and cap the size when large
 // files show the cost.
 fn picture_bytes(item: &Item) -> Option<Vec<u8>> {
-    const PICTURES: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
     let extension = item.path.extension()?.to_str()?.to_ascii_lowercase();
     PICTURES
         .contains(&extension.as_str())
