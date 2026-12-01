@@ -265,12 +265,12 @@ pub fn content(
                 let (width, height) = content_size;
                 rect()
                     .expanded()
-                    .padding(Gaps::new(insets.top, 0.0, insets.bottom, 0.0))
+                    .padding(Gaps::new(insets.top, insets.trailing, insets.bottom, 0.0))
                     .child(gallery_view(
                         &items,
                         selection,
                         move |rows| open(rows),
-                        (width, height - insets.top - insets.bottom),
+                        (width - insets.trailing, height - insets.top - insets.bottom),
                         (on_action.clone(), place, grouped),
                         selection_frame.clone(),
                         options,
@@ -340,6 +340,21 @@ pub fn content(
 
 /// A view laid out with the insets of the bars floating over it, for views that do not scroll by
 /// themselves (a BK `ScrollView` pads its content by them on its own).
+/// Keeps the width the preview pane covers of the window's views, for what the window measures around them.
+#[derive(PartialEq)]
+pub struct CoveredWidth(pub State<f32>);
+
+impl Component for CoveredWidth {
+    fn render(&self) -> impl IntoElement {
+        let trailing = use_safe_area_insets().trailing;
+        let mut covered = self.0;
+        use_side_effect_with_deps(&trailing, move |&trailing| {
+            covered.set_if_modified(trailing)
+        });
+        rect()
+    }
+}
+
 struct InSafeArea(Rc<dyn Fn(SafeAreaInsets) -> Element>);
 
 impl InSafeArea {

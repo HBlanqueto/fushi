@@ -158,6 +158,8 @@ impl Component for FinderWindow {
         icons::use_icon_updates();
         let expanded = use_state(HashSet::<PathBuf>::new);
         let content_size = use_state(|| (0.0f32, 0.0f32));
+        // What the preview pane covers of that width, where the views lay out under it.
+        let covered = use_state(|| 0.0f32);
         let grouped = use_state(|| false);
         let snaps_to_grid = use_state(|| false);
         // View ▸ Show View Options: the folder's options for each view.
@@ -1094,7 +1096,7 @@ impl Component for FinderWindow {
                     let (pitch, columns) = views::icon_grid(
                         *icon_size.peek(),
                         *view_settings.peek(),
-                        content_size.peek().0,
+                        content_size.peek().0 - *covered.peek(),
                     );
                     let cleaned: Vec<usize> = match id == CLEAN_UP.id {
                         true => (0..listed.len()).collect(),
@@ -2216,6 +2218,7 @@ impl Component for FinderWindow {
                         let mut content_size = content_size;
                         content_size.set_if_modified((event.area.width(), event.area.height()));
                     })
+                    .child(views::CoveredWidth(covered))
                     .child(panes),
             )
             .safe_area_bar(
@@ -2269,6 +2272,7 @@ impl Component for FinderWindow {
                         inspector_width: views::PREVIEW_PANE_WIDTH,
                         ..style
                     })
+                    .automatically_adjusts_safe_area_insets(true)
                     .inspector_column_width(
                         views::PREVIEW_PANE_MIN,
                         views::PREVIEW_PANE_MAX,
