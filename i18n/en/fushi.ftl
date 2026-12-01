@@ -296,6 +296,7 @@ paste-items = { $count ->
 }
 put-back = Put Back
 undo-title = { $action ->
+    [tag-clear] Undo Remove All Tags
     [rotate-left] Undo Rotate Left
     [rotate-right] Undo Rotate Right
     [tags-edit] Undo Edit Tags
@@ -322,6 +323,7 @@ undo-title = { $action ->
    *[other] Undo
 }
 redo-title = { $action ->
+    [tag-clear] Redo Remove All Tags
     [rotate-left] Redo Rotate Left
     [rotate-right] Redo Rotate Right
     [tags-edit] Redo Edit Tags

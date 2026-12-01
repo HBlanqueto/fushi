@@ -1326,6 +1326,7 @@ impl Component for FinderWindow {
                     let mut revision = files.revision;
                     *revision.write() += 1;
                 }
+                _ if id == CLEAR_TAGS => files.clear_tags(),
                 _ if TAG_DOTS.contains(&id) => {
                     let color = TAG_DOTS
                         .iter()
@@ -1552,6 +1553,7 @@ impl Component for FinderWindow {
             }
         });
         let menu_handle = handle.clone();
+        let key_handle = handle.clone();
         // Customize Folder's «+» menu asks its window for these from the popover.
         let forwarded = handle.clone();
         use_side_effect(move || {
@@ -2359,6 +2361,14 @@ impl Component for FinderWindow {
                             let shown = !*show_hidden.peek();
                             let _ = set_default(ID, "show_hidden_files", &shown);
                         }
+                        // Finder's ⌃1–⌃7 toggle the File menu's tag dots and ⌃0 removes every tag; the kit reads the
+                        // Mac's Control as Super.
+                        let only_control = held.contains(Modifiers::META)
+                            && !held
+                                .intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT);
+                        if let Some(key) = tag_key(event.code).filter(|_| only_control) {
+                            key_handle(key);
+                        }
                         // Finder's hidden ⌘+ and ⌘− (Increase / Decrease Icon Size) step the icon view's size, which
                         // the slider and View Options write too.
                         let bigger = match &event.key {
@@ -2872,6 +2882,29 @@ fn enclosing(location: &Location, volumes: &[Volume]) -> Option<Location> {
         false => location.parent(),
     }
 }
+
+/// The menu id a Control-digit runs: ⌃1–⌃7 the File menu's tag dots, ⌃0 the removal of every tag.
+fn tag_key(code: Code) -> Option<&'static str> {
+    let digit = [
+        Code::Digit0,
+        Code::Digit1,
+        Code::Digit2,
+        Code::Digit3,
+        Code::Digit4,
+        Code::Digit5,
+        Code::Digit6,
+        Code::Digit7,
+    ]
+    .iter()
+    .position(|key| *key == code)?;
+    match digit {
+        0 => Some(CLEAR_TAGS),
+        n => TAG_DOTS.get(n - 1).copied(),
+    }
+}
+
+/// ⌃0's id: it is no menu item in Finder.
+const CLEAR_TAGS: &str = "clear-tags";
 
 // shortcut: Finder's ⌘+ step was not measured; 16 pt is the slider's tick, within its 16–512 range.
 /// The icon size ⌘+ (`bigger`) or ⌘− gives: the next 16 pt step up or down, within `bars::ICON_SIZES`.
@@ -3925,6 +3958,40 @@ impl Files {
 
     /// Adds the tag `name` to `paths`, or takes it from them when all have it, as one undo step titled with the tag as
     /// Finder's (N79, N77); returns whether it was added.
+    /// ⌃0: the selected items lose every tag, one undo step (Finder's N79.2).
+    fn clear_tags(self) {
+        let paths = self.selected();
+        let changes: Vec<Change> = paths
+            .iter()
+            .filter_map(|path| {
+                let before = tags::tags(path);
+                if before.is_empty() {
+                    return None;
+                }
+                match tags::set_tags(path, &[]) {
+                    Ok(()) => Some(Change::Tagged {
+                        path: path.clone(),
+                        before,
+                        after: Vec::new(),
+                    }),
+                    Err(error) => {
+                        self.notice(tr!("operation-failed"), error.to_string());
+                        None
+                    }
+                }
+            })
+            .collect();
+        icons::restyle(&paths);
+        self.record(Step {
+            action: "tag-clear",
+            name: String::new(),
+            count: changes.len(),
+            changes,
+        });
+        let mut revision = self.revision;
+        *revision.write() += 1;
+    }
+
     fn toggle_tag(self, paths: &[PathBuf], name: &str) -> bool {
         let adding = !tags::all_have(paths, name);
         let before: Vec<Vec<String>> = paths.iter().map(|path| tags::tags(path)).collect();
@@ -4469,6 +4536,14 @@ mod tests {
             SEEN.set(undo.read().len());
             rect()
         }
+    }
+
+    #[test]
+    fn control_digits_run_the_tag_dots_and_zero_clears() {
+        assert_eq!(tag_key(Code::Digit1), Some(TAG_DOTS[0]));
+        assert_eq!(tag_key(Code::Digit7), Some(TAG_DOTS[6]));
+        assert_eq!(tag_key(Code::Digit0), Some(CLEAR_TAGS));
+        assert_eq!(tag_key(Code::Digit8), None);
     }
 
     #[test]

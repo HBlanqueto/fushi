@@ -299,6 +299,7 @@ paste-items = { $count ->
 }
 put-back = Sacar del basurero
 undo-title = { $action ->
+    [tag-clear] Deshacer eliminación de todas las etiquetas
     [rotate-left] Deshacer giro a la izquierda
     [rotate-right] Deshacer giro a la derecha
     [tags-edit] Deshacer edición de etiquetas
@@ -325,6 +326,7 @@ undo-title = { $action ->
    *[other] Deshacer
 }
 redo-title = { $action ->
+    [tag-clear] Rehacer eliminación de todas las etiquetas
     [rotate-left] Rehacer giro a la izquierda
     [rotate-right] Rehacer giro a la derecha
     [tags-edit] Rehacer edición de etiquetas
