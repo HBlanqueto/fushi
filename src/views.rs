@@ -453,6 +453,7 @@ impl Component for PreviewPane {
     fn render(&self) -> impl IntoElement {
         let mut viewport = use_state(|| f32::INFINITY);
         let mut under_band = use_state(|| false);
+        let mut option_held = use_state(|| false);
         let choices = preview_options::use_choices();
         let shown = !self.items.is_empty();
         let band = shown
@@ -498,13 +499,34 @@ impl Component for PreviewPane {
                             .child(Divider::new())
                     })),
             )
-            .maybe_child(band.then(|| quick_actions(&self.items, self.on_action.clone())))
+            .maybe_child(band.then(|| {
+                // Holding Option turns Finder's Rotate Left into Rotate Right.
+                rect()
+                    .width(Size::fill())
+                    .on_global_key_down(move |event: Event<KeyboardEventData>| {
+                        option_held.set_if_modified(
+                            event.modifiers.contains(Modifiers::ALT)
+                                || event.key == Key::Named(NamedKey::Alt),
+                        )
+                    })
+                    .on_global_key_up(move |event: Event<KeyboardEventData>| {
+                        option_held.set_if_modified(
+                            event.modifiers.contains(Modifiers::ALT)
+                                && event.key != Key::Named(NamedKey::Alt),
+                        )
+                    })
+                    .child(quick_actions(
+                        &self.items,
+                        self.on_action.clone(),
+                        *option_held.read(),
+                    ))
+            }))
     }
 }
 
 // Finder's Quick Actions band at the foot of the pane: opaque in the content's color, «Más…» (More…)
 // centered. Fushi has no Quick Actions, so «Más…» opens the item's own actions.
-fn quick_actions(items: &[Item], on_action: Callback<String, ()>) -> Element {
+fn quick_actions(items: &[Item], on_action: Callback<String, ()>, rotates_right: bool) -> Element {
     // shortcut: the pane reads no place, so in the Trash its menu shows a folder's entries; pass the window's
     // place when the pane matters there.
     let place = MenuPlace {
@@ -513,8 +535,8 @@ fn quick_actions(items: &[Item], on_action: Callback<String, ()>) -> Element {
         sort: None,
         snaps: false,
     };
-    // Finder's band, left to right: Rotate Left for pictures it can turn, then More… (column-view.md "Quick Actions
-    // by file type"); Markup and Create PDF are Apple's own.
+    // Finder's band, left to right: Rotate Left (⌥ Rotate Right) for pictures it can turn, then More…
+    // (column-view.md "Quick Actions by file type"); Markup and Create PDF are Apple's own.
     let rotates = !items.is_empty()
         && items
             .iter()
@@ -548,11 +570,17 @@ fn quick_actions(items: &[Item], on_action: Callback<String, ()>) -> Element {
                 .cross_align(Alignment::Center)
                 .spacing(SPACE_2)
                 .maybe_child(rotates.then(|| {
-                    quick_action(
-                        Symbol::ArrowCounterclockwise,
-                        tr!("rotate-left").to_string(),
-                        move || rotation.call(ROTATE_LEFT.to_string()),
-                    )
+                    let (symbol, title, id) = match rotates_right {
+                        true => (Symbol::ArrowClockwise, tr!("rotate-right"), ROTATE_RIGHT),
+                        false => (
+                            Symbol::ArrowCounterclockwise,
+                            tr!("rotate-left"),
+                            ROTATE_LEFT,
+                        ),
+                    };
+                    quick_action(symbol, title.to_string(), move || {
+                        rotation.call(id.to_string())
+                    })
                 }))
                 .child(more),
         )
@@ -560,8 +588,8 @@ fn quick_actions(items: &[Item], on_action: Callback<String, ()>) -> Element {
 }
 
 // One of the band's actions: its glyph over its name, which Finder wraps on two lines within 74 pt.
-// shortcut: Finder's Rotate Left glyph is SF's `rotate.left`; BK has no such symbol yet, so it shows
-// `arrow.counterclockwise`.
+// shortcut: Finder's glyphs are SF's `rotate.left` and `rotate.right`; BK has neither yet, so the band shows
+// `arrow.counterclockwise` and `arrow.clockwise`.
 fn quick_action(symbol: Symbol, title: String, press: impl Fn() + 'static) -> Element {
     VStack::new()
         .center()
