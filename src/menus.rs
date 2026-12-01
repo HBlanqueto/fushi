@@ -552,17 +552,26 @@ pub const TAG_DOTS: [&str; 7] = [
     "tag-dot:6",
 ];
 
-/// Finder's row of color dots, in the File menu and in an item's context menu.
+/// Finder's row of tag dots, in the File menu and in an item's context menu: Settings ▸ Tags' favorites.
 pub fn tag_dots(enabled: bool) -> MenuItem {
     MenuItem::palette(
-        crate::tags::COLORS
+        TAG_DOTS
             .iter()
-            .zip(TAG_DOTS)
-            .map(|(color, id)| {
-                MenuItem::action(id, color.name())
-                    .with_icon(bk::menu::MenuIcon::Swatch(color.rgba()))
+            .enumerate()
+            .map(|(index, id)| {
+                let (name, color) = crate::tags::favorite(index);
+                MenuItem::action(*id, name)
+                    .with_icon(dot_icon(color))
                     .with_enabled(enabled)
             })
             .collect(),
     )
+}
+
+/// A tag dot's swatch; a tag without a color draws Finder's empty circle.
+pub fn dot_icon(color: Option<crate::tags::TagColor>) -> bk::menu::MenuIcon {
+    match color {
+        Some(color) => bk::menu::MenuIcon::Swatch(color.rgba()),
+        None => System(Symbol::Circle),
+    }
 }

@@ -15,7 +15,8 @@ use bk::app::{
 };
 use bk::drag::DragPayload;
 use bk::main_menu::{
-    use_menu_checked, use_menu_enabled, use_menu_hidden, use_menu_label, use_submenu_items,
+    use_menu_checked, use_menu_enabled, use_menu_hidden, use_menu_label, use_menu_update,
+    use_submenu_items,
 };
 use bk::menu::{MenuIcon, MenuItem};
 use bk::pasteboard::Pasteboard;
@@ -1394,13 +1395,9 @@ impl Component for FinderWindow {
                 }
                 _ if id == CLEAR_TAGS => files.clear_tags(),
                 _ if TAG_DOTS.contains(&id) => {
-                    let color = TAG_DOTS
-                        .iter()
-                        .position(|dot| *dot == id)
-                        .and_then(|index| tags::COLORS.get(index));
-                    if let Some(&color) = color {
-                        // A dot applies its color's tag as Settings ▸ Tags names it; a tag it adds is recently used.
-                        let name = preferences.peek().color_tag_name(color);
+                    if let Some(index) = TAG_DOTS.iter().position(|dot| *dot == id) {
+                        // A dot applies the favorite tag in its place; a tag it adds is recently used.
+                        let (name, _) = tags::favorite(index);
                         if files.toggle_tag(&files.selected(), &name) {
                             let mut recent_tags = recent_tags;
                             recent_tags.set(preferences.peek().recent_with(&name));
@@ -1908,8 +1905,29 @@ impl Component for FinderWindow {
         use_menu_enabled(PRINT.id, selected.iter().any(|item| !item.is_dir));
         use_menu_hidden(CUSTOMIZE_FOLDER.id, !one_folder);
         use_menu_enabled(CUSTOMIZE_FOLDER.id, one_folder && !in_trash);
-        for (&color, id) in tags::COLORS.iter().zip(TAG_DOTS) {
-            let name = preferences.read().color_tag_name(color);
+        // The dots stand for Settings ▸ Tags' favorites, each with the color its tag has.
+        tags::set_favorites({
+            let preferences = preferences.read();
+            let colors = preferences.tag_colors();
+            preferences
+                .favorite_tags
+                .iter()
+                .map(|name| {
+                    let color = colors
+                        .iter()
+                        .find(|(tag, _)| tag == name)
+                        .map(|(_, color)| *color);
+                    (name.clone(), color)
+                })
+                .collect()
+        });
+        for (index, &id) in TAG_DOTS.iter().enumerate() {
+            let (name, color) = tags::favorite(index);
+            use_menu_update(id, color, |item, color| {
+                if let MenuItem::Action { icon, .. } = item {
+                    *icon = Some(dot_icon(*color));
+                }
+            });
             use_menu_enabled(id, has_selection && !in_trash);
             use_menu_label(
                 id,

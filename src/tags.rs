@@ -34,6 +34,29 @@ pub enum TagColor {
     Gray,
 }
 
+/// The tags the dots stand for, in Settings ▸ Tags' favorites order, each with its color; empty until a window sets
+/// them, when the dots are the seven colors.
+static FAVORITES: Mutex<Vec<(String, Option<TagColor>)>> = Mutex::new(Vec::new());
+
+pub fn set_favorites(favorites: Vec<(String, Option<TagColor>)>) {
+    *FAVORITES.lock().unwrap_or_else(PoisonError::into_inner) = favorites;
+}
+
+// shortcut: fewer than seven favorites leave the color dots in the empty places, where Finder shows fewer dots; drop
+// them once BK menus take a palette that changes its length.
+/// The tag dot `index` stands for: Settings' favorite there, else the color in that place.
+pub fn favorite(index: usize) -> (String, Option<TagColor>) {
+    FAVORITES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(index)
+        .cloned()
+        .unwrap_or_else(|| {
+            let color = COLORS[index % COLORS.len()];
+            (color.name(), Some(color))
+        })
+}
+
 pub const COLORS: [TagColor; 7] = [
     TagColor::Red,
     TagColor::Orange,
@@ -285,6 +308,19 @@ fn dot_colors(tags: &[String], colored: &[(String, TagColor)]) -> Vec<TagColor> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dot_stands_for_the_favorite_in_its_place_else_its_color() {
+        assert_eq!(favorite(0), (TagColor::Red.name(), Some(TagColor::Red)));
+        set_favorites(vec![
+            ("Trabajo".into(), None),
+            ("Rojo".into(), Some(TagColor::Red)),
+        ]);
+        assert_eq!(favorite(0), ("Trabajo".into(), None));
+        assert_eq!(favorite(1), ("Rojo".into(), Some(TagColor::Red)));
+        assert_eq!(favorite(6), (TagColor::Gray.name(), Some(TagColor::Gray)));
+        set_favorites(Vec::new());
+    }
 
     #[test]
     fn dots_are_the_last_three_colored_tags_newest_first() {
