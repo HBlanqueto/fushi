@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use bk::app::{Publisher, set_default, use_published};
+use bk::drag::{DragEnd, DragOperation, DragPayload};
 use bk::menu::MenuItem;
 use bk::prelude::*;
 use bk::sidebar::SidebarSection;
@@ -121,6 +122,17 @@ pub fn sidebar(
             })
             .tag(place, location.clone())
             .style(finder_glyph);
+        // A favorite dragged between the rows moves there (`place_favorites`); dropped where nothing takes it, it
+        // leaves the sidebar, as Finder's.
+        let (dragged, left) = (path.clone(), path.clone());
+        let row = row.draggable(
+            move || DragPayload::Files(vec![dragged.clone()]),
+            move |end: DragEnd| {
+                if end.operation == DragOperation::None {
+                    let _ = forget_favorite(&left);
+                }
+            },
+        );
         menu(row, location, true)
     });
     let favorites = favorites.chain(added);
@@ -280,7 +292,7 @@ pub fn remove(places: &[Place], preferences: &Preferences, location: &Location) 
         .as_local()
         .filter(|path| favorites.iter().any(|kept| kept == path))
     {
-        return set_favorites(favorites.into_iter().filter(|kept| kept != path).collect());
+        return forget_favorite(path);
     }
     match location {
         Location::Recent => set_default(ID, "sidebar_recents", &false),
@@ -339,6 +351,15 @@ pub fn add_favorites(paths: &[PathBuf]) -> io::Result<()> {
     }
     favorites.extend(new);
     set_favorites(favorites)
+}
+
+fn forget_favorite(path: &Path) -> io::Result<()> {
+    set_favorites(
+        read_favorites()
+            .into_iter()
+            .filter(|kept| kept != path)
+            .collect(),
+    )
 }
 
 /// Items dropped between the favorites: each takes its place before the `at`th one, a favorite moving from where it was.
