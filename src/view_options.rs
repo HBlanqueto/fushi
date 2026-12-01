@@ -55,6 +55,10 @@ pub struct Options {
     pub list_icon_preview: bool,
     /// List view's «Mostrar columnas»: bit `n` shows column `n` (`views::DATE_MODIFIED` …); Name always shows.
     pub list_columns: u16,
+    /// List view's column order, left to right, by column index: the header's drag writes it.
+    pub list_order: [u8; LIST_COLUMNS],
+    /// List view's column widths by column index; 0 lets the column take the room left, as Name does.
+    pub list_widths: [f32; LIST_COLUMNS],
     /// Column view's four are the app's, as Finder's `StandardViewOptions > ColumnViewOptions`: never kept per
     /// folder; the window takes them from `ColumnView` before drawing (`with_columns`).
     #[serde(skip)]
@@ -208,6 +212,99 @@ fn components(color: Rgba) -> [u8; 4] {
 /// List view's columns, Name included.
 const LIST_COLUMNS: usize = 10;
 
+/// List view's columns as BK's Table keeps them: the hidden ones, their order and their widths.
+#[derive(Clone, Copy, PartialEq)]
+pub struct ListColumns {
+    pub hidden: State<Vec<usize>>,
+    pub order: State<Vec<usize>>,
+    pub widths: State<Vec<Option<f32>>>,
+}
+
+/// A window's State that follows one field of the folder's `Options` and writes it back when its control changes it.
+fn use_options_field<T: Clone + PartialEq + 'static>(
+    options: State<Options>,
+    read: fn(&Options) -> T,
+    write: fn(&mut Options, T),
+) -> State<T> {
+    let field = use_state(|| read(&options.peek()));
+    use_side_effect(move || {
+        let mut field = field;
+        field.set_if_modified(read(&options.read()));
+    });
+    use_side_effect(move || {
+        let value = field.read().clone();
+        if read(&options.peek()) != value {
+            let mut options = options;
+            write(&mut options.write(), value);
+        }
+    });
+    field
+}
+
+fn hidden_of(options: &Options) -> Vec<usize> {
+    hidden_columns(options.list_columns)
+}
+
+fn order_of(options: &Options) -> Vec<usize> {
+    options
+        .list_order
+        .iter()
+        .map(|&column| usize::from(column))
+        .collect()
+}
+
+fn widths_of(options: &Options) -> Vec<Option<f32>> {
+    options
+        .list_widths
+        .iter()
+        .map(|&width| (width > 0.0).then_some(width))
+        .collect()
+}
+
+/// The list columns of the window's folder, which the panel, the header's menu, its drags and its dividers edit.
+pub fn use_list_columns(options: State<Options>) -> ListColumns {
+    ListColumns {
+        hidden: use_options_field(options, hidden_of, |options, hidden| {
+            options.list_columns = shown_mask(&hidden)
+        }),
+        order: use_options_field(options, order_of, |options, order| {
+            options
+                .list_order
+                .iter_mut()
+                .zip(order)
+                .for_each(|(slot, column)| *slot = column as u8)
+        }),
+        widths: use_options_field(options, widths_of, |options, widths| {
+            options
+                .list_widths
+                .iter_mut()
+                .zip(widths)
+                .for_each(|(slot, width)| *slot = width.unwrap_or(0.0))
+        }),
+    }
+}
+
+/// The other Split View pane's list columns, which only show its folder's.
+pub fn use_shown_list_columns(options: impl Fn() -> Options + 'static) -> ListColumns {
+    let columns = ListColumns {
+        hidden: use_state(Vec::new),
+        order: use_state(Vec::new),
+        widths: use_state(Vec::new),
+    };
+    use_side_effect(move || {
+        let shown = options();
+        let ListColumns {
+            mut hidden,
+            mut order,
+            mut widths,
+        } = columns;
+        hidden.set_if_modified(hidden_of(&shown));
+        order.set_if_modified(order_of(&shown));
+        widths.set_if_modified(widths_of(&shown));
+    });
+    columns
+}
+
 /// The list columns `shown` hides, as BK's `Table::column_customization` keeps them.
 pub fn hidden_columns(shown: u16) -> Vec<usize> {
     (1..LIST_COLUMNS)
@@ -260,6 +357,13 @@ impl Default for Options {
             relative_dates: true,
             calculate_sizes: false,
             list_icon_preview: true,
+            list_order: std::array::from_fn(|column| column as u8),
+            list_widths: std::array::from_fn(|column| {
+                views::LIST_COLUMN_WIDTHS
+                    .iter()
+                    .find(|(listed, _)| *listed == column)
+                    .map_or(0.0, |(_, width)| *width)
+            }),
             list_columns: shown_mask(&[
                 views::DATE_CREATED,
                 views::DATE_LAST_OPENED,

@@ -40,7 +40,7 @@ use crate::menus::{
     view_options_item,
 };
 use crate::ops::Rename;
-use crate::view_options::{self, Options};
+use crate::view_options::{self, ListColumns, Options};
 use crate::{format, icons, info, platform, progress, tags};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,7 +68,7 @@ const COLUMN_ORDER: u8 = 1;
 // Finder's list view, measured at its 16 pt icons: 20 pt rows; Date Modified, Size and Kind start
 // 181, 97 and 121 wide, and Name takes the rest (docs/finder-behavior/list-view.md).
 const LIST_ROW_HEIGHT: f32 = 20.0;
-const LIST_COLUMN_WIDTHS: [(usize, f32); 9] = [
+pub const LIST_COLUMN_WIDTHS: [(usize, f32); 9] = [
     (DATE_MODIFIED, 181.0),
     (SIZE, 97.0),
     (KIND, 121.0),
@@ -147,7 +147,7 @@ pub fn content(
     place: MenuPlace,
     selection_frame: Callback<Area, ()>,
     options: Options,
-    list_hidden: State<Vec<usize>>,
+    list_columns: ListColumns,
     folder_sizes: &HashMap<PathBuf, u64>,
 ) -> Element {
     let menu = {
@@ -209,7 +209,7 @@ pub fn content(
                 open,
                 sort_order,
                 options,
-                (list_hidden, folder_sizes),
+                (list_columns, folder_sizes),
             )
             .on_selection_frame(selection_frame)
             .draggable(drag_payload(items))
@@ -1257,9 +1257,9 @@ fn list_view(
     open: impl Fn(Vec<usize>) + 'static,
     sort_order: State<Option<SortOrder>>,
     options: Options,
-    (hidden, folder_sizes): (State<Vec<usize>>, &HashMap<PathBuf, u64>),
+    (columns, folder_sizes): (ListColumns, &HashMap<PathBuf, u64>),
 ) -> Table {
-    let shown = |column: usize| !hidden.read().contains(&column);
+    let shown = |column: usize| !columns.hidden.read().contains(&column);
     let sizes: Rc<Vec<String>> = Rc::new(
         items
             .iter()
@@ -1319,71 +1319,69 @@ fn list_view(
                 .text_overflow(TextOverflow::Ellipsis)
         }
     };
-    LIST_COLUMN_WIDTHS
-        .into_iter()
-        .fold(
-            Table::new(
-                tr!("contents"),
-                [
-                    tr!("name"),
-                    tr!("date-modified"),
-                    tr!("date-created"),
-                    tr!("size"),
-                    tr!("kind"),
-                    tr!("tags"),
-                    tr!("version"),
-                    tr!("comments"),
-                    tr!("date-last-opened"),
-                    tr!("date-added"),
-                ],
-            ),
-            |table, (column, width)| table.column_width(column, width),
-        )
-        .style(move |style| TableStyle {
-            row_height,
-            icon_size,
-            font: Font {
-                size: options.list_text_size as u32,
-                ..style.font
-            },
-            header_label: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
-            ..style
-        })
-        .rows((*rows).clone())
-        .cell(DATE_MODIFIED, secondary(DATE_MODIFIED))
-        .cell(KIND, secondary(KIND))
-        .cell(DATE_CREATED, secondary(DATE_CREATED))
-        .cell(DATE_LAST_OPENED, secondary(DATE_LAST_OPENED))
-        .cell(DATE_ADDED, secondary(DATE_ADDED))
-        .cell(VERSION, secondary(VERSION))
-        .cell(COMMENTS, secondary(COMMENTS))
-        .cell(TAGS, secondary(TAGS))
-        // View Options' «Mostrar columnas» and the header's menu edit the same hidden columns; Name always shows.
-        .column_customization(hidden)
-        .disabled_customization(NAME)
-        .icons(
-            items
-                .iter()
-                .map(|item| view_image(item, icon_size, options.list_icon_preview))
-                .collect(),
-        )
-        .tag_dots(items.iter().map(|item| tags::dots(&item.tags)).collect())
-        .cell(SIZE, move |row| {
-            HStack::new()
-                .width(Size::fill())
-                .child(Spacer::new())
-                .child(
-                    Text::new(sizes[row].clone())
-                        .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
-                )
-        })
-        .truncation_mode(NAME, TruncationMode::Middle)
-        // Finder's Name column narrows with the window down to 192 pt, then the list scrolls sideways.
-        .column_min_width(NAME, 192.0)
-        .prefers_default_focus(true)
-        .sort_order(sort_order)
-        .selection(selection)
-        .primary_action(open)
+    // The widths come with the folder's options (LIST_COLUMN_WIDTHS at first), which the header's dividers change.
+    Table::new(
+        tr!("contents"),
+        [
+            tr!("name"),
+            tr!("date-modified"),
+            tr!("date-created"),
+            tr!("size"),
+            tr!("kind"),
+            tr!("tags"),
+            tr!("version"),
+            tr!("comments"),
+            tr!("date-last-opened"),
+            tr!("date-added"),
+        ],
+    )
+    .style(move |style| TableStyle {
+        row_height,
+        icon_size,
+        font: Font {
+            size: options.list_text_size as u32,
+            ..style.font
+        },
+        header_label: StateValue::new(ShapeStyle::Role(Role::SecondaryLabel)),
+        ..style
+    })
+    .rows((*rows).clone())
+    .cell(DATE_MODIFIED, secondary(DATE_MODIFIED))
+    .cell(KIND, secondary(KIND))
+    .cell(DATE_CREATED, secondary(DATE_CREATED))
+    .cell(DATE_LAST_OPENED, secondary(DATE_LAST_OPENED))
+    .cell(DATE_ADDED, secondary(DATE_ADDED))
+    .cell(VERSION, secondary(VERSION))
+    .cell(COMMENTS, secondary(COMMENTS))
+    .cell(TAGS, secondary(TAGS))
+    // View Options' «Mostrar columnas» and the header's menu edit the same hidden columns; Name always shows.
+    .column_customization(columns.hidden)
+    .column_order(columns.order)
+    .column_widths(columns.widths)
+    .disabled_customization(NAME)
+    .icons(
+        items
+            .iter()
+            .map(|item| view_image(item, icon_size, options.list_icon_preview))
+            .collect(),
+    )
+    .tag_dots(items.iter().map(|item| tags::dots(&item.tags)).collect())
+    .cell(SIZE, move |row| {
+        HStack::new()
+            .width(Size::fill())
+            .child(Spacer::new())
+            .child(
+                Text::new(sizes[row].clone())
+                    .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
+            )
+    })
+    .truncation_mode(NAME, TruncationMode::Middle)
+    // Finder's Name column narrows with the window down to 192 pt, then the list scrolls sideways.
+    .column_min_width(NAME, 192.0)
+    .prefers_default_focus(true)
+    .sort_order(sort_order)
+    .selection(selection)
+    .primary_action(open)
 }
 
 // Only the folders on the selected path are read, so a column fills when it opens.
