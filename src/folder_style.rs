@@ -251,7 +251,20 @@ mod tests {
         let places = root.join(THEME).join("scalable/places");
         fs::create_dir_all(&places).unwrap();
         fs::write(places.join("folder.svg"), "<svg fill=\"#87ccf2\"/>").unwrap();
-        let palette = FolderPalette {
+        let palette = palette();
+        let theme = root.join(THEME);
+        let svg =
+            |tint| String::from_utf8(composed(&theme, &palette, "folder", tint).unwrap()).unwrap();
+        let orange = Some(Rgba::rgb8(0xe8, 0xa3, 0x3d));
+        assert_eq!(svg(orange), "<svg fill=\"#e2b46e\"/>");
+        assert_eq!(svg(None), "<svg fill=\"#87ccf2\"/>");
+        assert_eq!(composed(&theme, &palette, "folder-nope", None), None);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // The Malaysia theme's light palette (folder-palette.json at af948bbfa).
+    fn palette() -> FolderPalette {
+        FolderPalette {
             light: FolderColors {
                 back: ["#7ebee8".into(), "#6cb5e1".into()],
                 front: ["#87ccf2".into(), "#66b1de".into()],
@@ -264,30 +277,31 @@ mod tests {
                 glyph: [0.22, 0.8],
                 hi: 0.35,
             },
-        };
-        let theme = root.join(THEME);
-        let svg =
-            |tint| String::from_utf8(composed(&theme, &palette, "folder", tint).unwrap()).unwrap();
-        let orange = Some(Rgba::rgb8(0xe8, 0xa3, 0x3d));
-        assert_eq!(svg(orange), "<svg fill=\"#e2b46e\"/>");
-        assert_eq!(svg(None), "<svg fill=\"#87ccf2\"/>");
-        assert_eq!(composed(&theme, &palette, "folder-nope", None), None);
-        fs::remove_dir_all(root).unwrap();
+        }
     }
 
-    // The theme's build writes each light color once per folder; a template change would leave folders untinted.
+    // The theme's build writes each light color once per folder and the figure's glyph color only in a figure folder;
+    // these fixtures follow it, so a part the tint missed would keep its light color.
     #[test]
-    fn the_installed_folder_takes_each_replacement() {
-        let Some((theme, palette)) = MALAYSIA.as_ref() else {
-            return;
+    fn a_plain_folder_takes_five_replacements_a_figure_folder_six_and_no_light_color_stays() {
+        let plain = r##"<svg><path fill="#7ebee8"/><path fill="#6cb5e1"/><path fill="#87ccf2"/><path fill="#66b1de" stroke="#fff" stroke-opacity="0.65"/></svg>"##;
+        let figure = plain.replace("</svg>", r##"<path stroke="#5596bc"/></svg>"##);
+        let palette = palette();
+        let red = Rgba::rgb8(255, 0, 0);
+        let replacements = palette.replacements(red);
+        let hits = |svg: &str| {
+            replacements
+                .iter()
+                .filter(|(from, _)| svg.contains(from.as_str()))
+                .count()
         };
-        let svg = fs::read_to_string(theme.join("scalable/places/folder.svg")).unwrap();
-        let hits = palette
-            .replacements(Rgba::rgb8(255, 0, 0))
-            .iter()
-            .filter(|(from, _)| svg.contains(from.as_str()))
-            .count();
-        assert_eq!(hits, 6);
+        assert_eq!((hits(plain), hits(&figure)), (5, 6));
+        let tinted = palette.tint(&figure, red);
+        assert!(
+            replacements
+                .iter()
+                .all(|(from, _)| !tinted.contains(from.as_str()))
+        );
     }
 
     #[test]
