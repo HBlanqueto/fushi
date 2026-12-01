@@ -301,6 +301,14 @@ pub fn toolbar(
             .id("search")
             .label(tr!("search")),
         )
+        // Finder's folder icon before the title, shown while the pointer is over it.
+        .map(current.as_local(), |bar, path| {
+            let icon = crate::icons::icon(path, 16.0);
+            bar.title_icon(
+                icon.map_or(Image::system(Symbol::Folder), Image::data)
+                    .size(16.0),
+            )
+        })
         // Finder's title opens the folder's path, up to the disk, on a secondary click.
         .title_menu(crate::bars::path_menu(&current), move |path: String| {
             history.write().push(Location::Local(PathBuf::from(path)))
