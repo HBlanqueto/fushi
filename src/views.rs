@@ -2602,11 +2602,16 @@ fn gallery_view(
                 .maybe_child(chosen.and_then(|index| items.get(index)).map(|item| {
                     // The big preview drags the selection, as a tile does in the other views.
                     let payload = drag_payload(items);
+                    // Freya keeps one pointer-down handler per element, and the menu's is one: it sits on the image
+                    // inside, so it does not replace the drag's (L56).
                     drag.attach(
-                        rect().child(view_image(item, preview, options.gallery_icon_preview)),
+                        rect().child(
+                            rect()
+                                .context_menu(selection_menu.clone(), on_action.clone())
+                                .child(view_image(item, preview, options.gallery_icon_preview)),
+                        ),
                         move || payload(selection.peek().clone()),
                     )
-                    .context_menu(selection_menu.clone(), on_action.clone())
                 })),
         )
         .child(
