@@ -394,6 +394,32 @@ pub fn token(id: &str, text: &str) -> Option<(String, String)> {
     }
 }
 
+/// A saved search's text as the field shows it again: its name, kind and tag keywords as tokens (label, keyword), the
+/// rest as typed text. A text with `OR` or `-` stays whole, since tokens would take those terms out of their group.
+pub fn tokens_of(text: &str) -> (Vec<(String, String)>, String) {
+    let terms = terms(text);
+    if terms
+        .iter()
+        .any(|term| term == "OR" || term.starts_with('-'))
+    {
+        return (Vec::new(), text.to_owned());
+    }
+    let (mut tokens, mut rest) = (Vec::new(), Vec::new());
+    for term in terms {
+        let made = match term.split_once(':') {
+            Some(("name", name)) => token("name", name),
+            Some(("kind" | "tag", _)) => token(&term, ""),
+            _ => None,
+        };
+        match made {
+            Some(made) => tokens.push(made),
+            None if term.contains(' ') => rest.push(format!("\"{term}\"")),
+            None => rest.push(term),
+        }
+    }
+    (tokens, rest.join(" "))
+}
+
 fn kind_label(kind: Kind) -> &'static str {
     match kind {
         Kind::Application => tr!("criteria-kind-application"),
@@ -569,6 +595,22 @@ mod tests {
             }
         );
         assert_eq!(token("nothing", "x"), None);
+    }
+
+    #[test]
+    fn a_saved_text_gives_back_its_tokens_and_keeps_the_rest_typed() {
+        let (tokens, rest) =
+            tokens_of(r#"name:"old notes" kind:pdf "two words" modified:>=2026-11-01 tag:Rojo"#);
+        let keywords: Vec<&str> = tokens.iter().map(|(_, keyword)| keyword.as_str()).collect();
+        assert_eq!(
+            keywords,
+            [r#"name:"old notes""#, "kind:pdf", r#"tag:"Rojo""#]
+        );
+        assert_eq!(rest, r#""two words" modified:>=2026-11-01"#);
+        assert_eq!(
+            tokens_of("kind:pdf OR kind:image"),
+            (Vec::new(), "kind:pdf OR kind:image".to_owned())
+        );
     }
 
     #[test]

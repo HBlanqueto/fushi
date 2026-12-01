@@ -236,12 +236,15 @@ impl Component for FinderWindow {
         });
         // New Smart Folder's search, titled as Finder's until it ends.
         let smart_folder = use_state(|| smart_start);
+        // An opened saved search's name, the window's title while its search shows.
+        let saved_title = use_state(|| None::<String>);
         // Closing the field ends the search, rows and all.
         use_side_effect(move || {
-            if !*search_presented.read() && search.read().is_empty() {
-                let (mut criteria, mut smart) = (criteria, smart_folder);
+            if !*search_presented.read() && search.read().is_empty() && tokens.read().is_empty() {
+                let (mut criteria, mut smart, mut title) = (criteria, smart_folder, saved_title);
                 criteria.set_if_modified(Vec::new());
                 smart.set_if_modified(false);
+                title.set_if_modified(None);
             }
         });
         let icon_size = use_state(|| CollectionViewStyle::tengen().icon_size);
@@ -685,7 +688,16 @@ impl Component for FinderWindow {
                 history.write().push(Location::Local(scope));
             }
             in_folder.set(Some(here));
-            search.set(text);
+            // As Finder's Smart Folder: titled with its name, its criteria back as tokens.
+            let (made, rest) = search::tokens_of(&text);
+            let (mut shown, mut keywords, mut title) = (tokens, token_keywords, saved_title);
+            shown.set(made.iter().map(|(label, _)| label.clone()).collect());
+            keywords.set(made.into_iter().map(|(_, keyword)| keyword).collect());
+            title.set(
+                path.file_stem()
+                    .map(|name| name.to_string_lossy().into_owned()),
+            );
+            search.set(rest);
             presented.set(true);
         };
         use_side_effect(move || {
@@ -2520,6 +2532,9 @@ impl Component for FinderWindow {
                 VerticalEdge::Top,
                 toolbar::toolbar(
                     match searching {
+                        true if saved_title.read().is_some() => {
+                            saved_title.read().clone().unwrap_or_default()
+                        }
                         true if *smart_folder.read() && search.read().is_empty() => {
                             tr!("new-smart-folder").to_owned()
                         }
