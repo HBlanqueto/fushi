@@ -81,6 +81,8 @@ static LAUNCH_ARGUMENT_SHOWN: AtomicBool = AtomicBool::new(false);
 pub struct Open {
     pub folder: Location,
     pub select: Vec<PathBuf>,
+    /// New Smart Folder's window, which opens on a search over the whole computer with a Kind row.
+    pub smart_folder: bool,
 }
 
 /// A Finder window: on `Open`'s folder, or on the start's folder or the New Window setting's place.
@@ -194,9 +196,13 @@ impl Component for FinderWindow {
         // Finder's new windows take the sidebar width last set.
         let sidebar_width = use_app_storage("sidebar_width", 229.0f32);
         let search = use_state(String::new);
-        let search_presented = use_state(|| false);
+        let smart_start = opened.as_ref().is_some_and(|open| open.smart_folder);
+        let search_presented = use_state(|| smart_start);
         // The criteria rows under the scope bar (search.md): their keywords join the typed text.
-        let criteria = use_state(Vec::<search::Row>::new);
+        let criteria = use_state(|| match smart_start {
+            true => vec![search::Row::new(0)],
+            false => Vec::new(),
+        });
         // The save sheet's name and «Agregar a la barra lateral», as Finder's (on at first).
         let save_name = use_state(String::new);
         let save_to_sidebar = use_state(|| true);
@@ -228,7 +234,7 @@ impl Component for FinderWindow {
                 .join(" ")
         });
         // New Smart Folder's search, titled as Finder's until it ends.
-        let smart_folder = use_state(|| false);
+        let smart_folder = use_state(|| smart_start);
         // Closing the field ends the search, rows and all.
         use_side_effect(move || {
             if !*search_presented.read() && search.read().is_empty() {
@@ -270,7 +276,7 @@ impl Component for FinderWindow {
         );
         // Typed text searches by name (`platform::search`) where the scope bar points; the results stand in for the folder.
         let previous_in_folder = use_app_storage("previous_search_in_folder", false);
-        let search_in_folder = use_state(|| None::<bool>);
+        let search_in_folder = use_state(|| smart_start.then_some(false));
         let in_folder = search_in_folder.read().unwrap_or_else(|| {
             preferences
                 .peek()
@@ -1281,23 +1287,22 @@ impl Component for FinderWindow {
                     let mut presented = search_presented;
                     presented.set(true);
                 }
-                // Search by Name starts a search with a Name row; New Smart Folder one over the whole computer with a
-                // Kind row, titled «Nueva carpeta inteligente» until something is typed.
-                _ if id == SEARCH_BY_NAME.id || id == NEW_SMART_FOLDER.id => {
-                    let (mut presented, mut rows, mut smart) =
-                        (search_presented, criteria, smart_folder);
+                // Search by Name starts a search with a Name row.
+                _ if id == SEARCH_BY_NAME.id => {
+                    let (mut presented, mut rows) = (search_presented, criteria);
                     presented.set(true);
                     bars::add_criterion(criteria, None);
-                    if id == SEARCH_BY_NAME.id {
-                        if let Some(row) = rows.write().last_mut() {
-                            row.attribute = search::Attribute::Name;
-                        }
-                    } else {
-                        let mut in_folder = search_in_folder;
-                        in_folder.set(Some(false));
-                        smart.set(true);
+                    if let Some(row) = rows.write().last_mut() {
+                        row.attribute = search::Attribute::Name;
                     }
                 }
+                // New Smart Folder opens a window of its own on a search over the whole computer with a Kind row,
+                // titled «Nueva carpeta inteligente» until something is typed, as Finder's.
+                _ if id == NEW_SMART_FOLDER.id => open_window.open_value(Open {
+                    folder: history.read().current().clone(),
+                    select: Vec::new(),
+                    smart_folder: true,
+                }),
                 _ if id == BACK.id => history.write().back(),
                 _ if id == FORWARD.id => history.write().forward(),
                 _ if id == ENCLOSING_FOLDER.id => {
@@ -1571,6 +1576,7 @@ impl Component for FinderWindow {
                         open_window.open_value(Open {
                             folder: Location::Local(parent.to_path_buf()),
                             select: vec![current.clone()],
+                            smart_folder: false,
                         });
                         dismiss.dismiss();
                     }
@@ -1581,6 +1587,7 @@ impl Component for FinderWindow {
                         open_window.open_value(Open {
                             folder: Location::Local(parent.to_path_buf()),
                             select: vec![current.clone()],
+                            smart_folder: false,
                         });
                     }
                 }
@@ -2101,6 +2108,7 @@ impl Component for FinderWindow {
                             open_window.open_value(Open {
                                 folder: Location::Local(parent.to_path_buf()),
                                 select: vec![path.clone()],
+                                smart_folder: false,
                             });
                         }
                     }
@@ -3062,6 +3070,7 @@ fn open_folder(open_window: &OpenWindowAction, folder: Location, tabbed: bool) {
     let open = Open {
         folder,
         select: Vec::new(),
+        smart_folder: false,
     };
     match tabbed {
         true => open_window.open_value_in_tab(open),
@@ -3937,6 +3946,7 @@ impl Files {
                         false => open_window.open_value(Open {
                             folder: Location::Local(folder),
                             select: Vec::new(),
+                            smart_folder: false,
                         }),
                     }
                 }
@@ -3958,6 +3968,7 @@ impl Files {
                         false => open_window.open_value(Open {
                             folder: Location::Local(folder),
                             select,
+                            smart_folder: false,
                         }),
                     }
                 }

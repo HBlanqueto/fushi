@@ -18,6 +18,7 @@ fn each_view_goes_up_back_and_forward_without_a_crash() {
     let open = Open {
         folder: Location::Local(folder.clone()),
         select: Vec::new(),
+        smart_folder: false,
     };
     let app = Application::new(crate::ID)
         .window("Fushi", move || FinderWindow(Some(open.clone())))
