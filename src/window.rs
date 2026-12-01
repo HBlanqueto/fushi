@@ -979,6 +979,10 @@ impl Component for FinderWindow {
         // here too with ⌘ held, but no click just before, and open in place.
         let row_opener = open_window.clone();
         let pressed_at = use_hook(|| Rc::new(Cell::new(None::<std::time::Instant>)));
+        // The folder a file drag found the window on, and whether the drag dropped here: a drag that leaves or is
+        // cancelled takes the window back from the folders it spring-loaded, as Finder's.
+        let drag_origin = use_hook(|| Rc::new(RefCell::new(None::<Location>)));
+        let dropped_here = use_hook(|| Rc::new(Cell::new(false)));
         let last_press = pressed_at.clone();
         let closer = dismiss.clone();
         let double_click = move |rows: Vec<usize>| {
@@ -2176,6 +2180,26 @@ impl Component for FinderWindow {
                     .on_global_pointer_down(move |_| {
                         pressed_at.set(Some(std::time::Instant::now()))
                     })
+                    .on_global_file_hover({
+                        let origin = drag_origin.clone();
+                        move |_| {
+                            let mut origin = origin.borrow_mut();
+                            if origin.is_none() {
+                                *origin = Some(history.peek().current().clone());
+                            }
+                        }
+                    })
+                    .on_file_drop({
+                        let dropped = dropped_here.clone();
+                        move |_| dropped.set(true)
+                    })
+                    .on_global_file_hover_cancelled(move |_| {
+                        let origin = drag_origin.borrow_mut().take();
+                        if let Some(origin) = origin.filter(|_| !dropped_here.replace(false)) {
+                            let mut history = history;
+                            spring_return(&mut history.write(), &origin);
+                        }
+                    })
                     .on_key_down({
                         let toggle_quick_look = toggle_quick_look.clone();
                         move |event: Event<KeyboardEventData>| {
@@ -2427,6 +2451,13 @@ fn opens_apart(
     let double_click =
         since_press.is_some_and(|since| since < std::time::Duration::from_millis(500));
     double_click && (command || !shows_toolbar)
+}
+
+/// Goes back through the folders a drag spring-loaded until the window shows `origin` again.
+fn spring_return(history: &mut History<Location>, origin: &Location) {
+    while history.current() != origin && history.can_go_back() {
+        history.back();
+    }
 }
 
 /// Whether an open is Finder's ⌥-double-click, which closes the window the item was in.
@@ -4203,6 +4234,23 @@ mod tests {
             SEEN.set(undo.read().len());
             rect()
         }
+    }
+
+    #[test]
+    fn spring_return_goes_back_to_the_folder_the_drag_found() {
+        let (home, a, b) = (
+            Location::Local("/h".into()),
+            Location::Local("/h/a".into()),
+            Location::Local("/h/a/b".into()),
+        );
+        let mut history = History::new(home.clone());
+        history.push(a);
+        history.push(b);
+        spring_return(&mut history, &home);
+        assert_eq!(history.current(), &home);
+        // An origin no longer behind it stops at the oldest folder.
+        spring_return(&mut history, &Location::Local("/elsewhere".into()));
+        assert_eq!(history.current(), &home);
     }
 
     #[test]
