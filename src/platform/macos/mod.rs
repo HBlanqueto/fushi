@@ -17,7 +17,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     NSArray, NSData, NSDate, NSDictionary, NSFileManager, NSMetadataItem,
-    NSMetadataItemLastUsedDateKey, NSPoint, NSPropertyListMutabilityOptions,
+    NSMetadataItemLastUsedDateKey, NSPoint, NSPropertyListFormat, NSPropertyListMutabilityOptions,
     NSPropertyListSerialization, NSRect, NSSize, NSString, NSURL, NSURLLocalizedTypeDescriptionKey,
 };
 
@@ -918,11 +918,35 @@ pub fn named_icon(_names: &[&str], _size: u32) -> Option<Vec<u8>> {
 
 const FINDER_TAGS: &str = "com.apple.metadata:_kMDItemUserTags";
 
-/// The tag names in Finder's record, which Finder and other Mac apps write: a binary plist of `"Name\nColor"` strings.
-pub fn finder_tags(path: &Path) -> Vec<String> {
-    let Some(value) = attribute(path, FINDER_TAGS) else {
-        return Vec::new();
+/// An item's tags: Finder's record, which every Mac app shares. An item Fushi tagged before it wrote that record shows its
+/// `user.xdg.tags` until the next write.
+pub fn tags(path: &Path) -> Vec<String> {
+    match finder_record(path) {
+        Some(entries) => entries
+            .iter()
+            .map(|entry| crate::tags::finder_name(entry).to_owned())
+            .filter(|name| !name.is_empty())
+            .collect(),
+        None => attribute(path, crate::tags::TAGS)
+            .map(|value| crate::tags::parse(&value))
+            .unwrap_or_default(),
+    }
+}
+
+/// Writes `tags` into Finder's record, each with its color number, and drops `user.xdg.tags`; no tags removes the record.
+pub fn set_tags(path: &Path, tags: &[String]) -> io::Result<()> {
+    let entries = crate::tags::finder_entries(tags, &finder_record(path).unwrap_or_default());
+    let record = match entries.is_empty() {
+        true => Vec::new(),
+        false => binary_plist(&entries)?,
     };
+    set_attribute(path, FINDER_TAGS, &record)?;
+    set_attribute(path, crate::tags::TAGS, b"")
+}
+
+// Finder's record as its `"Name\nColor"` strings, from a binary plist; None when the item has none.
+fn finder_record(path: &Path) -> Option<Vec<String>> {
+    let value = attribute(path, FINDER_TAGS)?;
     // SAFETY: a null format pointer is allowed, and the data outlives the call.
     let list = unsafe {
         NSPropertyListSerialization::propertyListWithData_options_format_error(
@@ -931,22 +955,31 @@ pub fn finder_tags(path: &Path) -> Vec<String> {
             std::ptr::null_mut(),
         )
     };
-    list.ok()
-        .and_then(|list| list.downcast::<NSArray>().ok())
-        .map(|list| {
-            list.iter()
-                .filter_map(|entry| entry.downcast::<NSString>().ok())
-                .map(|entry| entry.to_string())
-                .filter_map(|entry| {
-                    entry
-                        .split('\n')
-                        .next()
-                        .filter(|name| !name.is_empty())
-                        .map(str::to_owned)
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    let list = list.ok()?.downcast::<NSArray>().ok()?;
+    Some(
+        list.iter()
+            .filter_map(|entry| entry.downcast::<NSString>().ok())
+            .map(|entry| entry.to_string())
+            .collect(),
+    )
+}
+
+fn binary_plist(entries: &[String]) -> io::Result<Vec<u8>> {
+    let strings: Vec<Retained<NSString>> = entries
+        .iter()
+        .map(|entry| NSString::from_str(entry))
+        .collect();
+    let list = NSArray::from_retained_slice(&strings);
+    // SAFETY: an array of strings is a valid property list, and no write options are passed.
+    let data = unsafe {
+        NSPropertyListSerialization::dataWithPropertyList_format_options_error(
+            &list,
+            NSPropertyListFormat::BinaryFormat_v1_0,
+            0,
+        )
+    }
+    .map_err(|error| io::Error::other(error.localizedDescription().to_string()))?;
+    Ok(data.to_vec())
 }
 
 // Fushi's record, as on Linux, and Finder's: its JSON, which IconServices reads only beside FinderInfo's custom icon
@@ -1069,10 +1102,41 @@ pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    // `["Rojo\n6", "Azul\n4"]` as a binary plist, the way Finder writes it.
+    const RECORD: &[u8] = b"bplist00\xa2\x01\x02VRojo\n6VAzul\n4\x08\x0b\x12\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x19";
+
+    #[test]
+    fn set_tags_writes_finders_record_and_reads_it_back() {
+        use crate::tags::TagColor;
+        let file = std::env::temp_dir().join(format!("fushi-tag-record-{}", std::process::id()));
+        std::fs::write(&file, b"").unwrap();
+        crate::tags::set_colored(vec![("Rojo".to_owned(), TagColor::Red)]);
+        let tags = ["Rojo", "Trabajo"].map(str::to_owned);
+        set_tags(&file, &tags).unwrap();
+        assert_eq!(finder_record(&file).unwrap(), ["Rojo\n6", "Trabajo\n0"]);
+        assert_eq!(crate::tags::tags(&file), tags);
+        assert_eq!(attribute(&file, crate::tags::TAGS), None);
+        set_tags(&file, &[]).unwrap();
+        assert_eq!(attribute(&file, FINDER_TAGS), None);
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn an_item_with_both_records_takes_finders_and_drops_fushis_on_the_next_write() {
+        let file = std::env::temp_dir().join(format!("fushi-both-records-{}", std::process::id()));
+        std::fs::write(&file, b"").unwrap();
+        set_attribute(&file, crate::tags::TAGS, b"Verde,Trabajo").unwrap();
+        set_attribute(&file, FINDER_TAGS, RECORD).unwrap();
+        assert_eq!(crate::tags::tags(&file), ["Rojo", "Azul"]);
+        crate::tags::set_colored(Vec::new());
+        set_tags(&file, &["Azul", "Trabajo"].map(str::to_owned)).unwrap();
+        assert_eq!(finder_record(&file).unwrap(), ["Azul\n4", "Trabajo\n0"]);
+        assert_eq!(attribute(&file, crate::tags::TAGS), None);
+        std::fs::remove_file(file).unwrap();
+    }
+
     #[test]
     fn finders_tag_record_gives_an_item_its_tags_and_their_dots() {
-        // `["Rojo\n6", "Azul\n4"]` as a binary plist, the way Finder writes it.
-        const RECORD: &[u8] = b"bplist00\xa2\x01\x02VRojo\n6VAzul\n4\x08\x0b\x12\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x19";
         let file = std::env::temp_dir().join(format!("fushi-finder-tags-{}", std::process::id()));
         std::fs::write(&file, b"").unwrap();
         set_attribute(&file, FINDER_TAGS, RECORD).unwrap();

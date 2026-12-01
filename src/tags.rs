@@ -11,9 +11,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::localize::tr;
 use crate::platform;
+// An item's tags live where the system keeps them: Finder's record on macOS, `TAGS` on Linux.
+pub use crate::platform::{set_tags, tags};
 
 // KDE's attributes, so Dolphin shows the same tags and comment (linux-integration.md §8).
-const TAGS: &str = "user.xdg.tags";
+pub const TAGS: &str = "user.xdg.tags";
 const COMMENT: &str = "user.xdg.comment";
 
 /// Finder's seven color tags, in the order of its File menu's dots (and of ctdesign's `TAG_COLORS`).
@@ -79,6 +81,12 @@ impl TagColor {
     fn system(self) -> usize {
         [0, 1, 2, 3, 7, 9, 12][self as usize]
     }
+
+    // Finder's numbers in its record, as macOS writes them: 0 none, 1 gray, 2 green, 3 purple, 4 blue, 5 yellow, 6 red,
+    // 7 orange.
+    fn finder_number(self) -> u8 {
+        [6, 7, 5, 2, 4, 3, 1][self as usize]
+    }
 }
 
 /// The tags of an attribute value: comma-separated names, trimmed, empty ones and repeats dropped.
@@ -95,16 +103,34 @@ pub fn parse(value: &[u8]) -> Vec<String> {
         })
 }
 
-/// An item's tags: Fushi's own record, else on macOS the one Finder and other Mac apps write.
-pub fn tags(path: &Path) -> Vec<String> {
-    platform::attribute(path, TAGS)
-        .map(|value| parse(&value))
-        .unwrap_or_else(|| platform::finder_tags(path))
+/// Finder's record entries, `"Name\nColor"`, for `tags`: each color from Settings ▸ Tags, else the one the item's `old`
+/// entries gave that name, else none.
+pub fn finder_entries(tags: &[String], old: &[String]) -> Vec<String> {
+    COLORED.with_borrow(|colored| record_entries(tags, old, colored))
 }
 
-/// Writes `tags` to the item; no tags removes the attribute.
-pub fn set_tags(path: &Path, tags: &[String]) -> io::Result<()> {
-    platform::set_attribute(path, TAGS, tags.join(",").as_bytes())
+/// The tag's name in one of Finder's record entries.
+pub fn finder_name(entry: &str) -> &str {
+    entry.split_once('\n').map_or(entry, |(name, _)| name)
+}
+
+fn record_entries(tags: &[String], old: &[String], colored: &[(String, TagColor)]) -> Vec<String> {
+    tags.iter()
+        .map(|tag| {
+            let color = colored
+                .iter()
+                .find(|(name, _)| name == tag)
+                .map(|(_, color)| color.finder_number().to_string())
+                .or_else(|| {
+                    old.iter()
+                        .filter_map(|entry| entry.split_once('\n'))
+                        .find(|(name, _)| name == tag)
+                        .map(|(_, color)| color.to_owned())
+                })
+                .unwrap_or_else(|| "0".to_owned());
+            format!("{tag}\n{color}")
+        })
+        .collect()
 }
 
 /// Finder's tag dot over several items: adds `tag` to each, or removes it when every item has it (TG5, N160.1).
@@ -287,6 +313,22 @@ fn dot_colors(tags: &[String], colored: &[(String, TagColor)]) -> Vec<TagColor> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finders_entries_take_settings_colors_then_the_old_record_then_none() {
+        let colored = [
+            ("Rojo".to_owned(), TagColor::Red),
+            ("Gris".to_owned(), TagColor::Gray),
+        ];
+        let tags = ["Rojo", "Proyecto", "Trabajo", "Gris"].map(str::to_owned);
+        let old = ["Proyecto\n3", "Rojo\n4"].map(str::to_owned);
+        assert_eq!(
+            record_entries(&tags, &old, &colored),
+            ["Rojo\n6", "Proyecto\n3", "Trabajo\n0", "Gris\n1"]
+        );
+        assert_eq!(finder_name("Rojo\n6"), "Rojo");
+        assert_eq!(finder_name("Rojo"), "Rojo");
+    }
 
     #[test]
     fn dots_are_the_last_three_colored_tags_newest_first() {

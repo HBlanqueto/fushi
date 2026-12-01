@@ -637,9 +637,16 @@ fn set_gvfs(path: &Path, key: &str, value: Option<&str>) {
         .status();
 }
 
-/// Finder's tag record exists only on macOS.
-pub fn finder_tags(_path: &Path) -> Vec<String> {
-    Vec::new()
+/// An item's tags: KDE's `user.xdg.tags`, which Dolphin shares (linux-integration.md §8).
+pub fn tags(path: &Path) -> Vec<String> {
+    attribute(path, crate::tags::TAGS)
+        .map(|value| crate::tags::parse(&value))
+        .unwrap_or_default()
+}
+
+/// Writes `tags` to the item; no tags removes the attribute.
+pub fn set_tags(path: &Path, tags: &[String]) -> io::Result<()> {
+    set_attribute(path, crate::tags::TAGS, tags.join(",").as_bytes())
 }
 
 pub fn folder_adornment(path: &Path) -> Option<Adornment> {
