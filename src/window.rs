@@ -1485,11 +1485,8 @@ impl Component for FinderWindow {
                         true => vec![files.current()],
                         false => selected,
                     };
-                    let lines: Vec<String> = paths
-                        .iter()
-                        .map(|path| path.to_string_lossy().into_owned())
-                        .collect();
-                    Pasteboard::general().copy(&lines.join("\n"));
+                    let quoted = preferences.peek().copy_pathname_quoted;
+                    Pasteboard::general().copy(&pathnames(&paths, quoted));
                     let mut revision = files.revision;
                     *revision.write() += 1;
                 }
@@ -3078,6 +3075,22 @@ fn all_trashes(home: PathBuf, volumes: &[Volume]) -> Vec<PathBuf> {
     std::iter::once(home)
         .chain(trash::volume_trashes(&tops))
         .collect()
+}
+
+// shortcut: what Finder's FXCopyAsPathnameQuoted does was not measured; double quotes are its likely form.
+/// Copy as Pathname's text: one path per line, each in double quotes (with `\` and `"` escaped) when `quoted`.
+fn pathnames(paths: &[PathBuf], quoted: bool) -> String {
+    paths
+        .iter()
+        .map(|path| {
+            let text = path.to_string_lossy();
+            match quoted {
+                true => format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")),
+                false => text.into_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The menu id a Control-digit runs: ⌃1–⌃7 the File menu's tag dots, ⌃0 the removal of every tag.
@@ -4813,6 +4826,16 @@ mod tests {
             SEEN.set(undo.read().len());
             rect()
         }
+    }
+
+    #[test]
+    fn pathnames_are_one_per_line_and_quoted_on_request() {
+        let paths = [PathBuf::from("/a b/c.txt"), PathBuf::from("/say \"hi\"")];
+        assert_eq!(pathnames(&paths, false), "/a b/c.txt\n/say \"hi\"");
+        assert_eq!(
+            pathnames(&paths, true),
+            "\"/a b/c.txt\"\n\"/say \\\"hi\\\"\""
+        );
     }
 
     #[test]

@@ -141,6 +141,8 @@ pub struct Preferences {
     pub saved_searches: Vec<PathBuf>,
     pub warn_before_changing_extension: bool,
     pub warn_before_emptying_trash: bool,
+    /// Finder's hidden `FXCopyAsPathnameQuoted`: no Settings row, only the key in Fushi's defaults.
+    pub copy_pathname_quoted: bool,
     pub remove_old_trash_items: bool,
     pub folders_on_top: bool,
     pub search_scope: usize,
@@ -191,6 +193,7 @@ impl Default for Preferences {
             saved_searches: Vec::new(),
             warn_before_changing_extension: true,
             warn_before_emptying_trash: true,
+            copy_pathname_quoted: false,
             remove_old_trash_items: false,
             folders_on_top: false,
             search_scope: THIS_COMPUTER,
