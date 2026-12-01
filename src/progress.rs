@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -33,6 +33,8 @@ pub struct Job {
     stopped: AtomicBool,
     /// Finder's «Preparando …» heading, shown until the work has counted its bytes.
     preparing: Mutex<Option<String>>,
+    /// The item it is writing now, which draws the pie on its icon.
+    target: Mutex<Option<PathBuf>>,
 }
 
 static JOBS: Mutex<Vec<Arc<Job>>> = Mutex::new(Vec::new());
@@ -80,6 +82,7 @@ pub fn start(title: String, item: PathBuf) -> Arc<Job> {
         total: AtomicU64::new(0),
         stopped: AtomicBool::new(false),
         preparing: Mutex::new(None),
+        target: Mutex::new(None),
     });
     jobs().push(job.clone());
     job
@@ -87,6 +90,26 @@ pub fn start(title: String, item: PathBuf) -> Arc<Job> {
 
 pub fn end(job: &Arc<Job>) {
     jobs().retain(|listed| !Arc::ptr_eq(listed, job));
+}
+
+/// How far the job writing `path` has come, for the pie Finder draws on an item while it is copied in.
+pub fn incoming(path: &Path) -> Option<f32> {
+    jobs().iter().find_map(|job| {
+        let target = job.target.lock().unwrap_or_else(PoisonError::into_inner);
+        let total = job.total.load(Ordering::Relaxed).max(1);
+        (target.as_deref() == Some(path))
+            .then(|| (job.done.load(Ordering::Relaxed) as f32 / total as f32).min(1.0))
+    })
+}
+
+/// A pie `done` full (0 to 1) inside a ring, as SVG, for `bk::symbol::overlay_image`.
+pub fn pie(done: f32) -> String {
+    let angle = done.clamp(0.0, 0.999) * std::f32::consts::TAU;
+    let (x, y) = (50.0 + 40.0 * angle.sin(), 50.0 - 40.0 * angle.cos());
+    let large = u8::from(angle > std::f32::consts::PI);
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="none" stroke="black" stroke-width="6"/><path d="M50 50 L50 10 A40 40 0 {large} 1 {x:.1} {y:.1} Z" fill="black"/></svg>"#
+    )
 }
 
 pub fn listed(job: &Arc<Job>) -> bool {
@@ -108,6 +131,10 @@ impl Job {
             .preparing
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    pub fn set_target(&self, path: Option<PathBuf>) {
+        *self.target.lock().unwrap_or_else(PoisonError::into_inner) = path;
     }
 
     fn preparing(&self) -> Option<String> {
@@ -366,6 +393,18 @@ mod tests {
             remaining(50, 100, Duration::from_secs(10)),
             Some(Duration::from_secs(10))
         );
+    }
+
+    #[test]
+    fn incoming_reports_the_fraction_of_the_item_being_written() {
+        let job = start("x".into(), PathBuf::new());
+        job.set_total(100);
+        job.advance(25);
+        job.set_target(Some(PathBuf::from("/dest/a")));
+        assert_eq!(incoming(Path::new("/dest/a")), Some(0.25));
+        assert_eq!(incoming(Path::new("/dest/b")), None);
+        end(&job);
+        assert!(pie(0.75).contains("A40 40 0 1 1"));
     }
 
     #[test]

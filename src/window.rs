@@ -2712,6 +2712,8 @@ fn place_left(
                 }
             }
         };
+        // shortcut: the pie follows the source's name; an item kept beside one of the same name draws none.
+        job.set_target(from.file_name().map(|name| transfer.folder.join(name)));
         place(transfer, &from, choice, &|bytes| job.advance(bytes))?;
         // A move renames, so its bytes count once the item is in place.
         if transfer.moving {
@@ -2719,6 +2721,7 @@ fn place_left(
         }
         transfer.left.remove(0);
     }
+    job.set_target(None);
     Ok(None)
 }
 
@@ -2730,6 +2733,7 @@ fn duplicate_one(from: &Path, job: &Job, exact: bool) -> io::Result<Change> {
         parent,
         |n| ops::renamed(&name, is_dir, n, copy_stem),
         |to| {
+            job.set_target(Some(to.to_path_buf()));
             ops::copy_item_counted(from, to, &|bytes| job.advance(bytes))?;
             match exact {
                 true => ops::keep_owner(from, to),

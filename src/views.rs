@@ -24,6 +24,8 @@ use bk::views::tree::{Browser, TreeNode};
 use serde::{Deserialize, Serialize};
 use torin::prelude::{Area, Content, Gaps, Position};
 
+use bk::styles::Rgba;
+
 use crate::folder::{self, Item};
 use crate::localize::tr;
 use crate::menus::{
@@ -39,7 +41,7 @@ use crate::menus::{
 };
 use crate::ops::Rename;
 use crate::view_options::{self, Options};
-use crate::{format, icons, info, platform, tags};
+use crate::{format, icons, info, platform, progress, tags};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
@@ -651,7 +653,27 @@ fn view_image(item: &Item, size: f32, previews: bool) -> Image {
 
 fn item_image(item: &Item, size: f32) -> Image {
     match icons::icon(&item.path, size) {
-        Some(png) => Image::data(png),
+        // Finder draws a pie over an item while it is copied in.
+        Some(png) => match progress::incoming(&item.path).and_then(|done| {
+            let side = (size * 2.0) as u32;
+            let ink = Rgba {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.55,
+            };
+            bk::symbol::overlay_image(
+                &png,
+                side,
+                progress::pie(done).as_bytes(),
+                (0.5, 0.5),
+                (0.5, 0.5),
+                ink,
+            )
+        }) {
+            Some(pie) => Image::data(pie),
+            None => Image::data(png),
+        },
         None => Image::system(if item.is_dir {
             Symbol::Folder
         } else {
