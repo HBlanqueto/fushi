@@ -96,7 +96,6 @@ pub const PREVIEW_PANE_WIDTH: f32 = 250.0;
 // Its divider drags it from 240 to 480 pt, read through the divider's AXValue (docs/finder-behavior/preview-pane.md "Resizing").
 pub const PREVIEW_PANE_MIN: f32 = 240.0;
 pub const PREVIEW_PANE_MAX: f32 = 480.0;
-const PREVIEW_PANE_CONTENT: f32 = 230.0;
 const PANE_PICTURE: f32 = 302.0;
 const PREVIEW_INSET: f32 = 10.0;
 // Finder ends the pane's content 4 pt above the Quick Actions band once it scrolls to its end.
@@ -137,6 +136,7 @@ pub fn content(
     items: &[Item],
     selection: State<Vec<usize>>,
     open: impl Fn(Vec<usize>) + 'static,
+    open_folder: Callback<PathBuf, ()>,
     on_action: Callback<String, ()>,
     rename: Option<Rename>,
     on_start_rename: Callback<usize, ()>,
@@ -340,13 +340,14 @@ pub fn content(
                 .primary_action(
                     move |path: Vec<usize>| match path.strip_prefix(&opening[..]) {
                         Some(&[index]) => open(vec![index]),
-                        Some(path) => {
-                            if let Some(item) =
-                                item_at(&shown, path, listing).filter(|item| !item.is_dir)
-                            {
-                                platform::open(&item.path);
+                        Some(path) => match item_at(&shown, path, listing) {
+                            // A folder opened in a later column becomes the window's folder, with a History entry.
+                            Some(item) if item.is_dir && !platform::is_package(&item.path) => {
+                                open_folder.call(item.path)
                             }
-                        }
+                            Some(item) => platform::open(&item.path),
+                            None => {}
+                        },
                         None => {}
                     },
                 )
@@ -455,6 +456,8 @@ struct PreviewPane {
 impl Component for PreviewPane {
     fn render(&self) -> impl IntoElement {
         let mut viewport = use_state(|| f32::INFINITY);
+        // The content follows the pane's width, 10 pt in on each side, as Finder's when its divider moves.
+        let mut pane_width = use_state(|| PREVIEW_PANE_WIDTH);
         let mut under_band = use_state(|| false);
         let mut option_held = use_state(|| false);
         let choices = preview_options::use_choices();
@@ -473,7 +476,8 @@ impl Component for PreviewPane {
                     .width(Size::fill())
                     .height(Size::flex(1.0))
                     .on_sized(move |event: Event<SizedEventData>| {
-                        viewport.set_if_modified(event.area.height())
+                        viewport.set_if_modified(event.area.height());
+                        pane_width.set_if_modified(event.area.width());
                     })
                     .child(
                         ScrollView::new()
@@ -487,7 +491,7 @@ impl Component for PreviewPane {
                             .maybe_child(shown.then(|| {
                                 preview(
                                     &self.items,
-                                    (PREVIEW_PANE_CONTENT, PANE_PICTURE),
+                                    (*pane_width.read() - 2.0 * PREVIEW_INSET, PANE_PICTURE),
                                     *viewport.read(),
                                 )
                             })),
@@ -2479,6 +2483,7 @@ fn gallery_view(
         .filter_map(|&index| items.get(index))
         .collect();
     let selection_menu = item_menu(&chosen_items, place, Vec::new());
+    let gallery = use_a11y();
     let thumbnails = items.iter().enumerate().map(|(index, item)| {
         let open = open.clone();
         let menu = match selected.contains(&index) {
@@ -2515,6 +2520,8 @@ fn gallery_view(
                 }
             })
             .on_mouse_down(move |event: Event<MouseEventData>| {
+                // A press on a thumbnail gives the gallery the keyboard back, as a tile press does in the other views.
+                gallery.request_focus();
                 let keeps =
                     event.button == Some(MouseButton::Right) && selection.peek().contains(&index);
                 if !keeps {
@@ -2552,6 +2559,7 @@ fn gallery_view(
     VStack::new()
         .expanded()
         .context_menu(background, on_action.clone())
+        .a11y_id(gallery)
         .a11y_focusable(true)
         .a11y_auto_focus(true)
         // ← and → step through the strip; ⌘↓ opens, as Finder's gallery.

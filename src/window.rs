@@ -881,6 +881,18 @@ impl Component for FinderWindow {
                 reveal.set(None);
             }
         });
+        // Finder's status bar counts the column the selection is in: past the window's own, the folder of the path's
+        // last node, with its chosen rows.
+        let deeper_count = use_memo(move || {
+            let path = column_path.read().clone();
+            let listing = (*sort_order.read(), *show_hidden.read());
+            let chosen = views::column_items(&items.read(), &path, listing);
+            let parent = chosen.len().checked_sub(2).map(|at| chosen[at].clone());
+            parent
+                .filter(|_| *mode.read() == ViewMode::Columns)
+                .and_then(|folder| folder::list(&folder, listing.1).ok())
+                .map(|listed| listed.len())
+        });
         let column_chain = use_memo(move || {
             let listing = (*sort_order.read(), *show_hidden.read());
             match (*mode.read(), history.read().current().as_local()) {
@@ -2209,6 +2221,10 @@ impl Component for FinderWindow {
             &items.read(),
             selection,
             double_click,
+            Callback::new(move |folder: PathBuf| {
+                let mut history = history;
+                history.write().push(Location::Local(folder));
+            }),
             on_action.clone(),
             rename,
             Callback::new(move |index| files.start_renaming_at(index)),
@@ -2273,10 +2289,14 @@ impl Component for FinderWindow {
 
         let preview_pane = views::preview_pane(&items.read(), selection, on_action.clone());
         let status_bar = || {
+            let (count, chosen) = match *deeper_count.read() {
+                Some(count) => (count, column_rows.read().len().max(1)),
+                None => (items.read().len(), selected.len()),
+            };
             bars::status_bar(
                 *free_space.read(),
-                items.read().len(),
-                selected.len(),
+                count,
+                chosen,
                 (*mode.read() == ViewMode::Icons).then_some(icon_size),
             )
         };
@@ -2351,6 +2371,7 @@ impl Component for FinderWindow {
                         &other_items.read(),
                         other_selection,
                         move |_| activate(other),
+                        Callback::new(move |_: PathBuf| activate(other)),
                         Callback::new(move |_: String| activate(other)),
                         None,
                         Callback::new(move |_: usize| activate(other)),
@@ -3585,6 +3606,8 @@ impl Files {
             count: changes.len(),
             changes,
         });
+        // The rotated files are written anew, so the listing changes: keep them chosen through it.
+        self.refresh(paths);
     }
 
     fn notice(self, title: impl Into<String>, message: impl Into<String>) {
