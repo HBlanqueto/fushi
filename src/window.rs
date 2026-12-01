@@ -239,6 +239,10 @@ impl Component for FinderWindow {
         let found = crate::live::use_search(search.read().clone(), scope);
         let volumes = crate::live::use_volumes();
         let silent = crate::live::use_silent_volumes(&volumes.read());
+        let network = crate::live::use_network_items(
+            *history.read().current() == Location::Network,
+            *revision.read(),
+        );
         // The shown view's order, Name A to Z as None: switching views lists again only when it differs.
         let listed_order = use_memo(move || {
             let order = match *mode.read() {
@@ -276,10 +280,24 @@ impl Component for FinderWindow {
                     .filter_map(|path| recent_item(path))
                     .collect()
             } else if folder == Location::Computer {
-                volumes.read().iter().filter_map(volume_item).collect()
+                // Finder's Computer view ends with Network, which Fushi has on Linux (GVfs's `network:///`).
+                let network = platform::BROWSES_NETWORK
+                    .then(|| place_item(tr!("network"), &Location::Network.to_uri()));
+                volumes
+                    .read()
+                    .iter()
+                    .filter_map(volume_item)
+                    .chain(network)
+                    .collect()
             } else if folder == Location::AllTags {
                 // Settings ▸ Tags' order stands, as Finder lists the tags.
                 return tag_items(&preferences.read(), &known_tags.read());
+            } else if folder == Location::Network {
+                network
+                    .read()
+                    .iter()
+                    .map(|(name, target)| place_item(name, target))
+                    .collect()
             } else {
                 folder
                     .as_local()
@@ -997,7 +1015,19 @@ impl Component for FinderWindow {
                     history.write().push(Location::Tag(item.name));
                 } else if item.is_dir && !platform::is_package(&item.path) {
                     let mut history = history;
-                    history.write().push(Location::Local(item.path));
+                    let target = item.path.to_string_lossy().into_owned();
+                    match (item.path.is_absolute(), Location::parse(&target)) {
+                        (true, _) => history.write().push(Location::Local(item.path)),
+                        (false, Some(location @ (Location::Local(_) | Location::Network))) => {
+                            history.write().push(location)
+                        }
+                        // A place on the network mounts through Connect to Server, which then opens its folder.
+                        (false, _) => {
+                            let (mut uri, mut shown) = (connecting, connect_shown);
+                            uri.set(Some(target));
+                            shown.set(true);
+                        }
+                    }
                 } else if item
                     .path
                     .extension()
@@ -1042,7 +1072,9 @@ impl Component for FinderWindow {
                 items
                     .peek()
                     .get(*index)
-                    .filter(|item| item.is_dir && !platform::is_package(&item.path))
+                    .filter(|item| {
+                        item.is_dir && item.path.is_absolute() && !platform::is_package(&item.path)
+                    })
                     .map(|item| item.path.clone())
             };
             let (folders, rest): (Vec<usize>, Vec<usize>) =
@@ -1191,6 +1223,7 @@ impl Component for FinderWindow {
                     }
                 }
                 _ if id == RECENTS.id => history.write().push(Location::Recent),
+                _ if id == NETWORK.id => history.write().push(Location::Network),
                 _ if id == DOCUMENTS.id => go(place(PlaceKind::Documents)),
                 _ if id == DESKTOP.id => go(place(PlaceKind::Desktop)),
                 _ if id == DOWNLOADS.id => go(place(PlaceKind::Downloads)),
@@ -2749,6 +2782,19 @@ fn tag_items(preferences: &Preferences, known: &[String]) -> Vec<Item> {
             name,
         })
         .collect()
+}
+
+// A place that opens by its URI (the Network item, a network place): it is no file, so it has no size, date or tags.
+fn place_item(name: &str, target: &str) -> Item {
+    Item {
+        name: name.to_owned(),
+        display: name.to_owned(),
+        path: PathBuf::from(target),
+        is_dir: true,
+        size: 0,
+        modified: None,
+        tags: Vec::new(),
+    }
 }
 
 // Built from the mount list alone: a volume that stops answering must not hold up the window.

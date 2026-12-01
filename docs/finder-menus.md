@@ -545,6 +545,7 @@ dbusmenu has none.
 | Go | Select Startup Disk (hold ⇧) | It selects the startup disk on the Desktop, which Fushi does not draw. |
 | Go | Library (hold ⌥) | Linux splits it into `~/.config`, `~/.local/share` and `~/.cache`. |
 | Go | AirDrop, iCloud Drive, Shared | Apple services. |
+| Go | Network (macOS only) | Drawn disabled on macOS, where Finder browses the network; on Linux it opens Fushi's Network place, GVfs's `network:///` (`platform::BROWSES_NETWORK`). |
 | Window | Cycle Through Windows above Remove Window from Set | AppKit inserts its Stage Manager item right after Arrange in Front; Finder's item comes first because it is AppKit's private `_cycleWindows:`. Fushi's is the kit's own action, so the two trade places. |
 
 ## Linux extras

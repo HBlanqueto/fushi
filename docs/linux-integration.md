@@ -139,8 +139,12 @@ specs.
   which GVfs implements ([gvfs]); COSMIC calls `gio::VolumeMonitor`
   ([C-gvfs]); Dolphin uses Solid inside KIO's places model ([K-places]).
 
-**Network.** Browsing `network:///` is a GVfs backend ([gvfs]). Fushi omits it
-(section 11).
+**Network.** Browsing `network:///` is a GVfs backend ([gvfs]). Fushi's Network
+place (Go ▸ Network, the Computer view's Network item) lists it with
+`gio list -a standard::display-name,standard::target-uri network:///` off the UI
+thread (`platform::network_items`, parsed in `src/platform/gvfs.rs`); an entry
+opens through Connect to Server's `gio mount` (section 11). Without GVfs the
+place is empty.
 
 **Recents.**
 

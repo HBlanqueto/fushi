@@ -326,6 +326,14 @@ pub fn display_name(path: &Path) -> String {
         .to_string()
 }
 
+/// Finder browses the network on macOS, so Fushi's Network place is Linux's alone (finder-menus.md, «Left out»).
+pub const BROWSES_NETWORK: bool = false;
+
+/// Finder browses the network on macOS; Fushi lists nothing there.
+pub fn network_items() -> Vec<(String, String)> {
+    Vec::new()
+}
+
 /// Finder connects on macOS, so Connect to Server always can.
 pub fn can_connect() -> bool {
     true

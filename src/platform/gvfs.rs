@@ -113,9 +113,46 @@ pub fn share_uri(name: &str) -> Option<String> {
     Some(format!("{scheme}://{user}{host}{port}/{path}"))
 }
 
+/// What `gio list -a standard::display-name,standard::target-uri` prints: each entry's display name and target URI.
+/// A value runs to the next attribute, so names keep their spaces; an entry with no target is left out.
+pub fn network_entries(output: &str) -> Vec<(String, String)> {
+    const NAME: &str = "standard::display-name=";
+    const TARGET: &str = "standard::target-uri=";
+    output
+        .lines()
+        .filter_map(|line| {
+            let attributes = line.splitn(4, '\t').nth(3)?;
+            let value = |key: &str| {
+                let rest = &attributes[attributes.find(key)? + key.len()..];
+                let end = [NAME, TARGET]
+                    .iter()
+                    .filter_map(|next| rest.find(&format!(" {next}")))
+                    .min()
+                    .unwrap_or(rest.len());
+                Some(rest[..end].to_owned())
+            };
+            Some((value(NAME)?, value(TARGET)?))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_entries_keep_names_with_spaces_and_leave_out_entries_without_a_target() {
+        let output = "smb-root\t0\t(mountable)\tstandard::display-name=Windows Network standard::target-uri=smb:///\n\
+                      nas.local\t0\t(shortcut)\tstandard::target-uri=sftp://nas.local/ standard::display-name=NAS de casa\n\
+                      lost\t0\t(regular)\tstandard::display-name=Nothing\n";
+        assert_eq!(
+            network_entries(output),
+            vec![
+                ("Windows Network".to_owned(), "smb:///".to_owned()),
+                ("NAS de casa".to_owned(), "sftp://nas.local/".to_owned()),
+            ]
+        );
+    }
 
     #[test]
     fn a_share_folder_gives_its_name_and_its_uri() {

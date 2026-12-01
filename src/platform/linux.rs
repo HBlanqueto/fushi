@@ -1438,6 +1438,24 @@ fn gvfs_shares() -> Vec<String> {
         .collect()
 }
 
+/// Fushi shows a Network place: GVfs's `network:///`.
+pub const BROWSES_NETWORK: bool = true;
+
+/// The places GVfs finds on the network (`network:///`): each one's name and the URI that opens it, in gio's order.
+/// It waits for `gio`, so it runs off the UI thread; no GVfs, no gio or nothing found gives an empty list.
+pub fn network_items() -> Vec<(String, String)> {
+    Command::new("gio")
+        .args([
+            "list",
+            "-a",
+            "standard::display-name,standard::target-uri",
+            "network:///",
+        ])
+        .output()
+        .map(|output| gvfs::network_entries(&String::from_utf8_lossy(&output.stdout)))
+        .unwrap_or_default()
+}
+
 /// Whether Connect to Server can mount: GLib's `gio` is installed and GVfs shows its mounts in its FUSE dir.
 pub fn can_connect() -> bool {
     installed("gio") && gvfs_root().is_dir()

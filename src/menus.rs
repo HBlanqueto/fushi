@@ -512,7 +512,9 @@ pub fn commands() -> Commands {
                     .with_icon(System(Symbol::ArrowDownCircle)),
                 HOME.item(true).with_icon(System(Symbol::House)),
                 COMPUTER.item(true),
-                NETWORK.item(false).with_icon(System(Symbol::Network)),
+                NETWORK
+                    .item(platform::BROWSES_NETWORK)
+                    .with_icon(System(Symbol::Network)),
                 APPLICATIONS.item(true).with_icon(System(Symbol::AppStore)),
                 UTILITIES
                     .item(true)

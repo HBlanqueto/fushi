@@ -75,6 +75,15 @@ pub fn use_free_space(folder: Option<PathBuf>, count: usize) -> State<Option<u64
     })
 }
 
+/// The places GVfs finds on the network, listed off the UI thread when `shown` turns on and each time `revision`
+/// changes while it is; nothing while the window shows another place.
+pub fn use_network_items(shown: bool, revision: u64) -> State<Vec<(String, String)>> {
+    use_answer((shown, revision), Vec::new(), |(shown, _)| match shown {
+        true => platform::network_items(),
+        false => Vec::new(),
+    })
+}
+
 /// Whether `path` lies on a volume that did not answer its last probe.
 pub fn on_silent_volume(path: &Path) -> bool {
     SILENT.with(|silent| on_any(&silent.borrow(), path))

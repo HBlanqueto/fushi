@@ -41,6 +41,7 @@ pub fn path_bar(
                     Location::Computer => {
                         control.item(Symbol::DesktopComputer, location.display_name())
                     }
+                    Location::Network => control.item(Symbol::Network, tr!("network")),
                     _ => control.item(Symbol::Folder, location.display_name()),
                 };
             };
