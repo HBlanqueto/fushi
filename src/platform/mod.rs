@@ -55,7 +55,7 @@ pub use sys::{
     set_folder_icon_name, set_tags, show_character_picker, symbol_image, tags, thumbnail, trash,
     utilities, watch, watch_volumes,
 };
-pub use sys::{date_added, version};
+pub use sys::{date_added, metadata_date, metadata_text, version};
 pub use sys::{quick_actions, run_quick_action};
 
 /// One row of the item menu's Quick Actions: `id` runs it through `run_quick_action`.

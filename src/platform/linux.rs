@@ -1106,6 +1106,16 @@ pub fn version(_path: &Path) -> Option<String> {
     None
 }
 
+// shortcut: LocalSearch's nie:contentCreated, nfo:pageCount and nie:generator hold some of the Spotlight keys
+// Show More reads; query them when Linux shows those rows.
+pub fn metadata_date(_path: &Path, _key: &str) -> Option<SystemTime> {
+    None
+}
+
+pub fn metadata_text(_path: &Path, _key: &str) -> Option<String> {
+    None
+}
+
 /// Finder's Last Opened: when an app last used `path`, as GTK records it in `recently-used.xbel`; none
 /// for an item no app recorded (a file's access time changes whenever anything reads it).
 pub fn last_opened(path: &Path) -> Option<SystemTime> {

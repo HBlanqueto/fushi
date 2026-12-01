@@ -86,6 +86,42 @@ Everything is left-aligned except the row values, which are right-aligned.
 | Three items (2 files, 1 folder) | A stack (`previewPaneIcon`, 232 × 304): the items' previews in the view's order, the last upright in front, those behind tilted a few degrees; name «3 elementos»; «2 documentos, 1 carpeta - 3.1 MB»; each date a span (Values); Tags. Two documents read «2 documentos - 392 bytes»; images count as documents. |
 | None | An empty scroll area 250 × 648, with no Quick Actions band. |
 
+## Show More
+
+Measured 2026-11-30 on the lab window (window id 7117, 1040 × 640, pane 286 pt). Items were selected through the icon view's `AXSelectedChildren` (`ax isel`), and the toggle was pressed with `AXPress`, then pressed back.
+
+| Fact | Value |
+|---|---|
+| The toggle | «Mostrar más» / «Mostrar menos» (Show More / Show Less), an `AXToggle` (`showMoreLessButton`) 85 × 16 on the «Información» line, its right edge at the content's: (929,433) beside the scroller, (946,433) without it. |
+| Which items | An image and a PDF; a text file has none. |
+| Collapsed | An image adds «Dimensiones» (Dimensions), «1112 × 812», after Modified. A PDF adds nothing. |
+| An image, expanded | Created, Modified, «Creación del contenido» (Content created), Dimensions, «Espacio de color» (Color space) «RGB», «Perfil de color» (Color profile) «Rec. ITU-R BT.2020-1; sRGB Gamma». |
+| A PDF, expanded | Created, Modified, «Versión» (Version) «1.3», «Páginas» (Pages) «1», «Seguridad» (Security) «None», «Software de codificación» (Encoding software) «macOS Version 27.2.1 (Build 26B131) Quartz PDFContext». |
+| Long values | They wrap, right-aligned beside a one-line title: the color profile in two lines (167 × 30), the encoder in four (109 × 58). |
+| Memory | App-wide: `PreviewPaneInfoExpanded` in `com.apple.finder` went 0 → 1 on the press, and the next image and PDF opened expanded. It went back to 0 with the second press. |
+| Source | Spotlight. `mdls` gives the same values (`kMDItemContentCreationDate`, `kMDItemColorSpace`, `kMDItemProfileName`, `kMDItemVersion`, `kMDItemNumberOfPages`, `kMDItemSecurityMethod`, `kMDItemEncodingApplications`), and the titles are those keys' names in `Metadata.framework`'s `schema.strings`. Security's «None» is the raw value, untranslated. |
+
+## Show Preview Options
+
+Measured 2026-11-30 with foto.jpg selected in the lab window. View ▸ «Mostrar opciones de vista previa» was clicked with that window in front, the panel read through AX and closed with its close button; nothing inside it was pressed. Source: [preview-options-image.png](../reference/finder-behavior/preview-options-image.png).
+
+- A floating panel, 240 × 816, titled «Opciones de vista previa - Imagen» (Preview Options - Image): the selection's kind after the dash. It hides while Finder is not the frontmost app.
+- «Mostrar datos:» (Show data:), then checkboxes 18 pt tall at a 24 pt pitch; a group's rows are indented 20 pt, and the group's own box is mixed while only some of them are on.
+- For an image, with the default choices:
+
+| Box | Rows | On |
+|---|---|---|
+| «Etiquetas» (Tags) | — | yes |
+| «Fechas» (Dates) | Creación, Modificación, Última apertura | all |
+| «Cambiar detalle» (the image's details; Finder's own string) | Creación del contenido, Dimensiones, «Resolución» (Resolution), Espacio de color, Perfil de color | Dimensions and Resolution |
+| «Exif» | «Marca del dispositivo», «Modelo del dispositivo», «Modelo de lente», «Valor de apertura», «Apertura máxima», «Tiempo de exposición», «Longitud focal», «Velocidad ISO», «Flash», «Número f», «Programa de exposición», «Modalidad de medición», «Balance de blancos», «Creador del contenido», «Crédito», «Creador del contenido» (twice, as shown) | none |
+| «Lugar» (Location) | — | no |
+| «Mostrar acciones rápidas» (Show Quick Actions), under a separator | — | yes |
+
+- The rows that are on show collapsed; Show More adds the rows that are off and have a value. foto.jpg has no resolution, so collapsed it showed Dimensions alone (Show More above).
+- The choices are not in `com.apple.finder`'s `defaults`: its only preview keys are `PreviewPaneInfoExpanded`, `PreviewPaneWidth`, `PreviewPaneGalleryWidth` and `ShowPreviewPane`.
+- Not measured: the panel for a PDF, a text file or a folder, and what each box changes.
+
 ## Colours (Dark)
 
 - In the key window the pane is glass, like the sidebar: what lies behind the window shows through it, blurred.
@@ -112,7 +148,6 @@ Measured 2026-11-30 on the lab window (window id 4441) through the divider betwe
 
 - The «--» a folder shows while Finder counts it: the lab folder counted at once.
 - The tag field focused or holding tags.
-- «Mostrar más» and the rows it adds for images.
 - Light appearance.
 - Font sizes are inferred from widths, not read from AX.
 - A drag of the divider (pointer input): which of the two rules above caps it.

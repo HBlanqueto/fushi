@@ -103,6 +103,17 @@ const QUICK_ACTIONS_HEIGHT: f32 = 70.0;
 // Finder's Rotate Left button is 74 pt wide, its name on two lines.
 const QUICK_ACTION_WIDTH: f32 = 74.0;
 const INFO_ROW_HEIGHT: f32 = 22.0;
+// Finder's row text is 16 pt tall in a 22 pt row, and a wrapped value keeps the 3 pt above and below.
+const INFO_ROW_INSET: f32 = 3.0;
+// Spotlight's keys behind Finder's Show More rows, in its order: a picture's two, then a PDF's four.
+const SHOW_MORE_KEYS: [&str; 6] = [
+    "kMDItemColorSpace",
+    "kMDItemProfileName",
+    "kMDItemVersion",
+    "kMDItemNumberOfPages",
+    "kMDItemSecurityMethod",
+    "kMDItemEncodingApplications",
+];
 // Finder starts a date's field 6 pt after its title, and writes the medium date where it fits with the
 // field's 2 pt on each side, the short one elsewhere (a 140 pt field holds «15 ene 2025, 12:00 pm»).
 const INFO_GAP: f32 = 6.0;
@@ -1846,7 +1857,17 @@ impl Component for Preview {
                         .iter()
                         .filter_map(|path| platform::last_opened(path))
                         .collect::<Vec<_>>();
-                    publisher.send(Some((bytes, opened)));
+                    let more = match &shown[..] {
+                        [path] => (
+                            platform::metadata_date(path, "kMDItemContentCreationDate"),
+                            SHOW_MORE_KEYS
+                                .iter()
+                                .map(|key| platform::metadata_text(path, key))
+                                .collect(),
+                        ),
+                        _ => (None, Vec::new()),
+                    };
+                    publisher.send(Some((bytes, opened, more)));
                 });
             }
         });
@@ -1854,6 +1875,15 @@ impl Component for Preview {
             let item = items.first().filter(|_| items.len() == 1).cloned();
             move || Rc::new(item.as_ref().and_then(picture_bytes))
         });
+        let dimensions = use_hook({
+            let picture = picture_file.clone();
+            move || {
+                (*picture)
+                    .as_ref()
+                    .and_then(|bytes| bk::symbol::pixel_size(bytes))
+            }
+        });
+        let expanded = use_app_storage("preview_info_expanded", false);
         let tokens = use_state({
             let paths = paths.clone();
             move || common_tags(&paths)
@@ -1875,9 +1905,9 @@ impl Component for Preview {
                 }
             }
         });
-        let (counted, opened) = match found.read().clone() {
-            Some((bytes, opened)) => (Some(bytes), opened),
-            None => (None, Vec::new()),
+        let (counted, opened, (content, more)) = match found.read().clone() {
+            Some((bytes, opened, more)) => (Some(bytes), opened, more),
+            None => (None, Vec::new(), (None, Vec::new())),
         };
         let size = match counted {
             Some(bytes) => format::byte_count(bytes),
@@ -1953,6 +1983,64 @@ impl Component for Preview {
             });
             (title, text)
         };
+        // Finder's Show More: a picture adds its content date, color space and profile; a PDF its version,
+        // pages, security and encoder.
+        let pdf = items.len() == 1
+            && (items[0].path.extension())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
+        let more_shown = match (dimensions, pdf) {
+            (Some(_), _) => 0..2,
+            (None, true) => 2..6,
+            _ => 0..0,
+        };
+        let more_titles = [
+            tr!("preview-color-space"),
+            tr!("preview-color-profile"),
+            tr!("preview-version"),
+            tr!("preview-pages"),
+            tr!("preview-security"),
+            tr!("preview-encoding-software"),
+        ];
+        let more_rows: Vec<(&'static str, Option<String>)> = more_titles
+            .into_iter()
+            .zip(more)
+            .enumerate()
+            .filter(|(index, _)| more_shown.contains(index))
+            .map(|(_, row)| row)
+            .collect();
+        let content_row = dates(
+            tr!("preview-content-created"),
+            dimensions.and(content).into_iter().collect(),
+        );
+        let expandable =
+            content_row.1.is_some() || more_rows.iter().any(|(_, value)| value.is_some());
+        let open = expandable && *expanded.read();
+        let rows = [
+            dates(tr!("preview-created"), created),
+            dates(tr!("preview-modified"), modified),
+            dates(tr!("preview-last-opened"), opened),
+        ]
+        .into_iter()
+        .chain(open.then_some(content_row))
+        .chain([(
+            tr!("preview-dimensions"),
+            dimensions.map(|(across, down)| format!("{across} × {down}")),
+        )])
+        .chain(more_rows.into_iter().filter(|_| open))
+        .collect();
+        let toggle = expandable.then(|| {
+            let mut expanded = expanded;
+            Button::new(match open {
+                true => tr!("preview-show-less"),
+                false => tr!("preview-show-more"),
+            })
+            .style(|style| ButtonStyle {
+                font: SUBHEADLINE,
+                ..style.link()
+            })
+            .on_press(move |_| expanded.set(!open))
+            .into_element()
+        });
         let below = |top: f32, bottom: f32| Gaps::new(top, 0.0, bottom, 0.0);
         VStack::new()
             .width(Size::px(width + 2.0 * PREVIEW_INSET))
@@ -1995,11 +2083,7 @@ impl Component for Preview {
                             .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
                     ),
             )
-            .child(information([
-                dates(tr!("preview-created"), created),
-                dates(tr!("preview-modified"), modified),
-                dates(tr!("preview-last-opened"), opened),
-            ]))
+            .child(information(rows, toggle))
             .child(
                 rect()
                     .width(Size::fill())
@@ -2133,23 +2217,30 @@ fn text_preview(item: &Item, (width, height): (f32, f32)) -> Option<Element> {
     )
 }
 
-// «Información», then Created, Modified and Last opened with a date: each title on the left and its
-// value on the right, a hairline between rows.
-fn information(rows: [(&'static str, Option<String>); 3]) -> Element {
+// «Información» with Show More at its right, then the rows with a value: each title on the left and its
+// value on the right, wrapping as Finder's long color profile does, a hairline between rows.
+fn information(rows: Vec<(&'static str, Option<String>)>, toggle: Option<Element>) -> Element {
     let row = |title: &'static str, value: String| {
         HStack::new()
             .width(Size::fill())
-            .height(Size::px(INFO_ROW_HEIGHT))
+            .min_height(Size::px(INFO_ROW_HEIGHT))
+            .padding(Gaps::new(INFO_ROW_INSET, 0.0, INFO_ROW_INSET, 0.0))
+            .spacing(INFO_GAP)
             .cross_align(Alignment::Center)
             .child(
+                Text::new(title)
+                    .font(SUBHEADLINE)
+                    .line_limit(1)
+                    .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
+            )
+            .child(
                 rect().width(Size::flex(1.0)).child(
-                    Text::new(title)
+                    Text::new(value)
                         .font(SUBHEADLINE)
-                        .line_limit(1)
-                        .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
+                        .text_align(TextAlign::End)
+                        .width(Size::fill()),
                 ),
             )
-            .child(Text::new(value).font(SUBHEADLINE).line_limit(1))
             .into_element()
     };
     let shown = rows
@@ -2160,11 +2251,18 @@ fn information(rows: [(&'static str, Option<String>); 3]) -> Element {
         .spacing(0.0)
         .cross_align(Alignment::Start)
         .child(
-            rect().height(Size::px(INFO_ROW_HEIGHT)).child(
-                Text::new(tr!("preview-information"))
-                    .font(CALLOUT)
-                    .bold(true),
-            ),
+            HStack::new()
+                .width(Size::fill())
+                .height(Size::px(INFO_ROW_HEIGHT))
+                .cross_align(Alignment::Center)
+                .child(
+                    rect().width(Size::flex(1.0)).child(
+                        Text::new(tr!("preview-information"))
+                            .font(CALLOUT)
+                            .bold(true),
+                    ),
+                )
+                .maybe_child(toggle),
         );
     for (index, row) in shown.enumerate() {
         list = list.maybe_child((index > 0).then(Divider::new)).child(row);

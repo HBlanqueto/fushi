@@ -800,25 +800,46 @@ pub fn last_opened(path: &Path) -> Option<std::time::SystemTime> {
 
 /// Finder's Date Added column: Spotlight's `kMDItemDateAdded`.
 pub fn date_added(path: &Path) -> Option<std::time::SystemTime> {
-    let url = file_url(path)?;
-    let item = NSMetadataItem::initWithURL(NSMetadataItem::alloc(), &url)?;
-    let date = item
-        .valueForAttribute(&NSString::from_str("kMDItemDateAdded"))?
-        .downcast::<NSDate>()
-        .ok()?;
-    let seconds = date.timeIntervalSince1970();
-    (seconds >= 0.0).then(|| std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(seconds))
+    metadata_date(path, "kMDItemDateAdded")
 }
 
 /// Finder's Version column: Spotlight's `kMDItemVersion`, an app's version.
 pub fn version(path: &Path) -> Option<String> {
+    metadata_text(path, "kMDItemVersion")
+}
+
+fn metadata(path: &Path, key: &str) -> Option<Retained<AnyObject>> {
     let url = file_url(path)?;
-    let item = NSMetadataItem::initWithURL(NSMetadataItem::alloc(), &url)?;
-    let version = item
-        .valueForAttribute(&NSString::from_str("kMDItemVersion"))?
-        .downcast::<NSString>()
-        .ok()?;
-    Some(version.to_string())
+    NSMetadataItem::initWithURL(NSMetadataItem::alloc(), &url)?
+        .valueForAttribute(&NSString::from_str(key))
+}
+
+/// Spotlight's date `key` (a `kMDItem…` name) for `path`.
+pub fn metadata_date(path: &Path, key: &str) -> Option<std::time::SystemTime> {
+    let date = metadata(path, key)?.downcast::<NSDate>().ok()?;
+    let seconds = date.timeIntervalSince1970();
+    (seconds >= 0.0).then(|| std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(seconds))
+}
+
+/// Spotlight's `key` (a `kMDItem…` name) for `path` as text: a string, a number, or a list of strings joined
+/// by commas.
+pub fn metadata_text(path: &Path, key: &str) -> Option<String> {
+    let value = match metadata(path, key)?.downcast::<NSString>() {
+        Ok(text) => return Some(text.to_string()),
+        Err(value) => value,
+    };
+    let value = match value.downcast::<NSNumber>() {
+        Ok(number) => return Some(number.stringValue().to_string()),
+        Err(value) => value,
+    };
+    let texts: Vec<String> = value
+        .downcast::<NSArray>()
+        .ok()?
+        .iter()
+        .filter_map(|entry| entry.downcast::<NSString>().ok())
+        .map(|entry| entry.to_string())
+        .collect();
+    (!texts.is_empty()).then(|| texts.join(", "))
 }
 
 // shortcut: an mdfind child, unsorted; upgrade to NSMetadataQuery sorted by kMDItemLastUsedDate when Recents needs Finder's order.
