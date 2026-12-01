@@ -5,7 +5,7 @@ use bk::choices::IconPicker;
 use bk::menu::{CheckState, MenuItem};
 use bk::popover::Popover;
 use bk::prelude::*;
-use bk::styles::IconPickerStyle;
+use bk::styles::{DividerStyle, IconPickerStyle};
 use bk::views::feedback::Alert;
 use torin::prelude::{Area, Gaps};
 
@@ -35,6 +35,8 @@ const SYMBOL_ROOM: f32 = 2.0 * SYMBOL;
 const SYMBOL_INK: f32 = 0.64;
 // Finder's hairline sits this far under the color row; the grid's first heading stays 33 under it.
 const DIVIDER_GAP: f32 = 31.0;
+// Its ink: white at this alpha in Dark lifts Finder's popover from 52 to 87 (capture 02).
+const DIVIDER_INK: f32 = 0.17;
 // Between a chosen emoji and «Emojis» on Finder's button (capture 03).
 const EMOJI_GAP: f32 = 9.0;
 // The «+» menu's ids: a tag's name after this prefix, else an action the window performs.
@@ -321,7 +323,10 @@ impl Component for CustomizeFolder {
                 rect()
                     .width(Size::fill())
                     .margin(Gaps::new(DIVIDER_GAP, 0.0, 0.0, 0.0))
-                    .child(Divider::new()),
+                    .child(Divider::new().style(|style| DividerStyle {
+                        line: StateValue::new(ShapeStyle::Color(ink(DIVIDER_INK))),
+                        ..style
+                    })),
             )
             .child(
                 rect()
@@ -424,7 +429,7 @@ fn symbol_index(adornment: Option<&Adornment>, names: &[&str]) -> Option<usize> 
     }
 }
 
-// Finder's 26-point tag dot: its color with a 1-point rim, and a check mark once the folder has the tag.
+// Finder's 26-point tag dot, flat in the system color (capture 02); a check mark once the folder has the tag.
 fn tag_dot(color: TagColor, applied: bool) -> Rect {
     let help = match applied {
         true => tr!("remove-tag-from-folder"),
@@ -434,13 +439,7 @@ fn tag_dot(color: TagColor, applied: bool) -> Rect {
         .width(Size::px(DOT))
         .height(Size::px(DOT))
         .corner_radius(DOT / 2.0)
-        .background(bk::prelude::color(color.rgba()))
-        .border(
-            Border::new()
-                .width(1.0)
-                .alignment(BorderAlignment::Inner)
-                .fill(bk::prelude::color(color.rim())),
-        )
+        .background(bk::prelude::color(color.rim()))
         .center()
         .a11y_role(AccessibilityRole::Button)
         .a11y_alt(format!("{} – {help}", color.name()))
