@@ -13,6 +13,7 @@ use bk::app::{
     COPY, MAIN_WINDOW, OpenWindowAction, PASTE, Publisher, REDO, SELECT_ALL, UNDO, set_default,
     use_defaults, use_dismiss_window, use_menu_action, use_open_window, use_published,
 };
+use bk::drag::DragPayload;
 use bk::main_menu::{
     use_menu_checked, use_menu_enabled, use_menu_hidden, use_menu_label, use_submenu_items,
 };
@@ -1046,8 +1047,12 @@ impl Component for FinderWindow {
                 _ if id == DUPLICATE_EXACTLY.id => files.duplicate(true),
                 _ if id == MAKE_ALIAS.id => files.make_alias(),
                 _ if id == SHOW_ORIGINAL.id => files.show_original(),
-                _ if id == COPY.id => {
-                    Pasteboard::general().copy(&files.selected());
+                _ if id == COPY.id || id == COPY_AS_LINK.id => {
+                    let selected = files.selected();
+                    match id == COPY.id {
+                        true => Pasteboard::general().copy(&selected),
+                        false => Pasteboard::general().copy(&links(&selected)),
+                    };
                     let mut revision = files.revision;
                     *revision.write() += 1;
                 }
@@ -1540,6 +1545,7 @@ impl Component for FinderWindow {
             trash_folder.as_deref().is_some_and(trash::has_items),
         );
         use_menu_enabled(COPY.id, has_selection);
+        use_menu_enabled(COPY_AS_LINK.id, has_selection);
         // Split View is a Linux extra: its View entries exist only while Settings ▸ General turns it on.
         let split_enabled = preferences.read().split_view;
         let split_shown = split_enabled && split_view.read().shown;
@@ -2279,6 +2285,33 @@ pub fn extension_question(old: &str, new: &str) -> (String, String, String) {
 struct Reveal {
     paths: Vec<PathBuf>,
     kept: Option<(Vec<usize>, Vec<PathBuf>)>,
+}
+
+// shortcut: Finder's own pasteboard flavor for Copy as Link was not read; this is the file URL as text and as an anchor.
+/// Copy as Link's board: one `file://` URL per line, and an HTML anchor per item named as the item.
+fn links(paths: &[PathBuf]) -> DragPayload {
+    let escape = |text: &str| {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    };
+    let uris: Vec<String> = paths
+        .iter()
+        .map(|path| bk::portal::file_uri(path))
+        .collect();
+    let anchors: Vec<String> = paths
+        .iter()
+        .zip(&uris)
+        .map(|(path, uri)| {
+            let name = escape(&platform::display_name(path));
+            format!("<a href=\"{}\">{name}</a>", escape(uri))
+        })
+        .collect();
+    DragPayload::Html {
+        text: uris.join("\n"),
+        html: anchors.join("<br>"),
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -3845,6 +3878,18 @@ mod tests {
             SEEN.set(undo.read().len());
             rect()
         }
+    }
+
+    #[test]
+    fn links_hold_escaped_urls_and_anchors() {
+        let DragPayload::Html { text, html } = links(&[PathBuf::from("/tmp/a <b>.txt")]) else {
+            panic!("links copy rich text");
+        };
+        assert_eq!(text, "file:///tmp/a%20%3Cb%3E.txt");
+        assert_eq!(
+            html,
+            "<a href=\"file:///tmp/a%20%3Cb%3E.txt\">a &lt;b&gt;.txt</a>"
+        );
     }
 
     #[test]
