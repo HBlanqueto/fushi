@@ -151,6 +151,8 @@ impl Component for FinderWindow {
         let column_space = use_state(|| None::<Vec<usize>>);
         // The browser's whole path: the columns from the volume root, then `column_path` in the window's folder.
         let browser_path = use_state(Vec::<usize>::new);
+        // The rows chosen in the column of the browser path's last node, several with ⌘ or ⇧.
+        let column_rows = use_state(Vec::<usize>::new);
         // A folder chosen in column view opens in column view, then and through Back and Forward, as Finder's
         // browser keeps its view.
         let browsing = use_hook(|| Rc::new(RefCell::new(HashSet::<PathBuf>::new())));
@@ -209,6 +211,7 @@ impl Component for FinderWindow {
         let other_reveal = use_state(Vec::<PathBuf>::new);
         let other_sort = use_state(|| None::<SortOrder>);
         let other_column_path = use_state(Vec::<usize>::new);
+        let other_column_rows = use_state(Vec::<usize>::new);
         let other_column_space = use_state(|| None::<Vec<usize>>);
         let other_expanded = use_state(HashSet::<PathBuf>::new);
         let (recents, recents_request) = use_worker(Vec::new(), |()| platform::recents());
@@ -356,7 +359,12 @@ impl Component for FinderWindow {
                 column_space.set(None);
             }
             if *mode.peek() == ViewMode::Columns {
-                selection.set(if path.len() == 1 { path } else { Vec::new() });
+                let rows = column_rows.read().clone();
+                selection.set(match &path[..] {
+                    [lead] if rows.len() > 1 && rows.contains(lead) => rows,
+                    [_] => path,
+                    _ => Vec::new(),
+                });
             }
         });
         let column = use_memo(move || {
@@ -773,6 +781,12 @@ impl Component for FinderWindow {
                 _ => Vec::new(),
             }
         });
+        // Another folder chooses no rows yet.
+        use_side_effect(move || {
+            column_chain.read();
+            let mut column_rows = column_rows;
+            column_rows.set(Vec::new());
+        });
         use_side_effect(move || {
             let prefix = views::chain_prefix(&column_chain.read());
             let mut browser_path = browser_path;
@@ -1175,7 +1189,21 @@ impl Component for FinderWindow {
                 }
                 _ if id == HOME.id => go(Some(menu_home.clone())),
                 _ if id == COMPUTER.id => history.write().push(Location::Computer),
-                _ if id == SELECT_ALL.id => selection.set((0..items.read().len()).collect()),
+                _ if id == SELECT_ALL.id => {
+                    let all: Vec<usize> = (0..items.read().len()).collect();
+                    // shortcut: column view chooses all of the window's own column, where Finder takes the focused one.
+                    if *mode.peek() == ViewMode::Columns && !all.is_empty() {
+                        let lead = column_path
+                            .peek()
+                            .first()
+                            .copied()
+                            .filter(|lead| *lead < all.len());
+                        let (mut rows, mut path) = (column_rows, column_path);
+                        rows.set(all.clone());
+                        path.set(vec![lead.unwrap_or(0)]);
+                    }
+                    selection.set(all)
+                }
                 _ if id == DESELECT_ALL.id => selection.set(Vec::new()),
                 _ if id == OPEN.id => open_rows(selection.peek().clone()),
                 _ if id == CLEAR_RECENT_FOLDERS => {
@@ -1984,7 +2012,7 @@ impl Component for FinderWindow {
             *icon_size.read(),
             sort_order,
             column_space,
-            (browser_path, &column_chain.read()),
+            (browser_path, column_rows, &column_chain.read()),
             *show_hidden.read(),
             (&current, expanded, *content_size.read()),
             *grouped.read(),
@@ -2107,7 +2135,7 @@ impl Component for FinderWindow {
                         view.icon_size,
                         other_sort,
                         other_column_space,
-                        (other_column_path, &[]),
+                        (other_column_path, other_column_rows, &[]),
                         *show_hidden.read(),
                         (&path, other_expanded, (0.0, 0.0)),
                         view.grouped,

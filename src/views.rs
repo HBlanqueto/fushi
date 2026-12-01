@@ -137,7 +137,7 @@ pub fn content(
     icon_size: f32,
     sort_order: State<Option<SortOrder>>,
     column_space: State<Option<Vec<usize>>>,
-    columns: (State<Vec<usize>>, &[ChainLevel]),
+    columns: (State<Vec<usize>>, State<Vec<usize>>, &[ChainLevel]),
     show_hidden: bool,
     (current, expanded, content_size): (&Path, State<HashSet<PathBuf>>, (f32, f32)),
     grouped: bool,
@@ -286,10 +286,16 @@ pub fn content(
             let listing = (*sort_order.read(), show_hidden);
             let (shown, listed) = (items.to_vec(), items.to_vec());
             // The browser's paths start at the volume's column; the window's own folder is `prefix`.
-            let prefix = chain_prefix(columns.1);
-            let (opening, editing) = (prefix.clone(), prefix.clone());
+            let prefix = chain_prefix(columns.2);
+            let (opening, editing, renaming) = (prefix.clone(), prefix.clone(), prefix.clone());
             let view = column_view(items, columns, listing, options)
                 .on_selection_frame(selection_frame)
+                // shortcut: only the window's own column renames, as the window renames by its items' indexes.
+                .rename_action(move |path: Vec<usize>| {
+                    if let Some(&[index]) = path.strip_prefix(&renaming[..]) {
+                        on_start_rename.call(index);
+                    }
+                })
                 .primary_action(
                     move |path: Vec<usize>| match path.strip_prefix(&opening[..]) {
                         Some(&[index]) => open(vec![index]),
@@ -2004,7 +2010,7 @@ fn information(rows: [(&'static str, Option<String>); 3]) -> Element {
 
 fn column_view(
     items: &[Item],
-    (browser_path, chain): (State<Vec<usize>>, &[ChainLevel]),
+    (browser_path, rows, chain): (State<Vec<usize>>, State<Vec<usize>>, &[ChainLevel]),
     listing: Listing,
     options: Options,
 ) -> Browser {
@@ -2025,27 +2031,29 @@ fn column_view(
             ..style
         })
         .selection(browser_path)
+        .multiple_selection(rows)
         .prefers_default_focus(true);
     if !options.column_preview {
         return browser;
     }
-    browser.preview(move |path| {
-        let inside = path.strip_prefix(&prefix[..]);
-        inside
-            .and_then(|path| item_at(&items, path, listing))
-            .map_or_else(
-                || rect().into_element(),
-                |item| {
-                    ScrollView::new()
-                        .expanded()
-                        .child(preview(
-                            std::slice::from_ref(&item),
-                            (PREVIEW_SIZE, COLUMN_PICTURE),
-                            f32::INFINITY,
-                        ))
-                        .into_element()
-                },
-            )
+    // Several chosen items show the pane's summary of them, as Finder's preview column.
+    browser.preview(move |paths: Vec<Vec<usize>>| {
+        let chosen: Vec<Item> = paths
+            .iter()
+            .filter_map(|path| path.strip_prefix(&prefix[..]))
+            .filter_map(|path| item_at(&items, path, listing))
+            .collect();
+        match chosen.is_empty() {
+            true => rect().into_element(),
+            false => ScrollView::new()
+                .expanded()
+                .child(preview(
+                    &chosen,
+                    (PREVIEW_SIZE, COLUMN_PICTURE),
+                    f32::INFINITY,
+                ))
+                .into_element(),
+        }
     })
 }
 
