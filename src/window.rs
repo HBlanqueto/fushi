@@ -1217,9 +1217,11 @@ impl Component for FinderWindow {
                 _ if id == BACK.id => history.write().back(),
                 _ if id == FORWARD.id => history.write().forward(),
                 _ if id == ENCLOSING_FOLDER.id => {
-                    let parent = enclosing(history.read().current(), &volumes.peek());
-                    if let Some(parent) = parent {
-                        history.write().push(parent);
+                    let here = history.read().current().clone();
+                    match enclosing_choosing(&here, &volumes.peek()) {
+                        Some((Location::Local(parent), chosen)) => files.select_in(parent, chosen),
+                        Some((parent, _)) => history.write().push(parent),
+                        None => {}
                     }
                 }
                 _ if id == RECENTS.id => history.write().push(Location::Recent),
@@ -2827,6 +2829,17 @@ fn enclosing(location: &Location, volumes: &[Volume]) -> Option<Location> {
     }
 }
 
+/// Where Enclosing Folder goes from `location`, and what it selects there: the folder it came from, as Finder's.
+fn enclosing_choosing(location: &Location, volumes: &[Volume]) -> Option<(Location, Vec<PathBuf>)> {
+    let parent = enclosing(location, volumes)?;
+    let chosen = location
+        .as_local()
+        .map(Path::to_path_buf)
+        .into_iter()
+        .collect();
+    Some((parent, chosen))
+}
+
 /// Opens `folder` in a tab of this window or in a window of its own.
 fn open_folder(open_window: &OpenWindowAction, folder: Location, tabbed: bool) {
     let open = Open {
@@ -4402,6 +4415,22 @@ mod tests {
             SEEN.set(undo.read().len());
             rect()
         }
+    }
+
+    #[test]
+    fn enclosing_folder_selects_the_folder_it_came_from() {
+        let here = Location::Local("/home/user/Fotos".into());
+        assert_eq!(
+            enclosing_choosing(&here, &[]),
+            Some((
+                Location::Local("/home/user".into()),
+                vec![PathBuf::from("/home/user/Fotos")]
+            ))
+        );
+        assert_eq!(
+            enclosing_choosing(&Location::Local("/".into()), &[]).map(|(to, _)| to),
+            Some(Location::Computer)
+        );
     }
 
     #[test]

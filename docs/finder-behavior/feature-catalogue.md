@@ -201,7 +201,7 @@ Short source names:
 | Feature | Trigger | What it does | Source | Linux mapping | Fushi today | Owner |
 |---|---|---|---|---|---|---|
 | «Atrás» / «Adelante» (Back / Forward) | ⌘[ / ⌘]; toolbar; swipe | Window history; a long press or secondary click lists the folders behind or ahead. | KB-F; Nib §5; [toolbar-buttons.md §1](toolbar-buttons.md#1-backforward) | Same in Fushi. | **done**: the history menus too (BK `IconButton::menu`). | chrome |
-| «Carpeta contenedora» (Enclosing Folder) | ⌘↑ | Opens the parent and selects the folder. | KB-F; Nib §5 | Same in Fushi. | **partial**: opens the parent in the window, but selects nothing: the navigation clears the selection (`window.rs` ENCLOSING_FOLDER arm pushes the history), while ⌥⌘↑ and ⌃⌘↑ select the folder. Whether Finder's ⌘↑ selects it is in Part C's Could not verify. | chrome |
+| «Carpeta contenedora» (Enclosing Folder) | ⌘↑ | Opens the parent and selects the folder. | KB-F; Nib §5 | Same in Fushi. | **done**: opens the parent in the window with the folder it came from selected (`window.rs` `enclosing_choosing`, through `Files::select_in`), as ⌥⌘↑ and ⌃⌘↑ do; a volume's root goes to the Computer view | chrome |
 | «Carpeta contenedora» (⌥ alternate) | Hold ⌥: ⌥⌘↑ | Same action (`cmdOpenParent:`); likely opens the parent and closes this window (not verified). | Nib §5 | Same in Fushi. | **done**: opens the parent in a new window and closes this one. | chrome |
 | «Carpeta contenedora en una ventana nueva» (… in New Window) | Hold ⌃: ⌃⌘↑ | Opens the parent in a new window. | KB-F; Nib §5 | Same in Fushi. | **done** (22f94cd). | chrome |
 | «Seleccionar disco de arranque» (Select Startup Disk) | Hold ⇧: ⇧⌘↑ | Selects the startup disk on the desktop. | Nib §5 | Needs a desktop (Malaysia or a Fushi desktop window). | **missing**. | icons |
@@ -548,7 +548,7 @@ Short source names:
 | Click modifiers and rubber band | ⌘-click toggles; ⇧-click extends; drag from empty space | Builds a selection with the pointer | [SEL] | same in Fushi | **partial**: icon view has all three (`collection.rs` `select`, band); list view ⌘/⇧-click only (bk `table.rs` `on_press`, no band); gallery ⌘/⇧-click (35ddf7c); column view one path | views |
 | «Abrir selección» (Open Selection) | ⌘↓ (hidden Go item `cmdOpenWithDownArrow:`) | Opens the selection: a folder in the same window, a document in its app | [KS] Finder; finder-menus.md Go "not shown" | same in Fushi | **done**: ⌘↓ in every view. | views |
 | Open and close window | ⌥⌘↓ (hidden `cmdOpenWithOptionDownArrow:`) | Opens the selection and closes the window, as ⌥⌘O | Nib; finder-menus.md Go "not shown" | same in Fushi | **partial**: ⌥⌘↓ opens the selection as ⌘↓ does (every view takes any ⌘ arrow) but leaves the window open; ⌥⌘O `OPEN_AND_CLOSE` is done | views |
-| «Carpeta contenedora» (Enclosing Folder) | Go ▸ ⌘↑; ⌥⌘↑ alternate; ⌃⌘↑ in a new window | Opens the parent folder | [KS] Finder; finder-menus.md Go #3–5 | same in Fushi | **partial**: ⌘↑, ⌥⌘↑ (`ENCLOSING_FOLDER_ALONE`, bf9fd73) and ⌃⌘↑ work (`window.rs`), and the last two select the folder they came from; ⌘↑ does not (Finder's choice not measured) | views |
+| «Carpeta contenedora» (Enclosing Folder) | Go ▸ ⌘↑; ⌥⌘↑ alternate; ⌃⌘↑ in a new window | Opens the parent folder | [KS] Finder; finder-menus.md Go #3–5 | same in Fushi | **done**: ⌘↑, ⌥⌘↑ (`ENCLOSING_FOLDER_ALONE`, bf9fd73) and ⌃⌘↑ work (`window.rs`), and all three select the folder they came from | views |
 | Rename with Return | Return with one item selected | Opens the inline editor with the stem selected; Return commits | [REN]; [item-flows.md "Inline rename editor"](item-flows.md) | same in Fushi | **partial**: icon and list view (`rename_action`); column view only through File ▸ Rename (`Browser::editing`), gallery has no editor | views |
 | Cancel or commit rename | Escape cancels; a click elsewhere commits | Restores the old name, or keeps the new one | item-flows.md l.155 (not measured) | same in Fushi | **done**: bk `collection.rs` `FieldEditor` (Escape → cancel, focus loss → commit; commit dffe546) | views |
 | Click to rename | click the name of the selected item, then wait | Opens the editor without Return | general Finder behaviour, not measured | same in Fushi | **missing**: not found in bk `collection.rs` or `table.rs` | views |
@@ -799,7 +799,6 @@ Short names for sources used in the tables:
 
 - ⌥⌘N: the KB says New Smart Folder; the nib binds ⌥⌘N to a hidden "New Finder Window", and the live menu shows New Smart Folder without a key.
 - ⌥⌘↑ (same action as ⌘↑ in the nib): whether it closes the current window. Fushi closes it; its code comment says this was not measured.
-- Whether Finder's ⌘↑ selects the folder it came from. Fushi's ⌥⌘↑ and ⌃⌘↑ select it, but its ⌘↑ does not (also in Part C).
 - Fushi's ⌘↓ opening a folder in a tab or window: read from the code (`double_click` reads ⌘, and BK maps ⌘ to `CONTROL`), not run.
 - Whether Finder's File ▸ Eject acts on a selected disk icon as well as the window's volume. Fushi uses only the window's volume.
 - Go to Folder opening when you type `/` or `~` in a window, and fuzzy matching on macOS 27.
