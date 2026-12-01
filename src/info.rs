@@ -20,8 +20,9 @@ use bk::views::group::DisclosureGroup;
 
 use crate::localize::tr;
 use crate::menus::SHOW_INSPECTOR;
+use crate::ops::{Change, Step};
 use crate::settings::Preferences;
-use crate::window::extension_question;
+use crate::window::{self, extension_question};
 use crate::{ID, folder, format, icons, ops, panels, platform, quick_look, tags};
 
 const LABEL_WIDTH: f32 = 77.0;
@@ -349,8 +350,19 @@ impl Component for InfoWindow {
         use_side_effect(move || {
             let typed = tags::parse(tag_text.read().as_bytes());
             let path = current.peek().clone();
-            if typed != tags::tags(&path) && tags::set_tags(&path, &typed).is_ok() {
-                icons::restyle(&[path]);
+            let before = tags::tags(&path);
+            if typed != before && tags::set_tags(&path, &typed).is_ok() {
+                icons::restyle(std::slice::from_ref(&path));
+                window::record(Step {
+                    action: "tags-edit",
+                    name: platform::display_name(&path),
+                    count: 1,
+                    changes: vec![Change::Tagged {
+                        path,
+                        before,
+                        after: typed,
+                    }],
+                });
             }
         });
         // The header icon takes the selection, and Edit then copies, pastes or cuts the item's own image
@@ -395,7 +407,18 @@ impl Component for InfoWindow {
             let from = current.peek().clone();
             let to = from.with_file_name(&typed);
             match to == from || ops::rename_item(&from, &to).is_ok() {
-                true => current.set(to),
+                true => {
+                    // Finder's Undo renames it back, from any window (RN2).
+                    if to != from {
+                        window::record(Step {
+                            action: "rename",
+                            name: platform::display_name(&to),
+                            count: 1,
+                            changes: vec![Change::Moved(from, to.clone())],
+                        });
+                    }
+                    current.set(to)
+                }
                 false => name_text.set(file_name(&from)),
             }
         };

@@ -82,11 +82,29 @@ impl Component for EditTags {
                 if chosen == before {
                     return;
                 }
+                // One undo step per edit on the app's stack, «Deshacer edición de etiquetas» (N75).
+                let mut changes = Vec::new();
                 for path in &paths {
                     let own = tags::tags(path);
+                    let after = tags::merged(&own, &before, &chosen);
                     // shortcut: an item that cannot hold tags keeps its own; the field then shows what stuck.
-                    let _ = tags::set_tags(path, &tags::merged(&own, &before, &chosen));
+                    if tags::set_tags(path, &after).is_ok() && after != own {
+                        changes.push(crate::ops::Change::Tagged {
+                            path: path.clone(),
+                            before: own,
+                            after,
+                        });
+                    }
                 }
+                crate::window::record(crate::ops::Step {
+                    action: "tags-edit",
+                    name: paths
+                        .first()
+                        .map(|path| platform::display_name(path))
+                        .unwrap_or_default(),
+                    count: changes.len(),
+                    changes,
+                });
                 icons::restyle(&paths);
                 let stuck = tags::common(&paths);
                 written.set(stuck.clone());

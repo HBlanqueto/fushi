@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
@@ -554,8 +554,8 @@ impl Component for FinderWindow {
             selection,
             column,
             revision,
-            undo: use_state(Vec::new),
-            redo: use_state(Vec::new),
+            undo: use_hook(|| undo_stacks().0),
+            redo: use_hook(|| undo_stacks().1),
             reveal: use_state(|| {
                 opened.map(|open| Reveal {
                     paths: open.select,
@@ -2661,6 +2661,38 @@ enum Finished {
     Answer(Transfer, Option<Choice>, bool),
 }
 
+// Finder's Undo is app-wide: every browser window, Get Info and the Edit Tags popover share one stack, so every
+// window's Edit ▸ Undo reads the same title.
+type Stacks = (State<Vec<Step>>, State<Vec<Step>>);
+
+thread_local! {
+    static STACKS: Cell<Option<Stacks>> = const { Cell::new(None) };
+}
+
+/// The app's Undo and Redo stacks, made by the first window that asks.
+pub fn undo_stacks() -> Stacks {
+    STACKS.with(|stacks| {
+        stacks.get().unwrap_or_else(|| {
+            let made = (
+                State::create_global(Vec::new()),
+                State::create_global(Vec::new()),
+            );
+            stacks.set(Some(made));
+            made
+        })
+    })
+}
+
+/// Records an edit made outside a browser window (Get Info, Edit Tags) as one undo step.
+pub fn record(step: Step) {
+    if step.changes.is_empty() {
+        return;
+    }
+    let (mut undo, mut redo) = undo_stacks();
+    undo.write().push(step);
+    redo.write().clear();
+}
+
 static WAKES: AtomicU64 = AtomicU64::new(0);
 static EMPTYING: AtomicBool = AtomicBool::new(false);
 
@@ -3697,6 +3729,61 @@ fn recent_folder_items(folders: &[PathBuf]) -> Vec<MenuItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        static SEEN: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[derive(PartialEq)]
+    struct Recorder;
+
+    impl Component for Recorder {
+        fn render(&self) -> impl IntoElement {
+            use_hook(|| {
+                record(Step {
+                    action: "rename",
+                    name: "nota.txt".into(),
+                    count: 1,
+                    changes: vec![Change::Moved("a".into(), "b".into())],
+                })
+            });
+            rect()
+        }
+    }
+
+    #[derive(PartialEq)]
+    struct Reader;
+
+    impl Component for Reader {
+        fn render(&self) -> impl IntoElement {
+            let undo = use_hook(|| undo_stacks().0);
+            SEEN.set(undo.read().len());
+            rect()
+        }
+    }
+
+    #[test]
+    fn two_windows_share_one_undo_stack_and_empty_trash_drops_trash_steps() {
+        let app =
+            Application::new(crate::ID).window("Fushi", || rect().child(Recorder).child(Reader));
+        let _window = bk::testing::TestWindow::new(app, torin::prelude::Size2D::new(100.0, 100.0));
+        assert_eq!(SEEN.get(), 1);
+        let (undo, _) = undo_stacks();
+        assert_eq!(undo.peek()[0].name, "nota.txt");
+        // A step that trashed something leaves the shared stack when the Trash empties, as in any window.
+        let mut undo = undo;
+        undo.write().push(Step {
+            action: "move",
+            name: "x".into(),
+            count: 1,
+            changes: vec![Change::Trashed {
+                original: "x".into(),
+                trashed: "t".into(),
+            }],
+        });
+        undo.write().retain(|step| !step.trashes());
+        assert_eq!(undo.peek().len(), 1);
+    }
 
     #[test]
     fn archive_name_numbers_before_the_items_extension() {
