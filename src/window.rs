@@ -1102,11 +1102,7 @@ impl Component for FinderWindow {
                             shown.set(true);
                         }
                     }
-                } else if item
-                    .path
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
-                {
+                } else if ops::expandable(&item.path) {
                     files.expand(&item.path);
                 } else if is_saved_search(&item.path) {
                     open_saved_search(&item.path);

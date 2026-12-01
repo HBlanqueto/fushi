@@ -259,25 +259,66 @@ pub fn merge_plan(from: &Path, into: &Path) -> Option<Vec<(PathBuf, PathBuf)>> {
 
 /// Expands the ZIP file `archive` beside itself as Finder's Archive Utility does: its one top item under a free name,
 /// or a folder named after the archive for several. A failure leaves nothing but the archive.
+/// The archive suffixes opening expands: ZIP in-process, tar ones through the system `tar`, which both platforms
+/// ship and which reads each compression by itself.
+const ARCHIVES: [&str; 8] = [
+    ".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz",
+];
+
+/// Whether opening `path` expands it, by its name.
+pub fn expandable(path: &Path) -> bool {
+    archive_stem(path).is_some()
+}
+
+/// The archive's name without its archive suffix, the double one too: «fotos» for «fotos.tar.gz».
+fn archive_stem(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let lower = name.to_lowercase();
+    ARCHIVES
+        .iter()
+        .filter(|suffix| lower.ends_with(*suffix) && lower.len() > suffix.len())
+        .max_by_key(|suffix| suffix.len())
+        .map(|suffix| name[..name.len() - suffix.len()].to_owned())
+}
+
 pub fn expand(archive: &Path) -> io::Result<PathBuf> {
     let folder = archive.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let stem = archive
-        .file_stem()
-        .ok_or(io::ErrorKind::InvalidInput)?
-        .to_string_lossy()
-        .into_owned();
+    let stem = archive_stem(archive).ok_or(io::ErrorKind::InvalidInput)?;
     let staging = create_free(
         folder,
         |n| numbered(&format!(".{stem} expanding"), n),
         |path| fs::create_dir(path),
     )?;
-    let placed = crate::zip::extract(archive, &staging)
-        .and_then(|()| place_expanded(&staging, folder, &stem));
+    let zipped = archive
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
+    let extracted = match zipped {
+        true => crate::zip::extract(archive, &staging),
+        false => untar(archive, &staging),
+    };
+    let placed = extracted.and_then(|()| place_expanded(&staging, folder, &stem));
     if placed.is_err() {
         // Only the staging folder this call made, with what it extracted.
         let _ = fs::remove_dir_all(&staging);
     }
     placed
+}
+
+// GNU tar and bsdtar both refuse members that climb out with `..` or start at `/` unless told otherwise.
+fn untar(archive: &Path, staging: &Path) -> io::Result<()> {
+    let output = std::process::Command::new("tar")
+        .arg("-xf")
+        .arg(archive)
+        .arg("--no-same-owner")
+        .arg("-C")
+        .arg(staging)
+        .output()?;
+    match output.status.success() {
+        true => Ok(()),
+        false => Err(io::Error::other(
+            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        )),
+    }
 }
 
 fn place_expanded(staging: &Path, folder: &Path, stem: &str) -> io::Result<PathBuf> {
@@ -734,6 +775,38 @@ mod tests {
         );
         fs::write(dir.join("into/same.txt"), "changed").unwrap();
         assert_eq!(merge_plan(&dir.join("from"), &dir.join("into")), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_tar_archive_expands_beside_itself_without_its_suffixes() {
+        let dir = std::env::temp_dir().join(format!("fushi-untar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src/fotos")).unwrap();
+        fs::write(dir.join("src/fotos/a.txt"), "a").unwrap();
+        let archive = dir.join("fotos.tar.gz");
+        let made = std::process::Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(dir.join("src"))
+            .arg("fotos")
+            .status()
+            .unwrap();
+        assert!(made.success());
+        fs::remove_dir_all(dir.join("src")).unwrap();
+        assert!(
+            expandable(&archive)
+                && expandable(Path::new("x.TGZ"))
+                && !expandable(Path::new(".tar"))
+        );
+        assert_eq!(
+            archive_stem(Path::new("a.b.tar.xz")).as_deref(),
+            Some("a.b")
+        );
+        let placed = expand(&archive).unwrap();
+        assert_eq!(placed, dir.join("fotos"));
+        assert_eq!(fs::read_to_string(dir.join("fotos/a.txt")).unwrap(), "a");
         fs::remove_dir_all(dir).unwrap();
     }
 
