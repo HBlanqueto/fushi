@@ -762,7 +762,8 @@ fn row_boundary(y: f32, rows: usize) -> usize {
     ((y / TAG_ROW).round().max(0.0) as usize).min(rows)
 }
 
-fn hex(color: Rgba) -> String {
+/// `color` as `#rrggbb`, for an SVG.
+pub fn hex(color: Rgba) -> String {
     let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
     format!(
         "#{:02x}{:02x}{:02x}",

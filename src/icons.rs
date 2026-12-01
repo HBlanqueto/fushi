@@ -47,6 +47,9 @@ fn pixels(size: f32) -> u32 {
 }
 
 pub fn icon(path: &Path, size: f32) -> Option<Bytes> {
+    if let Ok(name) = path.strip_prefix(tags::TAG_ROWS) {
+        return Some(tag_row_icon(&name.to_string_lossy()));
+    }
     if crate::live::on_silent_volume(path) {
         return None;
     }
@@ -66,13 +69,36 @@ pub fn icon(path: &Path, size: f32) -> Option<Bytes> {
     })
 }
 
+// The dot's radius in the item's 16-point box; Finder's was not measured, as reaching it needs a click.
+const TAG_ROW_DOT: f32 = 5.5;
+
+// A tag's item in «Todas las etiquetas», as Finder's: its dot, flat in the system color, or a ring for a tag without one.
+fn tag_row_icon(name: &str) -> Bytes {
+    let color = tags::with_colored(|colored| {
+        colored
+            .iter()
+            .find(|(kept, _)| kept == name)
+            .map(|(_, color)| *color)
+    });
+    let (fill, stroke) = match color {
+        Some(color) => (crate::settings::hex(color.rim()), "none".to_owned()),
+        None => (
+            "none".to_owned(),
+            crate::settings::hex(TagColor::Gray.rim()),
+        ),
+    };
+    Bytes::from(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="{TAG_ROW_DOT}" fill="{fill}" stroke="{stroke}"/></svg>"#
+    ))
+}
+
 /// A file's kind icon, never its thumbnail: View Options' «Mostrar ícono de vista previa» off. A folder is drawn as
 /// `icon` draws it.
 pub fn kind_icon(path: &Path, size: f32) -> Option<Bytes> {
     if crate::live::on_silent_volume(path) {
         return None;
     }
-    if path.is_dir() {
+    if path.is_dir() || path.starts_with(tags::TAG_ROWS) {
         return icon(path, size);
     }
     let pixels = pixels(size);

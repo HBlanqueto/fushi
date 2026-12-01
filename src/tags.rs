@@ -18,6 +18,10 @@ pub use crate::platform::{set_tags, tags};
 pub const TAGS: &str = "user.xdg.tags";
 const COMMENT: &str = "user.xdg.comment";
 
+/// Where «Todas las etiquetas» puts its tags' items: a folder at the root, which only an administrator could make, so
+/// an operation on one fails instead of reaching a file, while icon lookups still take its path.
+pub const TAG_ROWS: &str = "/.fushi-tags";
+
 /// Finder's seven color tags, in the order of its File menu's dots (and of ctdesign's `TAG_COLORS`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum TagColor {

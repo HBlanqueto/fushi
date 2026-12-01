@@ -137,9 +137,15 @@ pub fn sidebar(
     });
     let favorites = favorites.chain(added);
     let tags_expanded = use_state(|| preferences.sidebar_tags_open);
-    // Finder keeps the Tags section open or folded across launches (`SidebarTagsSctionDisclosedState`).
+    // Finder keeps the Tags section open or folded across launches (`SidebarTagsSctionDisclosedState`): saved when it
+    // changes, never when a window opens.
+    let mut saved = use_state(|| preferences.sidebar_tags_open);
     use_side_effect(move || {
-        let _ = set_default(ID, "sidebar_tags_open", &*tags_expanded.read());
+        let open = *tags_expanded.read();
+        if *saved.peek() != open {
+            saved.set(open);
+            let _ = set_default(ID, "sidebar_tags_open", &open);
+        }
     });
     let mounted: Vec<(platform::Volume, PathBuf)> = volumes
         .iter()

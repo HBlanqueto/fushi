@@ -2729,10 +2729,6 @@ fn recent_item(path: &Path) -> Option<Item> {
     })
 }
 
-// A folder at the root, which only an administrator could make, so an operation on a tag's row fails instead of
-// reaching a file, while icon lookups still take its path.
-const TAG_ROWS: &str = "/.fushi-tags";
-
 // «Todas las etiquetas»: Settings ▸ Tags' tags in their order, then the others the items carry, each an item whose own tag
 // draws its dot.
 fn tag_items(preferences: &Preferences, known: &[String]) -> Vec<Item> {
@@ -2745,7 +2741,7 @@ fn tag_items(preferences: &Preferences, known: &[String]) -> Vec<Item> {
         .chain(others)
         .map(|name| Item {
             display: name.clone(),
-            path: Path::new(TAG_ROWS).join(&name),
+            path: Path::new(tags::TAG_ROWS).join(&name),
             is_dir: true,
             size: 0,
             modified: None,
