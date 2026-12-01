@@ -2359,6 +2359,20 @@ impl Component for FinderWindow {
                             let shown = !*show_hidden.peek();
                             let _ = set_default(ID, "show_hidden_files", &shown);
                         }
+                        // Finder's hidden ⌘+ and ⌘− (Increase / Decrease Icon Size) step the icon view's size, which
+                        // the slider and View Options write too.
+                        let bigger = match &event.key {
+                            Key::Character(typed) if command && (typed == "+" || typed == "=") => {
+                                Some(true)
+                            }
+                            Key::Character(typed) if command && typed == "-" => Some(false),
+                            _ => None,
+                        };
+                        if let Some(bigger) = bigger.filter(|_| *mode.peek() == ViewMode::Icons) {
+                            let mut size = icon_size;
+                            let next = icon_step(*size.peek(), bigger);
+                            size.set_if_modified(next);
+                        }
                     })
                     .on_sized(move |event: Event<SizedEventData>| {
                         let mut content_size = content_size;
@@ -2857,6 +2871,16 @@ fn enclosing(location: &Location, volumes: &[Volume]) -> Option<Location> {
         true => Some(Location::Computer),
         false => location.parent(),
     }
+}
+
+// shortcut: Finder's ⌘+ step was not measured; 16 pt is the slider's tick, within its 16–512 range.
+/// The icon size ⌘+ (`bigger`) or ⌘− gives: the next 16 pt step up or down, within `bars::ICON_SIZES`.
+fn icon_step(size: f32, bigger: bool) -> f32 {
+    let step = match bigger {
+        true => (size / 16.0).floor() * 16.0 + 16.0,
+        false => (size / 16.0).ceil() * 16.0 - 16.0,
+    };
+    step.clamp(*bars::ICON_SIZES.start(), *bars::ICON_SIZES.end())
 }
 
 /// Where Enclosing Folder goes from `location`, and what it selects there: the folder it came from, as Finder's.
@@ -4445,6 +4469,16 @@ mod tests {
             SEEN.set(undo.read().len());
             rect()
         }
+    }
+
+    #[test]
+    fn icon_size_steps_by_sixteen_within_the_sliders_range() {
+        assert_eq!(icon_step(64.0, true), 80.0);
+        assert_eq!(icon_step(64.0, false), 48.0);
+        assert_eq!(icon_step(70.0, true), 80.0);
+        assert_eq!(icon_step(70.0, false), 64.0);
+        assert_eq!(icon_step(512.0, true), 512.0);
+        assert_eq!(icon_step(16.0, false), 16.0);
     }
 
     #[test]

@@ -193,7 +193,7 @@ Short source names:
 | «Mostrar opciones de visualización» (Show View Options) | ⌘J | Per-folder view options panel. | KB-F; Nib §4 | Same in Fushi; per-folder state in Fushi storage or GIO metadata. | **done**: View ▸ Show View Options, the background context menu and the Action menu open the panel (C2). | views |
 | «Mostrar opciones de vista previa» (Show Preview Options) | View menu | Chooses the preview pane's metadata fields. | Nib §4 | Same in Fushi. | **missing**. | views |
 | «Ver en pantalla completa» (Enter Full Screen) | ⌃⌘F (nib), 🌐F (shown) | Full screen. | KB-C; Nib §4 | xdg-toplevel `set_fullscreen`; F11 by GNOME/KDE convention. | **done**: BK TOGGLE_FULL_SCREEN (🌐F on macOS, F11 on Linux). | chrome |
-| Increase / Decrease Icon Size | ⌘+ / ⌘- (hidden) | Steps the icon size. | Nib §4 (hidden) | Same in Fushi. | **missing** (only the status-bar slider). | views |
+| Increase / Decrease Icon Size | ⌘+ / ⌘- (hidden) | Steps the icon size. | Nib §4 (hidden) | Same in Fushi. | **done**: ⌘+ and ⌘− step the icon view's size by 16 pt within 16–512, the value the slider and View Options write (`window.rs` `icon_step`; Finder's step not measured) | file-ops |
 | Customize Touch Bar… | View menu | Touch Bar. | Nib §4 | **Apple-only, omit**. | **omit**. | — |
 
 #### Go menu (Ir), §5
