@@ -1821,7 +1821,9 @@ impl Component for FinderWindow {
             free_arrangement,
             place,
             Callback::new(move |frame| framing.set(frame)),
-            *view_settings.read(),
+            view_settings
+                .read()
+                .with_columns(preferences.read().column_view),
         );
         // Finder's scope bar stands under the toolbar while a search shows its results.
         let content = match searching {
@@ -1930,7 +1932,7 @@ impl Component for FinderWindow {
                             snaps: false,
                         },
                         Callback::new(|_: Area| ()),
-                        view.options,
+                        view.options.with_columns(preferences.read().column_view),
                     ))
                     // The pane that is not active dims its bars, as Finder's inactive window does.
                     .safe_area_bar(

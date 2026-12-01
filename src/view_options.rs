@@ -37,13 +37,53 @@ pub struct Options {
     pub list_text_size: f32,
     pub relative_dates: bool,
     pub list_icon_preview: bool,
+    /// Column view's four are the app's, as Finder's `StandardViewOptions > ColumnViewOptions`: never kept per
+    /// folder; the window takes them from `ColumnView` before drawing (`with_columns`).
+    #[serde(skip)]
     pub column_text_size: f32,
+    #[serde(skip)]
     pub column_icons: bool,
+    #[serde(skip)]
     pub column_icon_preview: bool,
+    #[serde(skip)]
     pub column_preview: bool,
     /// Gallery view's «Tamaño de miniatura»: small, medium or large.
     pub thumbnail_size: usize,
     pub gallery_icon_preview: bool,
+}
+
+/// Column view's options, one set for every folder, under the key `column_view`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ColumnView {
+    pub text_size: f32,
+    pub icons: bool,
+    pub icon_preview: bool,
+    pub preview: bool,
+}
+
+impl Default for ColumnView {
+    fn default() -> Self {
+        Self {
+            text_size: 13.0,
+            icons: true,
+            icon_preview: true,
+            preview: true,
+        }
+    }
+}
+
+impl Options {
+    /// These options with the app's column view options.
+    pub fn with_columns(self, columns: ColumnView) -> Self {
+        Self {
+            column_text_size: columns.text_size,
+            column_icons: columns.icons,
+            column_icon_preview: columns.icon_preview,
+            column_preview: columns.preview,
+            ..self
+        }
+    }
 }
 
 impl Default for Options {
@@ -622,10 +662,23 @@ impl Component for ColumnOptions {
         let opens = opens_in(shown, ViewMode::Columns, width);
         let groups = group_by(shown, width);
         let sorts = sort_by(shown, false, 91.0, width);
-        let text = text_size_mirror!(shown, column_text_size);
-        let icons = option_mirror!(shown, column_icons);
-        let preview = option_mirror!(shown, column_icon_preview);
-        let preview_column = option_mirror!(shown, column_preview);
+        // Finder's column view options are the app's: they are saved under `column_view`, which every window reads.
+        let stored = use_app_storage("column_view", ColumnView::default());
+        let start = *stored.peek();
+        let text = use_state(|| (start.text_size as usize).saturating_sub(10));
+        let icons = use_state(|| start.icons);
+        let preview = use_state(|| start.icon_preview);
+        let preview_column = use_state(|| start.preview);
+        use_side_effect(move || {
+            let chosen = ColumnView {
+                text_size: (*text.read() + 10) as f32,
+                icons: *icons.read(),
+                icon_preview: *preview.read(),
+                preview: *preview_column.read(),
+            };
+            let mut stored = stored;
+            stored.set_if_modified(chosen);
+        });
         rect()
             .width(Size::px(width))
             .height(Size::px(size.1))

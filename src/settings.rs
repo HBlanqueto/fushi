@@ -28,6 +28,7 @@ use crate::places::{Place, PlaceKind};
 use crate::platform::{self, Volume};
 use crate::split::PaneId;
 use crate::tags::{self, COLORS, TagColor};
+use crate::view_options::ColumnView;
 use crate::views::{self, FolderView, ViewMode};
 use crate::{icons, ops, sidebar, window};
 
@@ -139,6 +140,8 @@ pub struct Preferences {
     pub split_right_view: ViewMode,
     /// Settings ▸ Tags «Tint folders based on tags» (`AppleDisableTagBasedIconTinting` inverted).
     pub tint_folders: bool,
+    /// View Options in column view, the same for every folder.
+    pub column_view: ColumnView,
 }
 
 // Finder's defaults on a new account (docs/finder-window.md and Finder Settings).
@@ -173,6 +176,7 @@ impl Default for Preferences {
             open_folders_in_tabs: true,
             split_view: false,
             tint_folders: true,
+            column_view: ColumnView::default(),
             // A new folder opens as icons in a free arrangement; the list and column views sort it by name.
             view_defaults: FolderView::new(
                 ViewMode::Icons,
