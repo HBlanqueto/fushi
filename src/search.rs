@@ -25,6 +25,10 @@ pub enum Criterion {
     Name(String),
     /// A date field against a day, in days since 1970-01-01 (UTC).
     Date(DateField, Comparison, i64),
+    /// Spotlight's `-kind:pdf`: what does not meet the criterion.
+    Not(Box<Criterion>),
+    /// Spotlight's `kind:pdf OR kind:image`, Finder's «Alguna de las siguientes es verdadera»: any of them.
+    Any(Vec<Criterion>),
 }
 
 /// Finder's `kind:` values.
@@ -73,13 +77,42 @@ pub fn day_of(time: SystemTime) -> i64 {
 // the localized ones from the .ftl files when the suggestion menu writes tokens.
 pub fn parse(text: &str, today: i64) -> Query {
     let mut query = Query::default();
+    // `OR` joins the criteria on either side; beside a word it stays a word.
+    let (mut after_criterion, mut joining) = (false, false);
     for term in terms(text) {
-        match criterion(&term, today) {
-            Some(criterion) => query.criteria.push(criterion),
-            None => query.words.push(term),
+        if term == "OR" && after_criterion && !joining {
+            joining = true;
+            continue;
         }
+        let next = negated_criterion(&term, today);
+        after_criterion = next.is_some();
+        match next {
+            Some(next) if joining => match query.criteria.pop() {
+                Some(Criterion::Any(mut any)) => {
+                    any.push(next);
+                    query.criteria.push(Criterion::Any(any));
+                }
+                Some(last) => query.criteria.push(Criterion::Any(vec![last, next])),
+                None => query.criteria.push(next),
+            },
+            Some(next) => query.criteria.push(next),
+            None => {
+                query.words.extend(joining.then(|| "OR".to_owned()));
+                query.words.push(term);
+            }
+        }
+        joining = false;
     }
+    query.words.extend(joining.then(|| "OR".to_owned()));
     query
+}
+
+// A keyword, or `-` and a keyword for its negation.
+fn negated_criterion(term: &str, today: i64) -> Option<Criterion> {
+    match term.strip_prefix('-') {
+        Some(rest) => criterion(rest, today).map(|criterion| Criterion::Not(Box::new(criterion))),
+        None => criterion(term, today),
+    }
 }
 
 // The words of `text`; double quotes keep spaces inside one (`name:"old notes"`).
@@ -435,6 +468,23 @@ mod tests {
             ]
         );
         assert_eq!(parse("kind:spaceship", today).words, ["kind:spaceship"]);
+        assert_eq!(
+            parse(
+                "kind:pdf OR kind:image OR tag:Rojo -name:borrador notes OR",
+                today
+            ),
+            Query {
+                words: vec!["notes".into(), "OR".into()],
+                criteria: vec![
+                    Criterion::Any(vec![
+                        Criterion::Kind(Kind::Pdf),
+                        Criterion::Kind(Kind::Image),
+                        Criterion::Tag("Rojo".into()),
+                    ]),
+                    Criterion::Not(Box::new(Criterion::Name("borrador".into()))),
+                ],
+            }
+        );
     }
 
     #[test]

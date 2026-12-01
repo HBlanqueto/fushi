@@ -737,27 +737,35 @@ fn spotlight_query(query: &Query) -> String {
 
 // Every word and criterion of `query` as a Spotlight predicate, as a `.savedSearch`'s `RawQuery` holds it.
 fn spotlight_predicate(query: &Query) -> String {
-    // User text sits inside a quoted Spotlight string: escaped, it cannot end the string or add a wildcard.
-    let text = |text: &str| {
-        text.replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('*', "\\*")
-            .replace('?', "\\?")
-    };
     let words = query.words.iter().map(|word| {
         format!(
             "(kMDItemFSName == \"*{0}*\"cd || kMDItemTextContent == \"{0}*\"cdw)",
-            text(word)
+            spotlight_text(word)
         )
     });
-    let criteria = query.criteria.iter().map(|criterion| match criterion {
+    words
+        .chain(query.criteria.iter().map(criterion_predicate))
+        .collect::<Vec<_>>()
+        .join(" && ")
+}
+
+// User text sits inside a quoted Spotlight string: escaped, it cannot end the string or add a wildcard.
+fn spotlight_text(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('*', "\\*")
+        .replace('?', "\\?")
+}
+
+fn criterion_predicate(criterion: &Criterion) -> String {
+    match criterion {
         Criterion::Kind(Kind::Document) => {
             "(kMDItemContentTypeTree == \"public.composite-content\" || kMDItemContentTypeTree == \"public.text\")"
                 .to_owned()
         }
         Criterion::Kind(kind) => format!("kMDItemContentTypeTree == \"{}\"", content_type(*kind)),
-        Criterion::Tag(tag) => format!("kMDItemUserTags == \"{}\"cd", text(tag)),
-        Criterion::Name(name) => format!("kMDItemFSName == \"*{}*\"cd", text(name)),
+        Criterion::Tag(tag) => format!("kMDItemUserTags == \"{}\"cd", spotlight_text(tag)),
+        Criterion::Name(name) => format!("kMDItemFSName == \"*{}*\"cd", spotlight_text(name)),
         Criterion::Date(field, comparison, day) => {
             let attribute = match field {
                 DateField::Modified => "kMDItemFSContentChangeDate",
@@ -772,8 +780,12 @@ fn spotlight_predicate(query: &Query) -> String {
                 Comparison::After => at(">=", day + 1),
             }
         }
-    });
-    words.chain(criteria).collect::<Vec<_>>().join(" && ")
+        Criterion::Not(inner) => format!("!({})", criterion_predicate(inner)),
+        Criterion::Any(any) => format!(
+            "({})",
+            any.iter().map(criterion_predicate).collect::<Vec<_>>().join(" || ")
+        ),
+    }
 }
 
 // The uniform type each `kind:` names; a file's `kMDItemContentTypeTree` holds every type it conforms to.
@@ -846,8 +858,9 @@ fn saved_scope(scope: Option<&str>) -> PathBuf {
 }
 
 /// A Finder `RawQuery` as the keywords Fushi's search reads: each top-level `&&` clause on a kind, a name, the
-/// contents, a tag or a modified or created date. A clause Fushi cannot express (an `||` group, a negation, another
-/// attribute) is left out, so the search finds more than Finder's would.
+/// contents, a tag or a modified or created date, an `||` group of them as `OR`, and `!=` or `!(…)` as `-`. A clause
+/// Fushi cannot express (another attribute, or a group with one) is left out whole, so the search finds more than
+/// Finder's would, never less.
 fn predicate_keywords(raw: &str, today: i64) -> String {
     raw.split("&&")
         .filter_map(|clause| clause_keyword(clause.trim(), today))
@@ -861,8 +874,22 @@ fn clause_keyword(clause: &str, today: i64) -> Option<String> {
         .and_then(|inner| inner.strip_suffix(')'))
         .unwrap_or(clause)
         .trim();
+    if let Some(negated) = clause.strip_prefix('!') {
+        return match negated.contains("||") {
+            true => None,
+            false => clause_keyword(negated.trim(), today).map(|keyword| format!("-{keyword}")),
+        };
+    }
     if clause.contains("||") {
-        return None;
+        let any: Option<Vec<String>> = clause
+            .split("||")
+            .map(|one| clause_keyword(one.trim(), today))
+            .collect();
+        return any.map(|any| any.join(" OR "));
+    }
+    if let Some((attribute, value)) = clause.split_once("!=") {
+        return clause_keyword(&format!("{attribute}={value}"), today)
+            .map(|keyword| format!("-{keyword}"));
     }
     let (at, sign) = [">=", "<=", "!=", "==", "=", "<", ">"]
         .iter()
@@ -1476,6 +1503,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn negations_and_any_groups_become_spotlight_operators() {
+        let query = crate::search::parse("kind:pdf OR kind:image -tag:Rojo", 0);
+        assert_eq!(
+            spotlight_predicate(&query),
+            "(kMDItemContentTypeTree == \"com.adobe.pdf\" || kMDItemContentTypeTree == \"public.image\") && \
+             !(kMDItemUserTags == \"Rojo\"cd)"
+        );
+    }
+
+    #[test]
     fn a_saved_search_keeps_finders_keys_and_reads_back_as_typed() {
         let path = std::env::temp_dir().join(format!("fushi-{}.savedSearch", std::process::id()));
         save_search(&path, "a<b & c kind:pdf", Path::new("/tmp/Fotos & más")).unwrap();
@@ -1508,6 +1545,13 @@ mod tests {
                 r#"(kMDItemLastUsedDate = "*") && ((kMDItemContentTypeTree = public.content) || (kMDItemContentTypeTree = public.archive))"#,
                 today
             ),
+            "kind:document OR kind:archive"
+        );
+        assert_eq!(
+            predicate_keywords(
+                r#"(kMDItemContentTypeTree = public.content) || (kMDItemContentTypeTree = "com.microsoft.*"cdw)"#,
+                today
+            ),
             ""
         );
         assert_eq!(
@@ -1516,6 +1560,13 @@ mod tests {
                 today
             ),
             "created:<2026-01-05"
+        );
+        assert_eq!(
+            predicate_keywords(
+                r#"((kMDItemContentTypeTree = public.image) || (kMDItemContentTypeTree = "com.adobe.pdf"cd)) && (kMDItemUserTags != "Rojo"cd) && !(kMDItemDisplayName = "*borrador*"cd)"#,
+                today
+            ),
+            r#"kind:image OR kind:pdf -tag:"Rojo" -name:"borrador""#
         );
         assert_eq!(saved_scope(Some("kMDQueryScopeComputer")), this_computer());
     }

@@ -69,7 +69,18 @@ pub fn meets(
     mime: impl Fn(&Path) -> String,
     tags: impl Fn(&Path) -> Vec<String>,
 ) -> bool {
-    criteria.iter().all(|criterion| match criterion {
+    criteria
+        .iter()
+        .all(|criterion| meets_one(path, criterion, &mime, &tags))
+}
+
+fn meets_one(
+    path: &Path,
+    criterion: &Criterion,
+    mime: &impl Fn(&Path) -> String,
+    tags: &impl Fn(&Path) -> Vec<String>,
+) -> bool {
+    match criterion {
         Criterion::Kind(Kind::Folder) => path.is_dir(),
         Criterion::Kind(kind) => !path.is_dir() && is_kind(&mime(path), *kind),
         Criterion::Tag(tag) => tags(path).iter().any(|name| name.eq_ignore_ascii_case(tag)),
@@ -80,7 +91,9 @@ pub fn meets(
                 DateField::Created => metadata.created(),
             })
             .is_ok_and(|time| holds(*comparison, search::day_of(time), *day)),
-    })
+        Criterion::Not(inner) => !meets_one(path, inner, mime, tags),
+        Criterion::Any(any) => any.iter().any(|one| meets_one(path, one, mime, tags)),
+    }
 }
 
 fn holds(comparison: Comparison, day: i64, against: i64) -> bool {
@@ -291,6 +304,15 @@ mod tests {
             ]
         ));
         assert!(!meets_all(&report, &[Criterion::Kind(Kind::Image)]));
+        let image_or_pdf = Criterion::Any(vec![
+            Criterion::Kind(Kind::Image),
+            Criterion::Kind(Kind::Pdf),
+        ]);
+        assert!(meets_all(&report, &[image_or_pdf]));
+        assert!(!meets_all(
+            &report,
+            &[Criterion::Not(Box::new(Criterion::Kind(Kind::Pdf)))]
+        ));
         assert!(!meets_all(&report, &[Criterion::Kind(Kind::Folder)]));
         assert!(meets_all(
             &root.join("Fotos"),

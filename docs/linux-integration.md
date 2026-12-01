@@ -641,6 +641,8 @@ in-process ([baloo-searchstore]). Fushi cannot use it without KDE's library.
   type, the tag by `user.xdg.tags`, the dates by `statx` times. macOS turns
   them into a Spotlight predicate (`kMDItemContentTypeTree`, `kMDItemUserTags`,
   `kMDItemFSName`, `kMDItemFSContentChangeDate`, `kMDItemFSCreationDate`).
+  `OR` between keywords and `-` before one make Any groups and negations;
+  Linux checks them on every row and entry, as the other criteria.
 - **Saved searches.** Fushi's own `.fushi-search` key files (desktop-entry
   syntax: group `[Fushi Search]`, `Version`, `Query` with the field's text and
   keywords, `Scope` as a file URI) under `$XDG_DATA_HOME/fushi/saved-searches`;
