@@ -305,6 +305,36 @@ impl Component for FinderWindow {
             };
             order.filter(|order| order.column != views::NAME || !order.ascending)
         });
+        // A folder lists on a thread of its own, so a window shows at once and fills once its folder is listed.
+        let (listed, list_request) = use_worker(None, |(path, hidden): (PathBuf, bool)| {
+            let items = folder::list(&path, hidden).unwrap_or_default();
+            Some((path, hidden, items))
+        });
+        use_side_effect(move || {
+            revision.read();
+            silent.read();
+            platform::show_all_extensions(preferences.read().show_all_extensions);
+            let hidden = *show_hidden.read();
+            let history = history.read();
+            // A silent volume's folder is not listed: a dead server would hold the thread.
+            if let Some(path) = history
+                .current()
+                .as_local()
+                .filter(|path| !crate::live::on_silent_volume(path))
+            {
+                let _ = list_request.send((path.to_path_buf(), hidden));
+            }
+        });
+        let listing_pending = use_memo(move || {
+            let hidden = *show_hidden.read();
+            let listed = listed.read();
+            history.read().current().as_local().is_some_and(|path| {
+                !crate::live::on_silent_volume(path)
+                    && listed
+                        .as_ref()
+                        .is_none_or(|(at, shown, _)| at != path || *shown != hidden)
+            })
+        });
         let listing = use_memo(move || {
             revision.read();
             silent.read();
@@ -356,9 +386,16 @@ impl Component for FinderWindow {
                     .map(|(name, target)| place_item(name, target))
                     .collect()
             } else {
+                let hidden = *show_hidden.read();
+                let listed = listed.read();
                 folder
                     .as_local()
-                    .and_then(|path| folder::list(path, *show_hidden.read()).ok())
+                    .and_then(|path| {
+                        listed
+                            .as_ref()
+                            .filter(|(at, shown, _)| at == path && *shown == hidden)
+                    })
+                    .map(|(_, _, items)| items.clone())
                     .unwrap_or_default()
             };
             let order = *listed_order.read();
@@ -847,6 +884,9 @@ impl Component for FinderWindow {
         });
         // The listing refreshes in its own task, so the items an operation touched are selected once it lands.
         use_side_effect(move || {
+            if *listing_pending.read() {
+                return;
+            }
             let listed = items.read();
             let (mut reveal, mut selection, mut renaming) =
                 (files.reveal, selection, files.renaming);

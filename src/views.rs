@@ -882,43 +882,68 @@ fn size_key(item: &Item) -> Option<u64> {
 
 /// An item's thumbnail, or with `previews` off its kind's icon, as View Options' «Mostrar ícono de vista previa».
 fn view_image(item: &Item, size: f32, previews: bool) -> Image {
+    view_bytes(&item.path, size, previews)
+        .map_or_else(|| Image::system(fallback_symbol(item)), Image::data)
+        .size(size)
+}
+
+// An item's picture in a view that lists a folder: loaded only once drawn, so a folder of thousands of items builds
+// one for each and loads only those its view shows.
+fn listed_image(item: &Item, size: f32, previews: bool) -> Image {
+    let path = item.path.clone();
+    let shown = (size.to_bits(), previews, icons::generation());
+    let key = (
+        &item.path,
+        shown,
+        progress::incoming(&item.path).map(f32::to_bits),
+    );
+    Image::deferred(key, fallback_symbol(item), move || {
+        view_bytes(&path, size, previews)
+    })
+    .size(size)
+}
+
+fn view_bytes(path: &Path, size: f32, previews: bool) -> Option<Bytes> {
     match previews {
-        true => item_image(item, size),
-        false => icons::kind_icon(&item.path, size)
-            .map_or_else(|| item_image(item, size), |png| Image::data(png).size(size)),
+        true => item_bytes(path, size),
+        false => icons::kind_icon(path, size).or_else(|| item_bytes(path, size)),
     }
 }
 
 fn item_image(item: &Item, size: f32) -> Image {
-    match icons::icon(&item.path, size) {
-        // Finder draws a pie over an item while it is copied in.
-        Some(png) => match progress::incoming(&item.path).and_then(|done| {
-            let side = (size * 2.0) as u32;
-            let ink = Rgba {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 0.55,
-            };
-            bk::symbol::overlay_image(
-                &png,
-                side,
-                progress::pie(done).as_bytes(),
-                (0.5, 0.5),
-                (0.5, 0.5),
-                ink,
-            )
-        }) {
-            Some(pie) => Image::data(pie),
-            None => Image::data(png),
-        },
-        None => Image::system(if item.is_dir {
-            Symbol::Folder
-        } else {
-            Symbol::Document
-        }),
+    item_bytes(&item.path, size)
+        .map_or_else(|| Image::system(fallback_symbol(item)), Image::data)
+        .size(size)
+}
+
+fn fallback_symbol(item: &Item) -> Symbol {
+    match item.is_dir {
+        true => Symbol::Folder,
+        false => Symbol::Document,
     }
-    .size(size)
+}
+
+// Finder draws a pie over an item while it is copied in.
+fn item_bytes(path: &Path, size: f32) -> Option<Bytes> {
+    let png = icons::icon(path, size)?;
+    let pie = progress::incoming(path).and_then(|done| {
+        let side = (size * 2.0) as u32;
+        let ink = Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.55,
+        };
+        bk::symbol::overlay_image(
+            &png,
+            side,
+            progress::pie(done).as_bytes(),
+            (0.5, 0.5),
+            (0.5, 0.5),
+            ink,
+        )
+    });
+    Some(pie.map_or(png, Bytes::from))
 }
 
 /// Finder's Group By, for the keys icon view groups by.
@@ -1503,7 +1528,7 @@ fn icon_view(
                     _ => view,
                 };
                 view.item(
-                    view_image(item, icon_size, options.icon_preview),
+                    listed_image(item, icon_size, options.icon_preview),
                     item.display.clone(),
                 )
             },
@@ -1640,7 +1665,7 @@ fn list_view(
     .icons(
         items
             .iter()
-            .map(|item| view_image(item, icon_size, options.list_icon_preview))
+            .map(|item| listed_image(item, icon_size, options.list_icon_preview))
             .collect(),
     )
     .tag_dots(items.iter().map(|item| tags::dots(&item.tags)).collect())
@@ -1668,7 +1693,7 @@ fn column_node(item: &Item, options: Options) -> TreeNode {
     let icon_size = TableStyle::tengen().icon_size;
     // View Options' «Mostrar íconos» off: the names move to where the icons were.
     match options.column_icons {
-        true => node.icon(view_image(item, icon_size, options.column_icon_preview)),
+        true => node.icon(listed_image(item, icon_size, options.column_icon_preview)),
         false => node,
     }
     .expandable(is_folder(item))

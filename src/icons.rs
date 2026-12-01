@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::Metadata;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -25,9 +25,11 @@ thread_local! {
     static RESTYLES: Cell<u64> = const { Cell::new(0) };
     // The tags that tint a folder, by name; none while Settings ▸ Tags turns folder tints off.
     static TINTS: RefCell<Vec<(String, TagColor)>> = const { RefCell::new(Vec::new()) };
-    // Each listed item's last status-change time: writing its tags, records or image changes it.
-    static STATUS: RefCell<HashMap<PathBuf, (i64, i64)>> = RefCell::new(HashMap::new());
 }
+
+// Each listed item's last status-change time: writing its tags, records or image changes it. A folder lists on a
+// thread of its own.
+static STATUS: Mutex<BTreeMap<PathBuf, (i64, i64)>> = Mutex::new(BTreeMap::new());
 
 // The items whose icons Fushi changed (tags, Customize Folder, an image), and how to wake each view still open.
 static RESTYLED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -176,6 +178,7 @@ pub fn set_tints(tints: Vec<(String, TagColor)>) {
     if TINTS.with(|current| *current.borrow() != tints) {
         TINTS.set(tints);
         CACHE.with(|cache| cache.borrow_mut().clear());
+        THUMBNAILS_ARRIVED.set(THUMBNAILS_ARRIVED.get() + 1);
     }
 }
 
@@ -183,10 +186,16 @@ pub fn set_tints(tints: Vec<(String, TagColor)>) {
 /// Customize Folder records.
 pub fn listed(path: &Path, metadata: &Metadata) {
     let status = (metadata.ctime(), metadata.ctime_nsec());
-    let before = STATUS.with(|seen| seen.borrow_mut().insert(path.to_path_buf(), status));
+    let before = lock(&STATUS).insert(path.to_path_buf(), status);
     if before.is_some_and(|before| before != status) {
-        CACHE.with(|cache| cache.borrow_mut().retain(|(cached, ..), _| cached != path));
+        lock(&RESTYLED).push(path.to_path_buf());
+        lock(&WAKERS).retain(|waker| waker.upgrade().inspect(|waker| waker.wake()).is_some());
     }
+}
+
+/// Goes up each time a cached icon may have changed, so a picture that loads its icon when drawn knows to load it again.
+pub fn generation() -> (u64, u64) {
+    (THUMBNAILS_ARRIVED.get(), platform::icon_revision())
 }
 
 /// After Fushi changes what items show (tags, Customize Folder, an image): names each folder's look for other file
@@ -263,6 +272,7 @@ mod tests {
         assert!(CACHE.with(|cache| cache.borrow().contains_key(&key)));
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         listed(&path, &fs::metadata(&path).unwrap());
+        forget_changed_icons();
         assert!(!CACHE.with(|cache| cache.borrow().contains_key(&key)));
         fs::remove_file(path).unwrap();
     }

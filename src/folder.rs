@@ -77,8 +77,12 @@ pub fn list(dir: &Path, show_hidden: bool) -> io::Result<Vec<Item>> {
                 display: crate::platform::display_name(&path),
                 name,
                 is_dir: metadata.is_dir(),
-                // A symlink's Size is the link's own, as Finder's (8 bytes for a link to «nota.txt»).
-                size: fs::symlink_metadata(&path).map_or(metadata.len(), |own| own.len()),
+                // A symlink's Size is the link's own, as Finder's (8 bytes for a link to «nota.txt»); the entry's
+                // type tells a link without another lookup, which a folder of 259,000 items feels.
+                size: match entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+                    true => fs::symlink_metadata(&path).map_or(metadata.len(), |own| own.len()),
+                    false => metadata.len(),
+                },
                 modified: metadata.modified().ok(),
                 tags: crate::tags::tags(&path),
                 path,
