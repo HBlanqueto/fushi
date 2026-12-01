@@ -135,7 +135,7 @@ pub fn scope_bar(folder: &Path, in_folder: bool, choose: Callback<bool, ()>) -> 
         .height(Size::px(32.0))
         .cross_align(Alignment::Center)
         .child(Text::new(tr!("search-scope")).font(FOOTNOTE))
-        .child(scope(tr!("this-mac").to_string(), false))
+        .child(scope(platform::this_computer_labels().0.to_string(), false))
         .child(scope(
             tr!("quoted", name = platform::display_name(folder)),
             true,

@@ -306,6 +306,14 @@ pub fn this_computer() -> PathBuf {
     PathBuf::from("/")
 }
 
+/// The whole computer's name in the scope bar and its Settings choice: Finder's, which says Mac.
+pub fn this_computer_labels() -> (&'static str, &'static str) {
+    (
+        crate::localize::tr!("this-mac"),
+        crate::localize::tr!("search-this-mac"),
+    )
+}
+
 /// Finder's Kind column: the localized type description, "Carpeta" for a folder.
 pub fn kind(path: &Path, _is_dir: bool) -> String {
     let Some(path) = path.to_str() else {

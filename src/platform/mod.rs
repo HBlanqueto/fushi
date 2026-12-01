@@ -44,7 +44,6 @@ use macos as sys;
 
 use std::path::PathBuf;
 
-pub use sys::this_computer;
 pub use sys::{
     FILE_ICONS, FORBIDDEN_IN_NAMES, Search, Watcher, add_icon_waker, attribute, bookmarks_file,
     can_connect, changed_icons, computer_name, connect, copy_attributes, display_name, eject,
@@ -54,6 +53,7 @@ pub use sys::{
     set_default_app, set_folder_adornment, set_folder_icon_name, show_character_picker, thumbnail,
     trash, utilities, watch, watch_volumes,
 };
+pub use sys::{this_computer, this_computer_labels};
 
 /// An app that opens a file. `path` is its desktop entry (Linux) or bundle (macOS): `icon(&app.path, size)` draws it.
 #[derive(Clone, Debug, PartialEq)]

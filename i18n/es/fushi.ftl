@@ -10,6 +10,7 @@ action = Acción
 search = Buscar
 search-scope = Buscar:
 this-mac = Esta Mac
+this-computer = Esta computadora
 quoted = “{ $name }”
 searching-in = Buscando en “{ $scope }”
 name = Nombre
@@ -583,7 +584,8 @@ recent-tags = Etiquetas recientes
 warn-before-changing-extension = Mostrar avisos antes de cambiar una extensión
 remove-old-trash-items = Eliminar elementos del basurero después de 30 días
 when-performing-search = Al realizar una búsqueda:
-search-this-computer = Buscar en esta Mac
+search-this-computer = Buscar en esta computadora
+search-this-mac = Buscar en esta Mac
 search-current-folder = Buscar en la carpeta actual
 search-previous-scope = Usar alcance de la búsqueda anterior
 # Settings ▸ View, Fushi's own tab: the view every folder without one of its own opens with.

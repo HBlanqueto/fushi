@@ -1388,6 +1388,11 @@ pub fn this_computer() -> PathBuf {
     crate::window::home()
 }
 
+/// The whole computer's name in the scope bar and its Settings choice: a Linux computer is not a Mac.
+pub fn this_computer_labels() -> (&'static str, &'static str) {
+    (tr!("this-computer"), tr!("search-this-computer"))
+}
+
 static COMMENTS: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(Mutex::default);
 
 /// Finder's Kind column: "Folder", else the `comment` of the file's MIME type in the app's language, capitalized

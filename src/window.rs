@@ -2022,7 +2022,7 @@ impl Component for FinderWindow {
                             "searching-in",
                             scope = match in_folder {
                                 true => platform::display_name(&current),
-                                false => tr!("this-mac").to_string(),
+                                false => platform::this_computer_labels().0.to_string(),
                             }
                         ),
                         false => sidebar::location_name(&places, &location),

@@ -1375,7 +1375,7 @@ fn advanced_pane() -> VStack {
     let d = Preferences::default();
     let scope = use_app_storage("search_scope", d.search_scope);
     let search = PopUpButton::new(tr!("when-performing-search"), scope)
-        .item(tr!("search-this-computer"))
+        .item(platform::this_computer_labels().1)
         .item(tr!("search-current-folder"))
         .item(tr!("search-previous-scope"))
         .width(Size::px(274.0));
