@@ -155,6 +155,13 @@ pub fn sidebar(
             }
         })
         .collect();
+    let computer = preferences.sidebar_this_computer.then(|| {
+        let row = SidebarItem::new(Location::Computer.display_name())
+            .symbol(Symbol::DesktopComputer)
+            .tag(place, Location::Computer)
+            .style(gray_symbol);
+        menu(row, Location::Computer, true)
+    });
     let (before_trash, trash) = shown(&LOCATIONS)
         .into_iter()
         .partition::<Vec<_>, _>(|entry| entry.kind != PlaceKind::Trash);
@@ -166,9 +173,14 @@ pub fn sidebar(
             true,
         )
     };
-    let locations = before_trash
+    let (home, disks) = before_trash
+        .into_iter()
+        .partition::<Vec<_>, _>(|entry| entry.kind == PlaceKind::Home);
+    let locations = home
         .into_iter()
         .map(row)
+        .chain(computer)
+        .chain(disks.into_iter().map(row))
         .chain(drives)
         .chain(trash.into_iter().map(row));
     // Finder 27 puts Recents first, outside any section (docs/finder-window.md, "Rows in order").
@@ -229,6 +241,7 @@ pub fn remove(places: &[Place], preferences: &Preferences, location: &Location) 
     }
     match location {
         Location::Recent => set_default(ID, "sidebar_recents", &false),
+        Location::Computer => set_default(ID, "sidebar_this_computer", &false),
         Location::Tag(name) => {
             let mut tags = preferences.tags.clone();
             tags.iter_mut()

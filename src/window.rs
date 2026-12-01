@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 
 use bk::app::{
-    COPY, MAIN_WINDOW, OpenWindowAction, PASTE, Publisher, REDO, SELECT_ALL, UNDO, use_defaults,
-    use_dismiss_window, use_menu_action, use_open_window, use_published,
+    COPY, MAIN_WINDOW, OpenWindowAction, PASTE, Publisher, REDO, SELECT_ALL, UNDO, set_default,
+    use_defaults, use_dismiss_window, use_menu_action, use_open_window, use_published,
 };
 use bk::main_menu::{
     use_menu_checked, use_menu_enabled, use_menu_hidden, use_menu_label, use_submenu_items,
@@ -21,6 +21,7 @@ use bk::pasteboard::Pasteboard;
 use bk::prelude::*;
 use bk::views::feedback::Alert;
 use bk::views::navigation::History;
+use bk::views::split::SidebarLayout;
 use bk::views::split_panes::SplitPanes;
 use bk::views::table::SortOrder;
 use torin::prelude::{Area, CursorPoint, Gaps};
@@ -38,7 +39,7 @@ use crate::location::{self, Location};
 use crate::menus::*;
 use crate::ops::{self, Change, Refusal, Rename, Step};
 use crate::places::{Place, PlaceKind};
-use crate::platform::{App, Show, ShowRequest, trash};
+use crate::platform::{App, Show, ShowRequest, Volume, trash};
 use crate::progress::{self, Job, PROGRESS_ID, Progress};
 use crate::quick_look;
 use crate::settings::Preferences;
@@ -140,7 +141,9 @@ impl Component for FinderWindow {
         });
         let mut history = use_state(|| History::new(start.clone()));
         let place = use_state(|| start.clone());
-        let show_hidden = use_state(|| false);
+        // ⇧⌘. is kept in the settings file every window watches, so it shows dot files in all of them, as Finder's.
+        let hidden_files = use_defaults::<HiddenFiles>(ID);
+        let show_hidden = use_memo(move || hidden_files.read().show_hidden_files);
         let mode = use_state(|| ViewMode::Icons);
         let selection = use_state(Vec::<usize>::new);
         let column_path = use_state(Vec::<usize>::new);
@@ -166,7 +169,9 @@ impl Component for FinderWindow {
         let preview_shown = use_app_storage("show_preview", false);
         let path_bar_shown = use_app_storage("show_path_bar", true);
         let status_bar_shown = use_app_storage("show_status_bar", false);
-        let toolbar_shown = use_state(|| true);
+        let toolbar_shown = use_app_storage("show_toolbar", true);
+        // Finder's new windows take the sidebar width last set.
+        let sidebar_width = use_app_storage("sidebar_width", 229.0f32);
         let search = use_state(String::new);
         let search_presented = use_state(|| false);
         let icon_size = use_state(|| CollectionViewStyle::tengen().icon_size);
@@ -210,6 +215,7 @@ impl Component for FinderWindow {
             _ => platform::this_computer(),
         };
         let found = crate::live::use_search(search.read().clone(), scope);
+        let volumes = crate::live::use_volumes();
         // The shown view's order, Name A to Z as None: switching views lists again only when it differs.
         let listed_order = use_memo(move || {
             let order = match *mode.read() {
@@ -243,6 +249,8 @@ impl Component for FinderWindow {
                     .iter()
                     .filter_map(|path| recent_item(path))
                     .collect()
+            } else if folder == Location::Computer {
+                volumes.read().iter().filter_map(volume_item).collect()
             } else {
                 folder
                     .as_local()
@@ -645,7 +653,6 @@ impl Component for FinderWindow {
             folders
         });
         let changes = crate::live::use_folder_changes(on_screen.read().clone());
-        let volumes = crate::live::use_volumes();
         use_side_effect(move || {
             if *changes.read() > 0 {
                 files.refresh(Vec::new());
@@ -1010,7 +1017,7 @@ impl Component for FinderWindow {
                     }
                 }
                 _ if id == HOME.id => go(Some(menu_home.clone())),
-                _ if id == COMPUTER.id => go(Some(PathBuf::from("/"))),
+                _ if id == COMPUTER.id => history.write().push(Location::Computer),
                 _ if id == SELECT_ALL.id => selection.set((0..items.read().len()).collect()),
                 _ if id == DESELECT_ALL.id => selection.set(Vec::new()),
                 _ if id == OPEN.id => open_rows(selection.peek().clone()),
@@ -2007,8 +2014,8 @@ impl Component for FinderWindow {
                         let command = held.intersects(Modifiers::META | Modifiers::CONTROL);
                         if command && held.contains(Modifiers::SHIFT) && event.code == Code::Period
                         {
-                            let mut show_hidden = show_hidden;
-                            show_hidden.toggle();
+                            let shown = !*show_hidden.peek();
+                            let _ = set_default(ID, "show_hidden_files", &shown);
                         }
                     })
                     .on_sized(move |event: Event<SizedEventData>| {
@@ -2068,7 +2075,13 @@ impl Component for FinderWindow {
                         inspector_width: views::PREVIEW_PANE_WIDTH,
                         ..style
                     })
-                    .sidebar_width(229.0)
+                    .sidebar_width(*sidebar_width.peek())
+                    .on_layout(move |layout: SidebarLayout| {
+                        if layout.visible {
+                            let mut sidebar_width = sidebar_width;
+                            sidebar_width.set_if_modified(layout.width);
+                        }
+                    })
                     .sidebar_visible(*sidebar_shown.read() && *toolbar_shown.read())
                     // View ▸ Show Preview: Finder's preview pane is the window's glass inspector.
                     .inspector(
@@ -2213,6 +2226,13 @@ pub fn warning(
             .padding(Gaps::new_all(2.0))
             .child(Image::data(APP_ICON).size(28.0)),
     )
+}
+
+/// The app's choice of ⇧⌘., as Finder's `AppleShowAllFiles`: one for every window.
+#[derive(Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+struct HiddenFiles {
+    show_hidden_files: bool,
 }
 
 /// Finder's alert for a typed name whose extension differs from the item's: its title, then Use and Keep.
@@ -2368,6 +2388,19 @@ fn recent_item(path: &Path) -> Option<Item> {
         size: metadata.len(),
         modified: metadata.modified().ok(),
         tags: tags::tags(path),
+    })
+}
+
+// Built from the mount list alone: a volume that stops answering must not hold up the window.
+fn volume_item(volume: &Volume) -> Option<Item> {
+    Some(Item {
+        name: volume.name.clone(),
+        display: volume.name.clone(),
+        path: volume.path.clone()?,
+        is_dir: true,
+        size: 0,
+        modified: None,
+        tags: Vec::new(),
     })
 }
 

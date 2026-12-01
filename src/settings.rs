@@ -33,7 +33,7 @@ use crate::views::{self, FolderView, ViewMode};
 use crate::{icons, ops, sidebar, window};
 
 /// The places of Finder's «New Finder windows show:» pop-up that Fushi has, in its order, a separator after the first:
-/// no Computer view and no iCloud Drive.
+/// no computer and no iCloud Drive.
 const NEW_WINDOW_PLACES: [Option<PlaceKind>; 5] = [
     Some(PlaceKind::Computer),
     Some(PlaceKind::Home),
@@ -118,6 +118,7 @@ pub struct Preferences {
     pub sidebar_music: bool,
     pub sidebar_pictures: bool,
     pub sidebar_home: bool,
+    pub sidebar_this_computer: bool,
     pub sidebar_computer: bool,
     pub sidebar_external_disks: bool,
     pub sidebar_connected_servers: bool,
@@ -163,6 +164,7 @@ impl Default for Preferences {
             sidebar_music: false,
             sidebar_pictures: false,
             sidebar_home: false,
+            sidebar_this_computer: false,
             sidebar_computer: false,
             sidebar_external_disks: true,
             sidebar_connected_servers: true,
@@ -364,7 +366,7 @@ fn row(height: f32, x: f32, control: impl IntoElement) -> Rect {
         .child(control)
 }
 
-/// A Finder setting Fushi has no service behind yet (a desktop, a Computer view, network browsing, optical media):
+/// A Finder setting Fushi has no service behind yet (a desktop, network browsing, optical media):
 /// drawn disabled in Finder's place and state, storing nothing, until the feature exists.
 fn unavailable(label: impl Into<Cow<'static, str>>, checked: bool) -> Checkbox {
     Checkbox::new(label, use_state(|| checked)).disabled(true)
@@ -1327,7 +1329,12 @@ fn sidebar_pane() -> VStack {
                     Preferences::sidebar_key(PlaceKind::Home),
                     d.sidebar_home,
                 ),
-                off(computer.into(), Symbol::DesktopComputer, false).into_element(),
+                item(
+                    computer.into(),
+                    Symbol::DesktopComputer,
+                    "sidebar_this_computer",
+                    d.sidebar_this_computer,
+                ),
                 item(
                     tr!("hard-disks").into(),
                     Symbol::InternalDrive,

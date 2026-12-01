@@ -471,13 +471,14 @@ pub fn volumes() -> Vec<Volume> {
     else {
         return Vec::new();
     };
-    // A mount point lies on a device of its own; a plain folder left in /Volumes is no volume.
+    // A mount point lies on a device of its own and the startup disk is a link to `/`; a plain folder left in /Volumes
+    // is no volume.
     let mounted =
         |path: &Path| std::fs::metadata(path).is_ok_and(|metadata| metadata.dev() != folder.dev());
     entries
         .flatten()
         .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
-        .filter(|entry| mounted(&entry.path()))
+        .filter(|entry| std::fs::read_link(entry.path()).is_ok() || mounted(&entry.path()))
         .map(|entry| {
             let path = entry.path();
             let boot = std::fs::read_link(&path).is_ok();

@@ -36,6 +36,9 @@ pub fn path_bar(
             let Some(path) = location.as_local() else {
                 return match location {
                     Location::Recent => control.item(Symbol::Clock, tr!("recents")),
+                    Location::Computer => {
+                        control.item(Symbol::DesktopComputer, location.display_name())
+                    }
                     _ => control.item(Symbol::Folder, location.display_name()),
                 };
             };
@@ -168,12 +171,16 @@ pub fn status_bar(
     selected: usize,
     icon_size: Option<State<f32>>,
 ) -> Element {
-    let space = folder::available_space(current).map_or_else(String::new, format::byte_count);
+    let space = folder::available_space(current).map(format::byte_count);
     let items = match selected {
         0 => tr!("status-items", count = count),
         _ => tr!("status-selected", selected = selected, count = count),
     };
-    let full = tr!("status", items = items.clone(), space = space);
+    // A virtual place (Recents, a tag, the computer) lies on no single volume, so it has no free space to show.
+    let full = match space {
+        Some(space) => tr!("status", items = items.clone(), space = space),
+        None => items.clone(),
+    };
     let line = |text: String| {
         rect()
             .width(Size::fill())

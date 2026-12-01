@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use bk::portal::{file_path, file_uri};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -16,6 +17,7 @@ pub enum Location {
     Recent,
     Trash,
     Tag(String),
+    Computer,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -50,6 +52,7 @@ const SCHEMES: [(&str, Scheme); 7] = [
 // GIO's names for the virtual places, and the forms Fushi used as magic paths before Location.
 const RECENT_URIS: [&str; 3] = ["recent:///", "recent:", "recents:"];
 const TRASH_URIS: [&str; 3] = ["trash:///", "trash:/", "trash:"];
+const COMPUTER_URIS: [&str; 2] = ["computer:///", "computer:"];
 const TAG: &str = "tag:";
 
 impl Location {
@@ -66,6 +69,9 @@ impl Location {
         }
         if TRASH_URIS.contains(&text) {
             return Some(Location::Trash);
+        }
+        if COMPUTER_URIS.contains(&text) {
+            return Some(Location::Computer);
         }
         if let Some(name) = text.strip_prefix(TAG) {
             return (!name.is_empty()).then(|| Location::Tag(decode(name)));
@@ -90,6 +96,7 @@ impl Location {
             Location::Recent => RECENT_URIS[0].to_owned(),
             Location::Trash => TRASH_URIS[0].to_owned(),
             Location::Tag(name) => format!("{TAG}{}", encode(name)),
+            Location::Computer => COMPUTER_URIS[0].to_owned(),
         }
     }
 
@@ -100,6 +107,7 @@ impl Location {
             Location::Recent => tr!("recents").to_owned(),
             Location::Trash => tr!("trash").to_owned(),
             Location::Tag(name) => name.clone(),
+            Location::Computer => computer_name().to_owned(),
             Location::Remote(remote) => self
                 .file_name()
                 .unwrap_or_else(|| remote.authority().to_owned()),
@@ -122,7 +130,7 @@ impl Location {
                     uri: remote.uri[..cut].to_owned(),
                 }))
             }
-            Location::Recent | Location::Trash | Location::Tag(_) => None,
+            Location::Recent | Location::Trash | Location::Tag(_) | Location::Computer => None,
         }
     }
 
@@ -139,7 +147,7 @@ impl Location {
                     .filter(|&cut| cut >= remote.root_end())?;
                 Some(decode(&remote.uri[cut + 1..]))
             }
-            Location::Recent | Location::Trash | Location::Tag(_) => None,
+            Location::Recent | Location::Trash | Location::Tag(_) | Location::Computer => None,
         }
     }
 
@@ -197,6 +205,16 @@ pub fn migrated<V>(old: BTreeMap<PathBuf, V>) -> BTreeMap<Location, V> {
             (location, value)
         })
         .collect()
+}
+
+// Read once: on macOS each read runs `scutil`.
+fn computer_name() -> &'static str {
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| {
+        Some(platform::computer_name())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| tr!("computer").to_owned())
+    })
 }
 
 fn trimmed(path: &Path) -> PathBuf {
@@ -269,6 +287,8 @@ mod tests {
             ("recents:", Some(Location::Recent)),
             ("recent:///", Some(Location::Recent)),
             ("trash:///", Some(Location::Trash)),
+            ("computer:///", Some(Location::Computer)),
+            ("computer:", Some(Location::Computer)),
             ("tag:Rojo", Some(Location::Tag("Rojo".into()))),
             (
                 "tag:Mi%20etiqueta",
@@ -306,6 +326,7 @@ mod tests {
             (local("/a b/ñ"), "file:///a%20b/%C3%B1"),
             (Some(Location::Recent), "recent:///"),
             (Some(Location::Trash), "trash:///"),
+            (Some(Location::Computer), "computer:///"),
             (
                 Some(Location::Tag("Mi etiqueta".into())),
                 "tag:Mi%20etiqueta",
@@ -332,6 +353,7 @@ mod tests {
         assert_eq!(remote(Scheme::Sftp, "sftp://h").unwrap().file_name(), None);
         assert_eq!(remote(Scheme::Smb, "smb:///share").unwrap().parent(), None);
         assert_eq!(local("/").unwrap().file_name(), None);
+        assert_eq!(Location::Computer.parent(), None);
         assert_eq!(Location::Tag("Rojo".into()).display_name(), "Rojo");
         assert_eq!(folder.display_name(), "a/b c");
         assert_eq!(
