@@ -1077,6 +1077,23 @@ pub struct MenuPlace {
 }
 
 // Finder's item menu for `chosen`, with Open With when apps are known.
+/// The id prefix of a Quick Action's menu row; the rest is the action's `platform::QuickAction::id`.
+pub const QUICK_ACTION: &str = "quick-action:";
+
+/// Quick Actions: the desktop's service-menu actions for the items (Linux), then «Personalizar…», off: Fushi has no
+/// editor for them.
+fn quick_action_items(chosen: &[&Item], customize: MenuItem) -> Vec<MenuItem> {
+    let paths: Vec<PathBuf> = chosen.iter().map(|item| item.path.clone()).collect();
+    let actions = platform::quick_actions(&paths);
+    let separated = (!actions.is_empty()).then_some(MenuItem::Separator);
+    actions
+        .into_iter()
+        .map(|action| MenuItem::action(format!("{QUICK_ACTION}{}", action.id), action.name))
+        .chain(separated)
+        .chain([customize.with_enabled(false)])
+        .collect()
+}
+
 fn item_menu(chosen: &[&Item], place: MenuPlace, open_with: Vec<MenuItem>) -> Vec<MenuItem> {
     let Abilities {
         write,
@@ -1172,7 +1189,7 @@ fn item_menu(chosen: &[&Item], place: MenuPlace, open_with: Vec<MenuItem>) -> Ve
             false => EDIT_TAGS.item(tags),
         },
         MenuItem::Separator,
-        MenuItem::submenu(tr!("quick-actions"), vec![customize.with_enabled(false)])
+        MenuItem::submenu(tr!("quick-actions"), quick_action_items(chosen, customize))
             .with_icon(MenuIcon::System(Symbol::Gear))
             .with_enabled(write),
     ]);

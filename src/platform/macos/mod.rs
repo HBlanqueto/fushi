@@ -565,6 +565,15 @@ pub fn volumes() -> Vec<Volume> {
         .collect()
 }
 
+/// Finder's Quick Actions come from macOS services Fushi does not reach; the menu keeps only «Personalizar…».
+pub fn quick_actions(_paths: &[PathBuf]) -> Vec<crate::platform::QuickAction> {
+    Vec::new()
+}
+
+pub fn run_quick_action(_paths: &[PathBuf], _id: &str) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 /// The whole disk a `/dev/diskNsM` device lies on: `disk5` for `/dev/disk5s1`.
 fn whole_disk(device: &str) -> &str {
     let name = device.trim_start_matches("/dev/");

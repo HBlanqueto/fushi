@@ -126,6 +126,75 @@ fn config_home(home: &Path) -> PathBuf {
         .unwrap_or_else(|| home.join(".config"))
 }
 
+/// The service menus that take every one of `paths`' types (KDE's `kio/servicemenus`, a local one only when it is
+/// executable, as Dolphin asks), one row per action, in the order of the dirs and the file names.
+pub fn quick_actions(paths: &[PathBuf]) -> Vec<crate::platform::QuickAction> {
+    service_actions(paths)
+        .into_iter()
+        .map(|entry| crate::platform::QuickAction {
+            id: entry.id,
+            name: entry.name,
+        })
+        .collect()
+}
+
+/// Runs the Quick Action `id` on `paths` by its `Exec` argv, never through a shell.
+pub fn run_quick_action(paths: &[PathBuf], id: &str) -> io::Result<()> {
+    let entry = service_actions(paths)
+        .into_iter()
+        .find(|entry| entry.id == id)
+        .ok_or(io::ErrorKind::NotFound)?;
+    for argv in entry.command_lines(paths) {
+        let (program, args) = argv.split_first().ok_or(io::ErrorKind::InvalidData)?;
+        let mut child = Command::new(program).args(args).spawn()?;
+        std::thread::spawn(move || child.wait());
+    }
+    Ok(())
+}
+
+fn service_actions(paths: &[PathBuf]) -> Vec<DesktopEntry> {
+    use std::os::unix::fs::PermissionsExt;
+    let local = data_home(&home()).join("kio/servicemenus");
+    let dirs = std::iter::once(local.clone()).chain(
+        data_dirs()
+            .into_iter()
+            .map(|dir| dir.join("kio/servicemenus")),
+    );
+    let mimes: Vec<String> = paths.iter().map(|path| mime_type(path)).collect();
+    let languages = languages();
+    dirs.flat_map(|dir| {
+        let mut files: Vec<PathBuf> = fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|file| {
+                file.extension()
+                    .is_some_and(|extension| extension == "desktop")
+            })
+            .filter(|file| {
+                !file.starts_with(&local)
+                    || fs::metadata(file).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+            })
+            .collect();
+        files.sort();
+        files
+    })
+    .filter_map(|file| {
+        let contents = fs::read_to_string(&file).ok()?;
+        let id = file.file_name()?.to_string_lossy().into_owned();
+        desktop_entry::service_menu(&id, file, &contents, &languages)
+    })
+    .filter(|(patterns, _)| {
+        !mimes.is_empty()
+            && mimes
+                .iter()
+                .all(|mime| desktop_entry::mime_matches(patterns, mime))
+    })
+    .flat_map(|(_, actions)| actions)
+    .collect()
+}
+
 fn data_home(home: &Path) -> PathBuf {
     env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)

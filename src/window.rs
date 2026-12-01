@@ -1249,6 +1249,12 @@ impl Component for FinderWindow {
                 _ if id == DUPLICATE_EXACTLY.id => files.duplicate(true),
                 _ if id == MAKE_ALIAS.id => files.make_alias(),
                 _ if id == SHOW_ORIGINAL.id => files.show_original(),
+                _ if id.starts_with(views::QUICK_ACTION) => {
+                    let action = &id[views::QUICK_ACTION.len()..];
+                    if let Err(error) = platform::run_quick_action(&files.selected(), action) {
+                        files.notice(tr!("operation-failed"), error.to_string());
+                    }
+                }
                 _ if id == COPY.id || id == COPY_AS_LINK.id => {
                     let selected = files.selected();
                     match id == COPY.id {

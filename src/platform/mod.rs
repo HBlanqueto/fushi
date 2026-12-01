@@ -56,6 +56,14 @@ pub use sys::{
     watch_volumes,
 };
 pub use sys::{date_added, version};
+pub use sys::{quick_actions, run_quick_action};
+
+/// One row of the item menu's Quick Actions: `id` runs it through `run_quick_action`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuickAction {
+    pub id: String,
+    pub name: String,
+}
 pub use sys::{this_computer, this_computer_labels};
 
 /// An app that opens a file. `path` is its desktop entry (Linux) or bundle (macOS): `icon(&app.path, size)` draws it.
