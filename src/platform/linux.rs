@@ -29,6 +29,7 @@ use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use crate::platform::recents as xbel;
 use crate::platform::thumbnail as thumbnails;
 use crate::platform::volumes as mounts;
+use crate::search::Query;
 
 fn home() -> PathBuf {
     env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
@@ -1283,23 +1284,34 @@ impl Drop for Search {
 }
 
 /// Finds what under `scope` (home for This Mac) matches `query`, on its own thread: `found` gets each batch, then an
-/// empty one with `true` when the search ends. LocalSearch's index answers first when it runs, matching names and
-/// contents; the walk adds the names the index left out, as Nautilus pairs its LocalSearch and simple engines
-/// (docs/linux-integration.md, section 9).
+/// empty one with `true` when the search ends. LocalSearch's index answers the words first when it runs, matching
+/// names and contents; the walk adds the names the index left out, as Nautilus pairs its LocalSearch and simple
+/// engines (docs/linux-integration.md, section 9). Every result meets the query's criteria.
 pub fn search(
-    query: String,
+    query: Query,
     scope: PathBuf,
     found: impl Fn(Vec<PathBuf>, bool) + Send + 'static,
 ) -> Search {
     let cancelled = Arc::new(AtomicBool::new(false));
     let stop = cancelled.clone();
     std::thread::spawn(move || {
-        let indexed = localsearch(&query, &scope).unwrap_or_default();
+        let meets = |path: &Path| walk::meets(path, &query.criteria, mime_type, tags);
+        // shortcut: LocalSearch gets the words only and its rows are checked against the criteria here; push the
+        // criteria into the SPARQL when a criteria-only search over a big index shows the cost.
+        let indexed: Vec<PathBuf> = match query.words.is_empty() {
+            true => Vec::new(),
+            false => localsearch(&query.words.join(" "), &scope)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|path| meets(path))
+                .collect(),
+        };
         let mut seen: HashSet<PathBuf> = indexed.iter().cloned().collect();
         if !indexed.is_empty() {
             found(indexed, false);
         }
-        walk::walk(&query, &scope, &stop, |batch| {
+        let matches = |path: &Path| walk::name_has_words(path, &query.words) && meets(path);
+        walk::walk(&scope, &stop, matches, |batch| {
             let fresh: Vec<PathBuf> = batch
                 .into_iter()
                 .filter(|path| seen.insert(path.clone()))

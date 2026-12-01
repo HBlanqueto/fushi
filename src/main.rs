@@ -21,6 +21,7 @@ mod platform;
 mod progress;
 mod quick_look;
 mod rotate;
+mod search;
 mod settings;
 mod sidebar;
 #[cfg(test)]

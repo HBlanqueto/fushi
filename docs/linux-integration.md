@@ -628,7 +628,14 @@ in-process ([baloo-searchstore]). Fushi cannot use it without KDE's library.
   `search::fts_terms` turns each typed word into a prefix term, so no FTS
   operator reaches the index. macOS asks Spotlight (`mdfind -onlyin`, names and
   contents). The window shows the results of the typed text for This Mac in
-  place of the folder; scopes and tokens are not built.
+  place of the folder; tokens are not built.
+- **Keywords.** `search::parse` reads Finder's `kind:`, `tag:`, `name:`,
+  `date:`/`modified:` and `created:` out of the typed text. LocalSearch gets
+  the remaining words; its rows and the walk's entries must meet every
+  criterion (`platform::search::meets`): the kind by the file's shared-mime-info
+  type, the tag by `user.xdg.tags`, the dates by `statx` times. macOS turns
+  them into a Spotlight predicate (`kMDItemContentTypeTree`, `kMDItemUserTags`,
+  `kMDItemFSName`, `kMDItemFSContentChangeDate`, `kMDItemFSCreationDate`).
 
 ## 10. Get Info
 

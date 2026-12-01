@@ -7,18 +7,19 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::search::{self, Comparison, Criterion, DateField, Kind};
+
 /// How often a walk hands over what it found.
 const BATCH: Duration = Duration::from_millis(100);
 
-/// The entries under `scope` whose names contain `query` (case-insensitively), shallow ones first. The walk skips
-/// hidden entries, follows no links and stays on `scope`'s device; it stops between folders once `cancelled` holds.
+/// The entries under `scope` that `matches` takes, shallow ones first. The walk skips hidden entries, follows no
+/// links and stays on `scope`'s device; it stops between folders once `cancelled` holds.
 pub fn walk(
-    query: &str,
     scope: &Path,
     cancelled: &AtomicBool,
+    matches: impl Fn(&Path) -> bool,
     mut found: impl FnMut(Vec<PathBuf>),
 ) {
-    let query = query.to_lowercase();
     let Ok(device) = scope.metadata().map(|metadata| metadata.dev()) else {
         return;
     };
@@ -29,11 +30,10 @@ pub fn walk(
             return;
         }
         for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-            let name = entry.file_name().to_string_lossy().to_lowercase();
-            if name.starts_with('.') {
+            if entry.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
-            if name.contains(&query) {
+            if matches(&entry.path()) {
                 batch.push(entry.path());
             }
             let on_device = entry
@@ -50,6 +50,75 @@ pub fn walk(
     }
     if !batch.is_empty() {
         found(batch);
+    }
+}
+
+/// Whether `path`'s name holds every word, without case, as the walk matches names.
+pub fn name_has_words(path: &Path, words: &[String]) -> bool {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    words.iter().all(|word| name.contains(&word.to_lowercase()))
+}
+
+/// Whether `path` meets every criterion; `mime` gives its MIME type and `tags` its tags, both read only when asked.
+pub fn meets(
+    path: &Path,
+    criteria: &[Criterion],
+    mime: impl Fn(&Path) -> String,
+    tags: impl Fn(&Path) -> Vec<String>,
+) -> bool {
+    criteria.iter().all(|criterion| match criterion {
+        Criterion::Kind(Kind::Folder) => path.is_dir(),
+        Criterion::Kind(kind) => !path.is_dir() && is_kind(&mime(path), *kind),
+        Criterion::Tag(tag) => tags(path).iter().any(|name| name.eq_ignore_ascii_case(tag)),
+        Criterion::Name(text) => name_has_words(path, std::slice::from_ref(text)),
+        Criterion::Date(field, comparison, day) => std::fs::metadata(path)
+            .and_then(|metadata| match field {
+                DateField::Modified => metadata.modified(),
+                DateField::Created => metadata.created(),
+            })
+            .is_ok_and(|time| holds(*comparison, search::day_of(time), *day)),
+    })
+}
+
+fn holds(comparison: Comparison, day: i64, against: i64) -> bool {
+    match comparison {
+        Comparison::Before => day < against,
+        Comparison::OnOrBefore => day <= against,
+        Comparison::On => day == against,
+        Comparison::OnOrAfter => day >= against,
+        Comparison::After => day > against,
+    }
+}
+
+// A `kind:` by the shared MIME database's type (shared-mime-info's media types).
+fn is_kind(mime: &str, kind: Kind) -> bool {
+    const ARCHIVES: [&str; 9] = [
+        "application/zip",
+        "application/x-tar",
+        "application/gzip",
+        "application/x-compressed-tar",
+        "application/x-7z-compressed",
+        "application/x-xz",
+        "application/x-bzip2",
+        "application/vnd.rar",
+        "application/x-rar",
+    ];
+    let office =
+        mime.contains("opendocument") || mime.contains("officedocument") || mime.contains("ms-");
+    match kind {
+        Kind::Application => mime == "application/x-desktop" || mime == "application/x-executable",
+        Kind::Archive => ARCHIVES.contains(&mime),
+        Kind::Document => mime.starts_with("text/") || mime == "application/pdf" || office,
+        Kind::Folder => mime == "inode/directory",
+        Kind::Image => mime.starts_with("image/"),
+        Kind::Movie => mime.starts_with("video/"),
+        Kind::Music => mime.starts_with("audio/"),
+        Kind::Pdf => mime == "application/pdf",
+        Kind::Presentation => mime.contains("presentation") || mime.contains("powerpoint"),
+        Kind::Text => mime.starts_with("text/"),
     }
 }
 
@@ -113,10 +182,14 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "").unwrap();
         }
+        let words = ["NOTES".to_owned()];
         let mut results = Vec::new();
-        walk("NOTES", &root, &AtomicBool::new(false), |batch| {
-            results.extend(batch)
-        });
+        walk(
+            &root,
+            &AtomicBool::new(false),
+            |path| name_has_words(path, &words),
+            |batch| results.extend(batch),
+        );
         let names: Vec<_> = results
             .iter()
             .map(|path| path.strip_prefix(&root).unwrap().to_owned())
@@ -127,10 +200,53 @@ mod tests {
             names.contains(&PathBuf::from("Notes")) && names.contains(&PathBuf::from("notes.md"))
         );
         let mut nothing = Vec::new();
-        walk("notes", &root, &AtomicBool::new(true), |batch| {
-            nothing.extend(batch)
-        });
+        walk(
+            &root,
+            &AtomicBool::new(true),
+            |_| true,
+            |batch| nothing.extend(batch),
+        );
         assert!(nothing.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn criteria_check_kind_tag_name_and_date() {
+        let root = std::env::temp_dir().join(format!("fushi-criteria-{}", std::process::id()));
+        fs::create_dir_all(root.join("Fotos")).unwrap();
+        let report = root.join("Old Report.pdf");
+        fs::write(&report, "").unwrap();
+        let mime = |path: &Path| match path.extension() {
+            Some(_) => "application/pdf".to_owned(),
+            None => "inode/directory".to_owned(),
+        };
+        let tags = |_: &Path| vec!["Rojo".to_owned()];
+        let today = search::day_of(std::time::SystemTime::now());
+        let meets_all = |path: &Path, criteria: &[Criterion]| meets(path, criteria, mime, tags);
+        assert!(meets_all(
+            &report,
+            &[
+                Criterion::Kind(Kind::Pdf),
+                Criterion::Kind(Kind::Document),
+                Criterion::Tag("rojo".into()),
+                Criterion::Name("REPORT".into()),
+                Criterion::Date(DateField::Modified, Comparison::OnOrAfter, today - 1),
+            ]
+        ));
+        assert!(!meets_all(&report, &[Criterion::Kind(Kind::Image)]));
+        assert!(!meets_all(&report, &[Criterion::Kind(Kind::Folder)]));
+        assert!(meets_all(
+            &root.join("Fotos"),
+            &[Criterion::Kind(Kind::Folder)]
+        ));
+        assert!(!meets_all(
+            &report,
+            &[Criterion::Date(
+                DateField::Modified,
+                Comparison::Before,
+                today - 1
+            )]
+        ));
         fs::remove_dir_all(root).unwrap();
     }
 

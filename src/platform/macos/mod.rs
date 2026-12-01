@@ -27,6 +27,7 @@ use crate::folder_style::Adornment;
 use crate::places::{Place, PlaceKind};
 use crate::platform::burst::Burst;
 use crate::platform::{App, Ask, ShowRequest, Volume};
+use crate::search::{Comparison, Criterion, DateField, Kind, Query};
 use crate::tags::TagColor;
 
 pub fn places(home: &Path) -> Vec<Place> {
@@ -679,7 +680,7 @@ impl Drop for Search {
 /// Finds what under `scope` (home for This Mac) matches `query` in its name or contents, through Spotlight
 /// (`mdfind`), as a Finder search does: `found` gets each batch, then an empty one with `true` when the search ends.
 pub fn search(
-    query: String,
+    query: Query,
     scope: PathBuf,
     found: impl Fn(Vec<PathBuf>, bool) + Send + 'static,
 ) -> Search {
@@ -689,7 +690,7 @@ pub fn search(
         mdfind.arg("-onlyin").arg(&scope);
     }
     let child = mdfind
-        .arg(&query)
+        .arg(spotlight_query(&query))
         .stdout(std::process::Stdio::piped())
         .spawn();
     let Ok(mut child) = child else {
@@ -717,6 +718,86 @@ pub fn search(
         });
     }
     Search(Some(child))
+}
+
+/// `query` as `mdfind` takes it: the words alone as Spotlight's free text (names and contents, as Finder's field),
+/// else a predicate over Spotlight's attributes with every criterion (File Metadata Query Expression Syntax).
+fn spotlight_query(query: &Query) -> String {
+    if query.criteria.is_empty() {
+        return query.words.join(" ");
+    }
+    // User text sits inside a quoted Spotlight string: escaped, it cannot end the string or add a wildcard.
+    let text = |text: &str| {
+        text.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('*', "\\*")
+            .replace('?', "\\?")
+    };
+    let words = query.words.iter().map(|word| {
+        format!(
+            "(kMDItemFSName == \"*{0}*\"cd || kMDItemTextContent == \"{0}*\"cdw)",
+            text(word)
+        )
+    });
+    let criteria = query.criteria.iter().map(|criterion| match criterion {
+        Criterion::Kind(Kind::Document) => {
+            "(kMDItemContentTypeTree == \"public.composite-content\" || kMDItemContentTypeTree == \"public.text\")"
+                .to_owned()
+        }
+        Criterion::Kind(kind) => format!("kMDItemContentTypeTree == \"{}\"", content_type(*kind)),
+        Criterion::Tag(tag) => format!("kMDItemUserTags == \"{}\"cd", text(tag)),
+        Criterion::Name(name) => format!("kMDItemFSName == \"*{}*\"cd", text(name)),
+        Criterion::Date(field, comparison, day) => {
+            let attribute = match field {
+                DateField::Modified => "kMDItemFSContentChangeDate",
+                DateField::Created => "kMDItemFSCreationDate",
+            };
+            let at = |sign: &str, day: i64| format!("{attribute} {sign} $time.iso({})", iso_date(day));
+            match comparison {
+                Comparison::Before => at("<", *day),
+                Comparison::OnOrBefore => at("<", day + 1),
+                Comparison::On => format!("({} && {})", at(">=", *day), at("<", day + 1)),
+                Comparison::OnOrAfter => at(">=", *day),
+                Comparison::After => at(">=", day + 1),
+            }
+        }
+    });
+    words.chain(criteria).collect::<Vec<_>>().join(" && ")
+}
+
+// The uniform type each `kind:` names; a file's `kMDItemContentTypeTree` holds every type it conforms to.
+fn content_type(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Application => "com.apple.application",
+        Kind::Archive => "public.archive",
+        Kind::Document => "public.composite-content",
+        Kind::Folder => "public.folder",
+        Kind::Image => "public.image",
+        Kind::Movie => "public.movie",
+        Kind::Music => "public.audio",
+        Kind::Pdf => "com.adobe.pdf",
+        Kind::Presentation => "public.presentation",
+        Kind::Text => "public.text",
+    }
+}
+
+// Days since 1970-01-01 as `YYYY-MM-DD` (Howard Hinnant's civil_from_days).
+fn iso_date(day: i64) -> String {
+    let shifted = day + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 /// Finder's Last Opened: Spotlight's `kMDItemLastUsedDate`, which only opening an item sets.
@@ -1191,6 +1272,23 @@ pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_query_with_criteria_becomes_a_spotlight_predicate() {
+        let query = crate::search::parse("a*b kind:pdf tag:Rojo modified:2026-11-30", 0);
+        assert_eq!(
+            spotlight_query(&query),
+            "(kMDItemFSName == \"*a\\*b*\"cd || kMDItemTextContent == \"a\\*b*\"cdw) && \
+             kMDItemContentTypeTree == \"com.adobe.pdf\" && kMDItemUserTags == \"Rojo\"cd && \
+             (kMDItemFSContentChangeDate >= $time.iso(2026-11-30) && \
+             kMDItemFSContentChangeDate < $time.iso(2026-12-01))"
+        );
+        assert_eq!(
+            spotlight_query(&crate::search::parse("two words", 0)),
+            "two words"
+        );
+        assert_eq!(iso_date(-1), "1969-12-31");
+    }
 
     #[test]
     fn a_hidden_extension_shows_only_while_all_extensions_are_shown() {

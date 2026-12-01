@@ -12,6 +12,7 @@ use bk::prelude::*;
 
 use crate::folder;
 use crate::platform::{self, Volume, Watcher};
+use crate::search;
 
 /// How long a volume has to answer a read before it shows as not responding.
 const VOLUME_WAIT: Duration = Duration::from_secs(2);
@@ -191,7 +192,8 @@ pub fn use_search(query: String, scope: PathBuf) -> State<Vec<PathBuf>> {
         }
         let (generation, results) = (generation.clone(), Mutex::new(Vec::new()));
         let search = (!query.is_empty()).then(|| {
-            platform::search(query.clone(), scope.clone(), move |batch, _ended| {
+            let parsed = search::parse(&query, search::day_of(std::time::SystemTime::now()));
+            platform::search(parsed, scope.clone(), move |batch, _ended| {
                 if let (Some(sender), Ok(mut all)) = (&sender, results.lock())
                     && generation.load(Ordering::Relaxed) == current
                 {
