@@ -3315,7 +3315,9 @@ impl Files {
             name = name.clone(),
             folder = platform::display_name(&self.current())
         );
+        let preparing = tr!("preparing-duplicate", folder = platform::display_name(&self.current()));
         self.background(title, first.clone(), move |job| {
+            job.prepare(preparing);
             job.set_total(paths.iter().map(|path| info::measure(path).0).sum());
             let mut error = None;
             let changes: Vec<Change> = paths
@@ -3459,7 +3461,9 @@ impl Files {
             name = first_name.clone(),
             archive = format!("{name}.zip")
         );
+        let preparing = tr!("preparing-compress", folder = platform::display_name(&folder));
         self.background(title, first.clone(), move |job| {
+            job.prepare(preparing);
             job.set_total(selected.iter().map(|path| info::measure(path).0).sum());
             let made = ops::create_free(
                 &folder,
@@ -3624,11 +3628,16 @@ impl Files {
         let (count, name) = (transfer.left.len(), transfer.name.clone());
         let folder = platform::display_name(&transfer.folder);
         let title = match transfer.moving {
-            true => tr!("moving-items", count = count, name = name, folder = folder),
-            false => tr!("copying-items", count = count, name = name, folder = folder),
+            true => tr!("moving-items", count = count, name = name, folder = folder.clone()),
+            false => tr!("copying-items", count = count, name = name, folder = folder.clone()),
+        };
+        let preparing = match transfer.moving {
+            true => tr!("preparing-move", folder = folder),
+            false => tr!("preparing-copy", folder = folder),
         };
         let item = transfer.left.first().cloned().unwrap_or_default();
         self.background(title, item, move |job| {
+            job.prepare(preparing);
             let mut transfer = transfer;
             let outcome = place_left(&mut transfer, first, job);
             Finished::Transfer(transfer, outcome)

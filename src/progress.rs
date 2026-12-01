@@ -31,6 +31,8 @@ pub struct Job {
     done: AtomicU64,
     total: AtomicU64,
     stopped: AtomicBool,
+    /// Finder's «Preparando …» heading, shown until the work has counted its bytes.
+    preparing: Mutex<Option<String>>,
 }
 
 static JOBS: Mutex<Vec<Arc<Job>>> = Mutex::new(Vec::new());
@@ -77,6 +79,7 @@ pub fn start(title: String, item: PathBuf) -> Arc<Job> {
         done: AtomicU64::new(0),
         total: AtomicU64::new(0),
         stopped: AtomicBool::new(false),
+        preparing: Mutex::new(None),
     });
     jobs().push(job.clone());
     job
@@ -91,8 +94,21 @@ pub fn listed(job: &Arc<Job>) -> bool {
 }
 
 impl Job {
+    /// Shows `heading` while the work counts what it has to do; `set_total` ends it.
+    pub fn prepare(&self, heading: String) {
+        *self.preparing.lock().unwrap_or_else(PoisonError::into_inner) = Some(heading);
+    }
+
     pub fn set_total(&self, bytes: u64) {
         self.total.store(bytes, Ordering::Relaxed);
+        *self.preparing.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    fn preparing(&self) -> Option<String> {
+        self.preparing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Counts `bytes` done; false once Stop was pressed, so the work ends there.
@@ -199,13 +215,17 @@ impl Component for ProgressWindow {
                 job.done.load(Ordering::Relaxed),
                 job.total.load(Ordering::Relaxed),
             );
-            // A job that cannot count its bytes (expanding an archive) shows a moving bar and no line.
-            let bar = match total {
-                0 => ProgressView::indeterminate(job.title.clone()),
-                total => ProgressView::determinate(job.title.clone(), done as f32 / total as f32),
+            // A job that cannot count its bytes (expanding an archive), or is still counting them, shows a moving bar
+            // and no line.
+            let preparing = job.preparing();
+            let title = preparing.clone().unwrap_or_else(|| job.title.clone());
+            let bar = match (total, &preparing) {
+                (0, _) | (_, Some(_)) => ProgressView::indeterminate(title.clone()),
+                (total, None) => ProgressView::determinate(title.clone(), done as f32 / total as f32),
             };
             let line = match (job.stopped(), total) {
                 (true, _) => tr!("stopping").to_owned(),
+                _ if preparing.is_some() => String::new(),
                 (false, 0) => String::new(),
                 (false, total) => status(done, total, job.started.elapsed()),
             };
@@ -217,7 +237,7 @@ impl Component for ProgressWindow {
                 .width(Size::flex(1.0))
                 .cross_align(Alignment::Start)
                 .spacing(4.0)
-                .child(Text::new(job.title.clone()).line_limit(1))
+                .child(Text::new(title).line_limit(1))
                 .child(
                     HStack::new()
                         .width(Size::fill())
@@ -338,6 +358,16 @@ mod tests {
             remaining(50, 100, Duration::from_secs(10)),
             Some(Duration::from_secs(10))
         );
+    }
+
+    #[test]
+    fn a_job_reads_preparing_until_it_has_counted() {
+        let job = start("Copiando".into(), PathBuf::new());
+        job.prepare("Preparando".into());
+        assert_eq!(job.preparing().as_deref(), Some("Preparando"));
+        job.set_total(10);
+        assert_eq!(job.preparing(), None);
+        end(&job);
     }
 
     #[test]

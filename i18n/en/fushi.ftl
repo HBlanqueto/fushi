@@ -175,6 +175,11 @@ about-an-hour = About an hour
 about-hours = About { $count } hours
 stopping = Stopping…
 stop-button = Stop
+# While an operation counts its items (CP3, MV3, DU5, AR1).
+preparing-copy = Preparing to copy to “{ $folder }”
+preparing-move = Preparing to move to “{ $folder }”
+preparing-duplicate = Preparing to duplicate to “{ $folder }”
+preparing-compress = Preparing to compress to “{ $folder }”
 copying-items = { $count ->
     [one] Copying “{ $name }” to “{ $folder }”
    *[other] Copying { $count } items to “{ $folder }”
