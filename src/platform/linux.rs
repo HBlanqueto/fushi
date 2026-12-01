@@ -1077,7 +1077,16 @@ pub fn volumes() -> Vec<Volume> {
 /// Unmounts the volume's drive and powers it off or ejects it; `force` unmounts busy file systems too. A busy file
 /// system fails with `ResourceBusy` (UDisks2's `DeviceBusy`). A share UDisks2 does not manage (sshfs, NFS, CIFS)
 /// is unmounted as its owner may: `fusermount3 -u` for FUSE, else `umount`; `force` makes it lazy (`-z`, `-l`).
-pub fn eject(volume: &Volume, force: bool) -> io::Result<()> {
+/// How many mounted volumes share the volume's drive; a share counts alone.
+pub fn disk_volumes(volume: &Volume) -> usize {
+    match volume.id.is_empty() {
+        true => 1,
+        false => udisks::disk_volumes(&volume.id).unwrap_or(1).max(1),
+    }
+}
+
+/// `only` unmounts just this file system and leaves the drive on (Finder's Eject Only).
+pub fn eject(volume: &Volume, force: bool, only: bool) -> io::Result<()> {
     if volume.id.is_empty() {
         let path = volume.path.as_ref().ok_or(io::ErrorKind::NotFound)?;
         if let Some(uri) = gvfs_share(path).and_then(|name| gvfs::share_uri(&name)) {
@@ -1108,7 +1117,7 @@ pub fn eject(volume: &Volume, force: bool) -> io::Result<()> {
             unmounted => unmounted,
         };
     }
-    udisks::eject(&volume.id, force).map_err(|error| {
+    udisks::eject(&volume.id, force, only).map_err(|error| {
         let busy = matches!(&error, zbus::Error::MethodError(name, ..) if name.as_str() == "org.freedesktop.UDisks2.Error.DeviceBusy");
         io::Error::new(if busy { io::ErrorKind::ResourceBusy } else { io::ErrorKind::Other }, error)
     })

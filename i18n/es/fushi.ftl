@@ -578,6 +578,17 @@ folder-not-found = No se encuentra la carpeta “{ $name }”.
 eject-volume = Expulsar “{ $name }”
 disk-in-use = El disco “{ $name }” está en uso y no se puede expulsar.
 force-eject = Forzar expulsión
+# Eject Only and Eject All (N58.2, N199.1) and a disk with several volumes (N202_V1/V2, N203_V1/V2).
+eject-only = Expulsar sólo “{ $name }”
+eject-all = Expulsar todo
+eject-several-question = { $count ->
+    [2] “{ $name }” es un volumen de un disco con { $count } volúmenes. ¿Quieres expulsar sólo “{ $name }” o ambos volúmenes?
+   *[other] “{ $name }” es un volumen de un disco con { $count } volúmenes. ¿Quieres expulsar sólo “{ $name }” o todos los volúmenes?
+}
+eject-several-hint = { $count ->
+    [2] Para expulsar ambos, haz clic en “Expulsar todo”, o mantén presionada la tecla Opción durante la expulsión.{"\u000A"}{"\u000A"}Para expulsar sólo “{ $name }”, haz clic en Expulsar, o mantén presionada la tecla Control durante la expulsión.
+   *[other] Para expulsar los { $count }, haz clic en “Expulsar todo” o mantén presionada la tecla Opción durante la expulsión.{"\u000A"}{"\u000A"}Para expulsar sólo “{ $name }”, haz clic en Expulsar o mantén presionada la tecla Control durante la expulsión.
+}
 # Finder Settings (Localizable.strings, LocalizableMerged SD13–SD18; PreferencesWindow.nib for the Tags heading).
 other-folder = Otro…
 show-tags-in-sidebar = Mostrar estas etiquetas en la barra lateral:

@@ -492,18 +492,64 @@ pub fn volumes() -> Vec<Volume> {
         .collect()
 }
 
-/// Unmounts and ejects the volume; `force` unmounts it even in use (`diskutil unmount force`). An open file makes it
-/// fail with `ResourceBusy`.
-pub fn eject(volume: &Volume, force: bool) -> io::Result<()> {
-    if force {
-        let unmounted = Command::new("diskutil")
-            .args(["unmount", "force"])
+/// The whole disk a `/dev/diskNsM` device lies on: `disk5` for `/dev/disk5s1`.
+fn whole_disk(device: &str) -> &str {
+    let name = device.trim_start_matches("/dev/");
+    let number = name.trim_start_matches("disk");
+    let end = number
+        .find('s')
+        .map_or(name.len(), |slice| name.len() - number.len() + slice);
+    &name[..end]
+}
+
+/// The device a mount point is mounted from (statfs(2) `f_mntfromname`).
+fn mounted_from(path: &Path) -> Option<String> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stats = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: the path is NUL-terminated and `stats` is written in full when statfs returns 0.
+    let stats = match unsafe { libc::statfs(path.as_ptr(), stats.as_mut_ptr()) } {
+        0 => unsafe { stats.assume_init() },
+        _ => return None,
+    };
+    // SAFETY: statfs NUL-terminates `f_mntfromname`.
+    let from = unsafe { std::ffi::CStr::from_ptr(stats.f_mntfromname.as_ptr()) };
+    Some(from.to_string_lossy().into_owned())
+}
+
+/// How many mounted volumes share the volume's disk, for Finder's Eject / Eject All question (N202).
+// shortcut: an APFS container counts as its own disk, so an APFS volume and an HFS partition of one drive count
+// apart; walk `diskutil info` to the physical store if such a drive shows up.
+pub fn disk_volumes(volume: &Volume) -> usize {
+    let Some(disk) = mounted_from(Path::new(&volume.id)) else {
+        return 1;
+    };
+    volumes()
+        .iter()
+        .filter(|other| other.ejectable)
+        .filter_map(|other| mounted_from(Path::new(&other.id)))
+        .filter(|from| whole_disk(from) == whole_disk(&disk))
+        .count()
+        .max(1)
+}
+
+/// Unmounts and ejects the volume's disk; `only` unmounts just this volume (Finder's Eject Only), `force` even in use
+/// (`diskutil unmount force`). An open file makes it fail with `ResourceBusy`.
+pub fn eject(volume: &Volume, force: bool, only: bool) -> io::Result<()> {
+    if force || only {
+        let output = Command::new("diskutil")
+            .arg("unmount")
+            .args(force.then_some("force"))
             .arg(&volume.id)
-            .status()?;
-        return if unmounted.success() {
-            Ok(())
-        } else {
-            Err(io::Error::other("diskutil unmount force failed"))
+            .output()?;
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return match output.status.success() {
+            true => Ok(()),
+            // diskutil names the process that keeps the volume busy: "dissented by PID".
+            false if message.contains("dissented") => {
+                Err(io::Error::new(io::ErrorKind::ResourceBusy, message))
+            }
+            false => Err(io::Error::other(message)),
         };
     }
     let url = file_url(Path::new(&volume.id)).ok_or(io::ErrorKind::InvalidInput)?;
@@ -973,6 +1019,13 @@ pub fn set_custom_icon(path: &Path, png: Option<&[u8]>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_disk_drops_the_slice() {
+        assert_eq!(whole_disk("/dev/disk5s1"), "disk5");
+        assert_eq!(whole_disk("/dev/disk12s3s1"), "disk12");
+        assert_eq!(whole_disk("/dev/disk4"), "disk4");
+    }
 
     #[test]
     fn finders_record_maps_figures_to_symbols_and_back() {

@@ -94,25 +94,47 @@ pub fn volumes(
         .collect())
 }
 
-/// Unmounts every file system of the volume's drive, then powers the drive off (a USB stick) or ejects it (a disc).
-/// `force` unmounts a busy file system too (UDisks2's `force` option).
-pub fn eject(id: &str, force: bool) -> zbus::Result<()> {
+fn drive_of(interfaces: &Interfaces) -> Option<OwnedObjectPath> {
+    get::<OwnedObjectPath>(interfaces, BLOCK, "Drive").filter(|drive| drive.as_str() != "/")
+}
+
+fn mounted(interfaces: &Interfaces) -> bool {
+    mount_points(interfaces).is_some_and(|points| !points.is_empty())
+}
+
+/// How many mounted file systems share the drive of the file system `id`, for Finder's Eject / Eject All question.
+pub fn disk_volumes(id: &str) -> zbus::Result<usize> {
+    let objects = objects(&Connection::system()?)?;
+    let drive = objects
+        .iter()
+        .find(|(object, _)| object.as_str() == id)
+        .and_then(|(_, interfaces)| drive_of(interfaces));
+    Ok(objects
+        .values()
+        .filter(|interfaces| {
+            mounted(interfaces) && drive.is_some() && drive_of(interfaces) == drive
+        })
+        .count())
+}
+
+/// Unmounts every file system of the volume's drive, then powers the drive off (a USB stick) or ejects it (a disc);
+/// `only` unmounts just the file system `id` (Finder's Eject Only). `force` unmounts a busy file system too (UDisks2's
+/// `force` option).
+pub fn eject(id: &str, force: bool, only: bool) -> zbus::Result<()> {
     let connection = Connection::system()?;
     let objects = objects(&connection)?;
-    let drive_of = |interfaces: &Interfaces| get::<OwnedObjectPath>(interfaces, BLOCK, "Drive");
     let drive = objects
         .iter()
         .find(|(object, _)| object.as_str() == id)
         .and_then(|(_, interfaces)| drive_of(interfaces))
-        .filter(|drive| drive.as_str() != "/")
         .ok_or_else(|| zbus::Error::Failure(format!("{id} has no drive")))?;
     let options: HashMap<&str, Value> = [("force", Value::from(force))]
         .into_iter()
         .filter(|_| force)
         .collect();
     for (object, interfaces) in &objects {
-        let mounted = mount_points(interfaces).is_some_and(|points| !points.is_empty());
-        if mounted && drive_of(interfaces).as_ref() == Some(&drive) {
+        let chosen = !only || object.as_str() == id;
+        if chosen && mounted(interfaces) && drive_of(interfaces).as_ref() == Some(&drive) {
             connection.call_method(
                 Some(BUS),
                 object.as_str(),
@@ -121,6 +143,9 @@ pub fn eject(id: &str, force: bool) -> zbus::Result<()> {
                 &(&options,),
             )?;
         }
+    }
+    if only {
+        return Ok(());
     }
     let flag = |key| {
         objects

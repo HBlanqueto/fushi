@@ -583,6 +583,17 @@ folder-not-found = The folder “{ $name }” can’t be found.
 eject-volume = Eject “{ $name }”
 disk-in-use = You can’t eject “{ $name }” because it’s in use.
 force-eject = Force Eject
+# Eject Only and Eject All (N58.2, N199.1) and a disk with several volumes (N202_V1/V2, N203_V1/V2).
+eject-only = Eject Only “{ $name }”
+eject-all = Eject All
+eject-several-question = { $count ->
+    [2] “{ $name }” is a volume on a disk that has { $count } volumes. Do you want to eject “{ $name }” only, or both volumes?
+   *[other] “{ $name }” is a volume on a disk that has { $count } volumes. Do you want to eject “{ $name }” only, or all the volumes?
+}
+eject-several-hint = { $count ->
+    [2] To eject both, click Eject All, or hold down the Option key while ejecting.  To eject only “{ $name }”, click Eject, or hold down the Control key while ejecting.
+   *[other] To eject all { $count }, click Eject All, or hold down the Option key while ejecting.  To eject only “{ $name }”, click Eject, or hold down the Control key while ejecting.
+}
 # Finder Settings (Localizable.strings, LocalizableMerged SD13–SD18; PreferencesWindow.nib for the Tags heading).
 other-folder = Other…
 show-tags-in-sidebar = Show these tags in the sidebar:

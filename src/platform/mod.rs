@@ -46,12 +46,12 @@ use std::path::PathBuf;
 
 pub use sys::{
     FILE_ICONS, FORBIDDEN_IN_NAMES, Search, Watcher, add_icon_waker, attribute, bookmarks_file,
-    can_connect, changed_icons, computer_name, connect, copy_attributes, display_name, eject,
-    folder_adornment, has_custom_icon, hidden_flag, icon, icon_revision, icon_theme_dirs,
-    is_package, kind, last_opened, named_icon, open, open_with, open_with_apps, open_with_other,
-    places, recents, rename_new, search, serve_file_manager, set_attribute, set_custom_icon,
-    set_default_app, set_folder_adornment, set_folder_icon_name, show_character_picker, thumbnail,
-    trash, utilities, watch, watch_volumes,
+    can_connect, changed_icons, computer_name, connect, copy_attributes, disk_volumes,
+    display_name, eject, folder_adornment, has_custom_icon, hidden_flag, icon, icon_revision,
+    icon_theme_dirs, is_package, kind, last_opened, named_icon, open, open_with, open_with_apps,
+    open_with_other, places, recents, rename_new, search, serve_file_manager, set_attribute,
+    set_custom_icon, set_default_app, set_folder_adornment, set_folder_icon_name,
+    show_character_picker, thumbnail, trash, utilities, watch, watch_volumes,
 };
 pub use sys::{this_computer, this_computer_labels};
 

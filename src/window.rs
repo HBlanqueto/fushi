@@ -1007,13 +1007,15 @@ impl Component for FinderWindow {
                 _ if id == DOWNLOADS.id => go(place(PlaceKind::Downloads)),
                 _ if id == APPLICATIONS.id => go(place(PlaceKind::Applications)),
                 _ if id == UTILITIES.id => go(platform::utilities()),
-                _ if id == EJECT.id => {
+                _ if [EJECT.id, EJECT_CONTROL.id, EJECT_OPTION.id].contains(&id) => {
                     let volume = selection.peek().iter().find_map(|&index| {
                         let path = items.peek().get(index)?.path.clone();
                         crate::live::volume_at(&volumes.peek(), &path)
                     });
-                    if let Some(volume) = volume {
-                        files.eject(volume, false);
+                    match volume {
+                        Some(volume) if id == EJECT.id => files.eject_asking(volume),
+                        Some(volume) => files.eject(volume, false, id == EJECT_CONTROL.id),
+                        None => {}
                     }
                 }
                 _ if id == HOME.id => go(Some(menu_home.clone())),
@@ -1379,14 +1381,24 @@ impl Component for FinderWindow {
         let ejectable = selected
             .iter()
             .find_map(|item| crate::live::volume_at(&volumes.read(), &item.path));
-        use_menu_enabled(EJECT.id, ejectable.is_some());
-        use_menu_label(
-            EJECT.id,
-            ejectable.map_or_else(
-                || tr!("eject").to_owned(),
-                |volume| tr!("eject-volume", name = volume.name),
+        for id in [EJECT.id, EJECT_CONTROL.id, EJECT_OPTION.id] {
+            use_menu_enabled(id, ejectable.is_some());
+        }
+        let (eject_label, only_label, all_label) = match &ejectable {
+            Some(volume) => (
+                tr!("eject-volume", name = volume.name.clone()),
+                tr!("eject-only", name = volume.name.clone()),
+                tr!("eject-all").to_owned(),
             ),
-        );
+            None => (
+                tr!("eject").to_owned(),
+                tr!("eject").to_owned(),
+                tr!("eject").to_owned(),
+            ),
+        };
+        use_menu_label(EJECT.id, eject_label);
+        use_menu_label(EJECT_CONTROL.id, only_label);
+        use_menu_label(EJECT_OPTION.id, all_label);
         // Finder names the folder while nothing is selected, and nothing once something is (docs/finder-menus.md, File #23).
         use_menu_label(
             QUICK_LOOK.id,
@@ -1728,7 +1740,7 @@ impl Component for FinderWindow {
             place,
             &volumes.read(),
             &user_favorites.read(),
-            Callback::new(move |volume| files.eject(volume, false)),
+            Callback::new(move |volume| files.eject_asking(volume)),
             {
                 let (places, open_window) = (places.clone(), place_opener.clone());
                 Callback::new(move |(id, location): (String, Location)| {
@@ -2274,8 +2286,10 @@ enum Prompt {
     EmptyTrash(PathBuf),
     Notice(String, String),
     DeleteImmediately(Vec<PathBuf>),
-    /// A volume in use, which Force Eject unmounts anyway (Finder's NE31).
-    EjectBusy(platform::Volume),
+    /// A volume in use, which Force Eject unmounts anyway (Finder's NE31); `bool` is Eject Only.
+    EjectBusy(platform::Volume, bool),
+    /// A volume on a disk with this many volumes: Eject only it, or Eject All (Finder's N202, N203).
+    EjectSeveral(platform::Volume, usize),
     /// A rename to `name` that changes, removes or adds the extension (`old`, `new`, with their dots; Finder's RN12,
     /// RN14, RN8): Return takes the new name, Escape keeps the old extension.
     ExtensionChange {
@@ -2780,9 +2794,17 @@ impl Files {
     }
 
     // shortcut: the unmount runs on the UI thread, as the sidebar's did; move it to a worker if a slow flush shows.
-    /// File ▸ Eject and the sidebar's eject button; a disk in use asks to force it, as Finder's alert does.
-    fn eject(self, volume: platform::Volume, force: bool) {
-        match platform::eject(&volume, force) {
+    /// File ▸ Eject and the sidebar's eject button: a volume that shares its disk asks Eject or Eject All first.
+    fn eject_asking(self, volume: platform::Volume) {
+        match platform::disk_volumes(&volume) {
+            1 => self.eject(volume, false, false),
+            count => self.alert(Prompt::EjectSeveral(volume, count)),
+        }
+    }
+
+    /// Ejects the volume's disk, or only the volume; a disk in use asks to force it, as Finder's alert does.
+    fn eject(self, volume: platform::Volume, force: bool, only: bool) {
+        match platform::eject(&volume, force, only) {
             // Finder leaves the folders of a volume it ejects; a GVfs share's folder sends no change of its own.
             Ok(()) => {
                 if volume
@@ -2794,7 +2816,7 @@ impl Files {
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::ResourceBusy => {
-                self.alert(Prompt::EjectBusy(volume))
+                self.alert(Prompt::EjectBusy(volume, only))
             }
             Err(error) => self.notice(tr!("operation-failed"), error.to_string()),
         }
@@ -2830,12 +2852,25 @@ impl Files {
                     })
                     .cancel(apply, move |_| self.rename_to(from.clone(), name.clone()))
             }
-            Prompt::EjectBusy(volume) => {
+            Prompt::EjectBusy(volume, only) => {
                 warning(tr!("disk-in-use", name = volume.name.clone()), "")
                     .destructive()
                     .confirm(tr!("force-eject"), move |_| {
-                        self.eject(volume.clone(), true)
+                        self.eject(volume.clone(), true, only)
                     })
+            }
+            // shortcut: Finder's button order and default were not seen on screen; Eject All is the default here.
+            Prompt::EjectSeveral(volume, count) => {
+                let name = volume.name.clone();
+                let only = volume.clone();
+                warning(
+                    tr!("eject-several-question", count = count, name = name.clone()),
+                    tr!("eject-several-hint", count = count, name = name),
+                )
+                .confirm(tr!("eject-all"), move |_| {
+                    self.eject(volume.clone(), false, false)
+                })
+                .add_button(tr!("eject"), move |_| self.eject(only.clone(), false, true))
             }
             Prompt::DeleteImmediately(paths) => {
                 let (count, name) = (
