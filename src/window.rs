@@ -223,11 +223,14 @@ impl Component for FinderWindow {
                 .collect::<Vec<_>>()
                 .join(" ")
         });
+        // New Smart Folder's search, titled as Finder's until it ends.
+        let smart_folder = use_state(|| false);
         // Closing the field ends the search, rows and all.
         use_side_effect(move || {
             if !*search_presented.read() && search.read().is_empty() {
-                let mut criteria = criteria;
+                let (mut criteria, mut smart) = (criteria, smart_folder);
                 criteria.set_if_modified(Vec::new());
+                smart.set_if_modified(false);
             }
         });
         let icon_size = use_state(|| CollectionViewStyle::tengen().icon_size);
@@ -1254,6 +1257,23 @@ impl Component for FinderWindow {
                     let mut presented = search_presented;
                     presented.set(true);
                 }
+                // Search by Name starts a search with a Name row; New Smart Folder one over the whole computer with a
+                // Kind row, titled «Nueva carpeta inteligente» until something is typed.
+                _ if id == SEARCH_BY_NAME.id || id == NEW_SMART_FOLDER.id => {
+                    let (mut presented, mut rows, mut smart) =
+                        (search_presented, criteria, smart_folder);
+                    presented.set(true);
+                    bars::add_criterion(criteria, None);
+                    if id == SEARCH_BY_NAME.id {
+                        if let Some(row) = rows.write().last_mut() {
+                            row.attribute = search::Attribute::Name;
+                        }
+                    } else {
+                        let mut in_folder = search_in_folder;
+                        in_folder.set(Some(false));
+                        smart.set(true);
+                    }
+                }
                 _ if id == BACK.id => history.write().back(),
                 _ if id == FORWARD.id => history.write().forward(),
                 _ if id == ENCLOSING_FOLDER.id => {
@@ -1986,6 +2006,8 @@ impl Component for FinderWindow {
             },
         );
         use_menu_enabled(SEARCH.id, true);
+        use_menu_enabled(SEARCH_BY_NAME.id, true);
+        use_menu_enabled(NEW_SMART_FOLDER.id, true);
         use_menu_label(
             TOGGLE_TOOLBAR.id,
             if *toolbar_shown.read() {
@@ -2393,6 +2415,10 @@ impl Component for FinderWindow {
                         if option_command && event.code == Code::KeyS {
                             key_handle(TOGGLE_SIDEBAR.id);
                         }
+                        // Finder's hidden ⌥⌘F (Set Focus to Search Field) puts the cursor in the search field.
+                        if option_command && event.code == Code::KeyF {
+                            key_handle(SEARCH.id);
+                        }
                         // Finder's hidden ⌘+ and ⌘− (Increase / Decrease Icon Size) step the icon view's size, which
                         // the slider and View Options write too.
                         let bigger = match &event.key {
@@ -2419,6 +2445,9 @@ impl Component for FinderWindow {
                 VerticalEdge::Top,
                 toolbar::toolbar(
                     match searching {
+                        true if *smart_folder.read() && search.read().is_empty() => {
+                            tr!("new-smart-folder").to_owned()
+                        }
                         true => tr!(
                             "searching-in",
                             scope = match in_folder {
