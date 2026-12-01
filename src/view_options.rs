@@ -796,11 +796,16 @@ impl Component for IconOptions {
         let text = text_size_mirror!(shown, icon_text_size);
         let preview = option_mirror!(shown, icon_preview);
         let slider_width = width - 102.0;
-        let slider = |text: &'static str, value: State<f32>| {
-            Slider::new(text, value).style(move |style: SliderStyle| SliderStyle {
-                width: slider_width,
-                ..style
-            })
+        // Finder's end glyphs stand 10 pt from the track, a small and a large one (c15 panel capture).
+        let slider = |text: &'static str, value: State<f32>, glyph: Symbol, large: f32| {
+            Slider::new(text, value)
+                .style(move |style: SliderStyle| SliderStyle {
+                    width: slider_width,
+                    label_gap: 10.0,
+                    ..style
+                })
+                .minimum_value_label(Image::system(glyph).size(12.0))
+                .maximum_value_label(Image::system(glyph).size(large))
         };
         let position = use_mirror(
             shown,
@@ -873,17 +878,17 @@ impl Component for IconOptions {
                 .font(SUBHEADLINE),
             ))
             .child(at(
-                43.0,
+                21.0,
                 145.0,
-                slider(tr!("icon-size-label"), icon_size)
+                slider(tr!("icon-size-label"), icon_size, Symbol::Document, 24.0)
                     .range(ICON_SIZES)
                     .number_of_tick_marks(9),
             ))
             .child(at(MARGIN, 173.0, label(tr!("grid-spacing"), true)))
             .child(at(
-                43.0,
+                21.0,
                 190.0,
-                slider(tr!("grid-spacing"), spacing)
+                slider(tr!("grid-spacing"), spacing, Symbol::SquareGrid, 22.0)
                     .range(1.0..=100.0)
                     .number_of_tick_marks(8),
             ))
