@@ -407,6 +407,7 @@ original-missing = El alias “{ $name }” no se puede abrir porque no se encue
 # Its buttons and Fix Alias…'s open panel (N176, N175, N173).
 delete-alias = Eliminar alias
 fix-alias = Corregir alias…
+no-file-chooser = El escritorio no tiene un selector de archivos para elegir el original.
 fix-alias-choose = Selecciona el elemento que quieres que abra el alias “{ $name }”.
 # A drive without a label, named by its size: "Volumen de 16 GB".
 volume-size = Volumen de { $size }

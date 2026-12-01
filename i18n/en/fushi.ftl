@@ -404,6 +404,7 @@ original-missing = The alias “{ $name }” can’t be opened because the origi
 # Its buttons and Fix Alias…'s open panel (N176, N175, N173).
 delete-alias = Delete Alias
 fix-alias = Fix Alias…
+no-file-chooser = The desktop has no file chooser to pick the original with.
 fix-alias-choose = Select the item you want alias “{ $name }” to open.
 # A drive without a label, named by its size as GNOME and Finder do: "16 GB Volume".
 volume-size = { $size } Volume

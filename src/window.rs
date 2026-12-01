@@ -1006,10 +1006,15 @@ impl Component for FinderWindow {
                     let title = tr!("fix-alias-choose", name = platform::display_name(&alias));
                     let chosen = bk::file_dialog::FileDialog::open()
                         .title(title)
-                        .present(&window)
+                        .try_present(&window)
                         .await;
-                    if let Some(target) = chosen.into_iter().next() {
-                        let _ = ops::relink(&alias, &target);
+                    match chosen {
+                        None => files.notice(tr!("no-file-chooser"), ""),
+                        Some(chosen) => {
+                            if let Some(target) = chosen.into_iter().next() {
+                                let _ = ops::relink(&alias, &target);
+                            }
+                        }
                     }
                 });
             }
