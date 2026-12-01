@@ -1150,7 +1150,10 @@ impl Component for FinderWindow {
                 });
                 open_rows(rows);
                 if file && closes_origin(held.contains(Modifiers::ALT), command, since_press) {
-                    closer.dismiss();
+                    // shortcut: a fixed wait covers the activation token's round trip and the launch on Linux, where
+                    // closing the last window ends Fushi; wait on the launch itself if a slow compositor misses it.
+                    let closer = closer.clone();
+                    bk::platform::Timers::get().after(CLOSE_AFTER_OPEN, move || closer.dismiss());
                 }
                 return;
             }
@@ -2768,6 +2771,9 @@ fn spring_return(history: &mut History<Location>, origin: &Location) {
         history.back();
     }
 }
+
+/// How long ⌥-double-click keeps its window after the open, so the launch is sent before Fushi can end (lab L35).
+const CLOSE_AFTER_OPEN: std::time::Duration = std::time::Duration::from_millis(600);
 
 /// Whether an open is Finder's ⌥-double-click, which closes the window the item was in.
 fn closes_origin(option: bool, command: bool, since_press: Option<std::time::Duration>) -> bool {
