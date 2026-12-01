@@ -265,6 +265,8 @@ paste-items = { $count ->
 }
 put-back = Sacar del basurero
 undo-title = { $action ->
+    [rotate-left] Deshacer giro a la izquierda
+    [rotate-right] Deshacer giro a la derecha
     [tags-edit] Deshacer edición de etiquetas
     [tag-add] Deshacer adición de etiqueta “{ $name }”
     [tag-remove] Deshacer eliminación de etiqueta “{ $name }”
@@ -289,6 +291,8 @@ undo-title = { $action ->
    *[other] Deshacer
 }
 redo-title = { $action ->
+    [rotate-left] Rehacer giro a la izquierda
+    [rotate-right] Rehacer giro a la derecha
     [tags-edit] Rehacer edición de etiquetas
     [tag-add] Rehacer adición de etiqueta “{ $name }”
     [tag-remove] Rehacer eliminación de etiqueta “{ $name }”
@@ -581,6 +585,8 @@ show-package-contents = Mostrar contenido del paquete
 rename-items = Renombrar…
 share-item = Compartir…
 quick-actions = Menú de acciones rápidas
+rotate-left = Girar a la izquierda
+rotate-right = Girar a la derecha
 customize-quick-actions = Personalizar…
 go-to-placeholder = Ingresa una ruta
 connect-title = Conectarse al servidor

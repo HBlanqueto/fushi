@@ -262,6 +262,8 @@ paste-items = { $count ->
 }
 put-back = Put Back
 undo-title = { $action ->
+    [rotate-left] Undo Rotate Left
+    [rotate-right] Undo Rotate Right
     [tags-edit] Undo Edit Tags
     [tag-add] Undo Add Tag “{ $name }”
     [tag-remove] Undo Remove Tag “{ $name }”
@@ -286,6 +288,8 @@ undo-title = { $action ->
    *[other] Undo
 }
 redo-title = { $action ->
+    [rotate-left] Redo Rotate Left
+    [rotate-right] Redo Rotate Right
     [tags-edit] Redo Edit Tags
     [tag-add] Redo Add Tag “{ $name }”
     [tag-remove] Redo Remove Tag “{ $name }”
@@ -586,6 +590,8 @@ show-package-contents = Show Package Contents
 rename-items = Rename…
 share-item = Share…
 quick-actions = Quick Actions
+rotate-left = Rotate Left
+rotate-right = Rotate Right
 customize-quick-actions = Customize…
 go-to-placeholder = Enter a Path
 connect-title = Connect to Server

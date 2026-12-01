@@ -398,6 +398,11 @@ pub enum Change {
         original: PathBuf,
         trashed: PathBuf,
     },
+    /// A picture turned a quarter turn, clockwise or not.
+    Rotated {
+        path: PathBuf,
+        clockwise: bool,
+    },
     /// An item's tags went from `before` to `after`.
     Tagged {
         path: PathBuf,
@@ -422,6 +427,13 @@ impl Change {
                 move_item(to, from)?;
                 Change::Moved(to.clone(), from.clone())
             }
+            Change::Rotated { path, clockwise } => {
+                crate::rotate::rotate(path, !clockwise)?;
+                Change::Rotated {
+                    path: path.clone(),
+                    clockwise: !clockwise,
+                }
+            }
             Change::Tagged {
                 path,
                 before,
@@ -440,7 +452,10 @@ impl Change {
 
     pub fn path(&self) -> &Path {
         match self {
-            Change::Created(path) | Change::Moved(_, path) | Change::Tagged { path, .. } => path,
+            Change::Created(path)
+            | Change::Moved(_, path)
+            | Change::Rotated { path, .. }
+            | Change::Tagged { path, .. } => path,
             Change::Trashed { trashed, .. } => trashed,
         }
     }

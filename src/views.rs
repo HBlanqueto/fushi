@@ -1079,16 +1079,33 @@ pub struct MenuPlace {
 // Finder's item menu for `chosen`, with Open With when apps are known.
 /// The id prefix of a Quick Action's menu row; the rest is the action's `platform::QuickAction::id`.
 pub const QUICK_ACTION: &str = "quick-action:";
+pub const ROTATE_LEFT: &str = "rotate-left";
+pub const ROTATE_RIGHT: &str = "rotate-right";
 
 /// Quick Actions: the desktop's service-menu actions for the items (Linux), then «Personalizar…», off: Fushi has no
 /// editor for them.
 fn quick_action_items(chosen: &[&Item], customize: MenuItem) -> Vec<MenuItem> {
     let paths: Vec<PathBuf> = chosen.iter().map(|item| item.path.clone()).collect();
     let actions = platform::quick_actions(&paths);
-    let separated = (!actions.is_empty()).then_some(MenuItem::Separator);
-    actions
+    // Fushi's own: Rotate Left, ⌥ Rotate Right, for pictures it can turn (Finder's N271, N272).
+    let rotations = paths
+        .iter()
+        .all(|path| crate::rotate::rotatable(path))
+        .then(|| {
+            [
+                MenuItem::action(ROTATE_LEFT, tr!("rotate-left")),
+                MenuItem::action(ROTATE_RIGHT, tr!("rotate-right")).with_alternate(true),
+            ]
+        });
+    let separated = (rotations.is_some() || !actions.is_empty()).then_some(MenuItem::Separator);
+    rotations
         .into_iter()
-        .map(|action| MenuItem::action(format!("{QUICK_ACTION}{}", action.id), action.name))
+        .flatten()
+        .chain(
+            actions.into_iter().map(|action| {
+                MenuItem::action(format!("{QUICK_ACTION}{}", action.id), action.name)
+            }),
+        )
         .chain(separated)
         .chain([customize.with_enabled(false)])
         .collect()

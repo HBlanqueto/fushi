@@ -20,6 +20,7 @@ mod places;
 mod platform;
 mod progress;
 mod quick_look;
+mod rotate;
 mod settings;
 mod sidebar;
 #[cfg(test)]

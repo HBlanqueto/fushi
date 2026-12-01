@@ -1282,6 +1282,9 @@ impl Component for FinderWindow {
                 _ if id == DUPLICATE_EXACTLY.id => files.duplicate(true),
                 _ if id == MAKE_ALIAS.id => files.make_alias(),
                 _ if id == SHOW_ORIGINAL.id => files.show_original(),
+                _ if id == views::ROTATE_LEFT || id == views::ROTATE_RIGHT => {
+                    files.rotate(id == views::ROTATE_RIGHT)
+                }
                 _ if id.starts_with(views::QUICK_ACTION) => {
                     let action = &id[views::QUICK_ACTION.len()..];
                     if let Err(error) = platform::run_quick_action(&files.selected(), action) {
@@ -3232,6 +3235,39 @@ impl Files {
             }
             Err(error) => self.notice(tr!("operation-failed"), error.to_string()),
         }
+    }
+
+    /// Quick Actions' Rotate Left or Right on the selected pictures, one undo step (Finder's QK20, QK21).
+    fn rotate(self, clockwise: bool) {
+        let paths = self.selected();
+        let Some(first) = paths.first() else {
+            return;
+        };
+        let name = platform::display_name(first);
+        let mut changes = Vec::new();
+        for path in &paths {
+            match crate::rotate::rotate(path, clockwise) {
+                Ok(()) => changes.push(ops::Change::Rotated {
+                    path: path.clone(),
+                    clockwise,
+                }),
+                Err(error) => {
+                    self.notice(tr!("operation-failed"), error.to_string());
+                    break;
+                }
+            }
+        }
+        icons::restyle(&paths);
+        record(Step {
+            action: if clockwise {
+                "rotate-right"
+            } else {
+                "rotate-left"
+            },
+            name,
+            count: changes.len(),
+            changes,
+        });
     }
 
     fn notice(self, title: impl Into<String>, message: impl Into<String>) {
