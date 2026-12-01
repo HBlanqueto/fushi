@@ -5,9 +5,9 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use std::rc::Rc;
 use std::time::SystemTime;
 
 use bk::app::{Publisher, use_defaults, use_dismiss_window, use_menu_action, use_published};
@@ -170,7 +170,9 @@ pub fn use_folder_sizes(
     let last_stop = use_hook(|| Rc::new(RefCell::new(Arc::new(AtomicBool::new(false)))));
     use_side_effect(move || {
         let stop = Arc::new(AtomicBool::new(false));
-        last_stop.replace(stop.clone()).store(true, Ordering::Relaxed);
+        last_stop
+            .replace(stop.clone())
+            .store(true, Ordering::Relaxed);
         let _ = sender.send((wanted().unwrap_or_default(), stop));
     });
     sizes
