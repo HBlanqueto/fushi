@@ -122,6 +122,14 @@ specs.
   merges both and hands the list over again after each mount change (`poll` on
   mountinfo) and each disk UDisks2 adds or removes; it mounts a disk whose
   `HintAuto` asks for it, as a desktop without GVfs must.
+- **A volume that does not answer.** A dead NFS server or a USB card that
+  stopped responding blocks every read of its mount. `src/live.rs`
+  `use_silent_volumes` reads each volume's `statvfs` off the UI thread each
+  time the list changes; one that does not answer within 2 s shows dimmed in
+  the sidebar and cannot be selected, and Fushi does not list, watch, name or
+  draw the icons of what lies on it. A read that never returns holds only its
+  own thread, which nothing joins; the kernel still waits for a read already
+  sent to the disk before the process ends.
 - **Connected servers.** A mount that only mountinfo lists (sshfs, NFS, CIFS,
   the GVfs FUSE folders) is a connected server with an eject button.
   `platform::eject` unmounts it with `fusermount3 -u` ([fusermount3]), then
@@ -635,8 +643,8 @@ in-process ([baloo-searchstore]). Fushi cannot use it without KDE's library.
   ([N-properties]). Fushi shows "Custom access" when the attribute exists and
   does not edit it.
 - **Kind** comes from section 3. **Tags and comments** from section 8.
-- **Free space** comes from `statvfs`, already in `src/folder.rs`
-  `available_space`.
+- **Free space** comes from `statvfs` (`src/folder.rs` `available_space`),
+  read off the UI thread (`src/live.rs` `use_free_space`).
 - **Open with.** Linux has no per-file app association. "Change All…" sets the
   type's default as in section 5, as COSMIC's `set_default` does
   ([C-mime-app]). Fushi omits the per-file choice.

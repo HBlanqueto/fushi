@@ -9,7 +9,7 @@ use torin::prelude::{Gaps, Position};
 use crate::localize::tr;
 use crate::location::Location;
 use crate::platform::Volume;
-use crate::{folder, format, icons, menus, platform};
+use crate::{format, icons, menus, platform};
 
 // Finder's path bar starts at the folder's disk and ends with the one selected item, if any.
 pub fn path_bar(
@@ -166,17 +166,17 @@ pub fn path_menu(current: &Location) -> Vec<MenuItem> {
 }
 
 pub fn status_bar(
-    current: &Path,
+    space: Option<u64>,
     count: usize,
     selected: usize,
     icon_size: Option<State<f32>>,
 ) -> Element {
-    let space = folder::available_space(current).map(format::byte_count);
+    let space = space.map(format::byte_count);
     let items = match selected {
         0 => tr!("status-items", count = count),
         _ => tr!("status-selected", selected = selected, count = count),
     };
-    // A virtual place (Recents, a tag, the computer) lies on no single volume, so it has no free space to show.
+    // A virtual place lies on no single volume, and a volume that does not answer gives no free space: items alone.
     let full = match space {
         Some(space) => tr!("status", items = items.clone(), space = space),
         None => items.clone(),

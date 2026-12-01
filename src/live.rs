@@ -4,12 +4,22 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use bk::app::{Publisher, use_published};
 use bk::prelude::*;
 
+use crate::folder;
 use crate::platform::{self, Volume, Watcher};
+
+/// How long a volume has to answer a read before it shows as not responding.
+const VOLUME_WAIT: Duration = Duration::from_secs(2);
+
+thread_local! {
+    // The volumes that did not answer, for reads that follow no State (icons, names).
+    static SILENT: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+}
 
 /// A count that goes up each time one of `folders` changes, a burst at a time; the watch follows `folders`.
 pub fn use_folder_changes(folders: Vec<PathBuf>) -> State<u64> {
@@ -37,6 +47,106 @@ pub fn use_volumes() -> State<Vec<Volume>> {
     use_published(Vec::new(), move |publisher| {
         *slot.borrow_mut() = platform::watch_volumes(move |volumes| publisher.send(volumes)).ok();
     })
+}
+
+/// The mount points of `volumes` that do not answer a read within `VOLUME_WAIT`, probed off the UI thread each time the
+/// list changes. A read that never returns holds only its own thread, which nothing joins, so neither the window nor
+/// quitting waits for it.
+pub fn use_silent_volumes(volumes: &[Volume]) -> State<Vec<PathBuf>> {
+    let paths: Vec<PathBuf> = volumes
+        .iter()
+        .filter_map(|volume| volume.path.clone())
+        .collect();
+    let silent = use_answer(paths, Vec::new(), |paths| {
+        silent_among(paths, VOLUME_WAIT, |path| {
+            folder::available_space(path);
+        })
+    });
+    SILENT.with(|kept| kept.replace(silent.read().clone()));
+    silent
+}
+
+/// The bytes free on `folder`'s file system, read off the UI thread when `folder` or `count` changes; none while it
+/// does not answer within `VOLUME_WAIT`.
+pub fn use_free_space(folder: Option<PathBuf>, count: usize) -> State<Option<u64>> {
+    use_answer((folder, count), None, |(folder, _)| {
+        let folder = folder?;
+        answer_within(VOLUME_WAIT, move || folder::available_space(&folder)).flatten()
+    })
+}
+
+/// Whether `path` lies on a volume that did not answer its last probe.
+pub fn on_silent_volume(path: &Path) -> bool {
+    SILENT.with(|silent| on_any(&silent.borrow(), path))
+}
+
+pub fn on_any(roots: &[PathBuf], path: &Path) -> bool {
+    roots.iter().any(|root| path.starts_with(root))
+}
+
+/// `answer(key)` on a thread of its own each time `key` changes; the answer to a key that changed since is dropped.
+fn use_answer<K, T>(key: K, initial: T, answer: fn(K) -> T) -> State<T>
+where
+    K: Clone + PartialEq + Send + 'static,
+    T: Clone + PartialEq + Send + 'static,
+{
+    let publisher = use_hook(|| Rc::new(RefCell::new(None::<Arc<Publisher<T>>>)));
+    let slot = publisher.clone();
+    let answered = use_published(initial, move |sender| {
+        *slot.borrow_mut() = Some(Arc::new(sender))
+    });
+    let asked = use_hook(|| Rc::new(RefCell::new(None::<K>)));
+    let latest = use_hook(|| Arc::new(AtomicU64::new(0)));
+    if asked.borrow().as_ref() != Some(&key) {
+        *asked.borrow_mut() = Some(key.clone());
+        let ticket = latest.fetch_add(1, Ordering::Relaxed) + 1;
+        let (sender, latest) = (publisher.borrow().clone(), latest.clone());
+        std::thread::spawn(move || {
+            let value = answer(key);
+            if let Some(sender) = sender.filter(|_| latest.load(Ordering::Relaxed) == ticket) {
+                sender.send(value);
+            }
+        });
+    }
+    answered
+}
+
+/// The paths whose `read` does not return within `wait`, all read at once.
+fn silent_among(
+    paths: Vec<PathBuf>,
+    wait: Duration,
+    read: impl Fn(&Path) + Send + Sync + 'static,
+) -> Vec<PathBuf> {
+    let (sender, answered) = mpsc::channel();
+    let read = Arc::new(read);
+    for path in paths.iter().cloned() {
+        let (sender, read) = (sender.clone(), read.clone());
+        std::thread::spawn(move || {
+            read(&path);
+            let _ = sender.send(path);
+        });
+    }
+    let deadline = Instant::now() + wait;
+    let mut silent = paths;
+    while let Ok(path) = answered.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        silent.retain(|kept| *kept != path);
+        if silent.is_empty() {
+            break;
+        }
+    }
+    silent
+}
+
+/// `read` on a thread of its own, or none when it takes longer than `wait`.
+fn answer_within<T: Send + 'static>(
+    wait: Duration,
+    read: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (sender, answer) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(read());
+    });
+    answer.recv_timeout(wait).ok()
 }
 
 /// The ejectable volume mounted at `item`: Finder's File ▸ Eject acts on a selected disk, not on what lies on it.
@@ -84,4 +194,42 @@ pub fn use_search(query: String, scope: PathBuf) -> State<Vec<PathBuf>> {
         *searching.borrow_mut() = ((query, scope), search);
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEAD: &str = "/Volumes/Dead";
+
+    // A fake volume that never answers, as a USB card that stopped responding.
+    fn read_blocking_on_dead(path: &Path) {
+        if path == Path::new(DEAD) {
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    }
+
+    #[test]
+    fn a_volume_that_does_not_answer_shows_as_silent_without_holding_the_caller() {
+        let started = Instant::now();
+        let paths = vec![PathBuf::from("/Volumes/Live"), PathBuf::from(DEAD)];
+        let silent = silent_among(paths, Duration::from_millis(200), read_blocking_on_dead);
+        assert_eq!(silent, vec![PathBuf::from(DEAD)]);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(on_any(&silent, Path::new("/Volumes/Dead/Fotos")));
+        assert!(!on_any(&silent, Path::new("/Volumes/Live/Fotos")));
+        assert!(!on_any(&silent, Path::new("/Volumes/Dead2")));
+    }
+
+    #[test]
+    fn a_read_that_does_not_answer_in_time_gives_nothing_without_holding_the_caller() {
+        assert_eq!(answer_within(Duration::from_millis(200), || 7), Some(7));
+        let started = Instant::now();
+        let blocked = answer_within(Duration::from_millis(200), || {
+            read_blocking_on_dead(Path::new(DEAD));
+            7
+        });
+        assert_eq!(blocked, None);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
 }

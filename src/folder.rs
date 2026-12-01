@@ -55,6 +55,9 @@ pub fn hidden_names(contents: &str) -> Vec<&str> {
 
 /// The entries of `dir` in Finder's order of shown names; a dot file shows only with `show_hidden`.
 pub fn list(dir: &Path, show_hidden: bool) -> io::Result<Vec<Item>> {
+    if crate::live::on_silent_volume(dir) {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
     let listed = fs::read_to_string(dir.join(".hidden")).unwrap_or_default();
     let listed = hidden_names(&listed);
     let mut items: Vec<Item> = fs::read_dir(dir)?

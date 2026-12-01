@@ -240,6 +240,7 @@ impl Component for FinderWindow {
         };
         let found = crate::live::use_search(search.read().clone(), scope);
         let volumes = crate::live::use_volumes();
+        let silent = crate::live::use_silent_volumes(&volumes.read());
         // The shown view's order, Name A to Z as None: switching views lists again only when it differs.
         let listed_order = use_memo(move || {
             let order = match *mode.read() {
@@ -250,6 +251,7 @@ impl Component for FinderWindow {
         });
         let items = use_memo(move || {
             revision.read();
+            silent.read();
             let folder = history.read().current().clone();
             let mut items = if !search.read().is_empty() {
                 found
@@ -438,6 +440,7 @@ impl Component for FinderWindow {
         });
         let other_items = use_memo(move || {
             revision.read();
+            silent.read();
             let folder = other_history.read().current().clone();
             let mut items = folder
                 .as_local()
@@ -700,9 +703,23 @@ impl Component for FinderWindow {
                 &column_path.read(),
                 listing,
             ));
+            // Opening a folder to watch it would wait on a volume that does not answer.
+            folders.retain(|folder| !crate::live::on_any(&silent.read(), folder));
             folders
         });
         let changes = crate::live::use_folder_changes(on_screen.read().clone());
+        let answering = |location: &Location| {
+            location
+                .as_local()
+                .filter(|path| !crate::live::on_any(&silent.read(), path))
+                .map(Path::to_path_buf)
+        };
+        let free_space =
+            crate::live::use_free_space(answering(history.read().current()), items.read().len());
+        let other_free_space = crate::live::use_free_space(
+            answering(other_history.read().current()),
+            other_items.read().len(),
+        );
         use_side_effect(move || {
             if *changes.read() > 0 {
                 files.refresh(Vec::new());
@@ -2021,7 +2038,7 @@ impl Component for FinderWindow {
                     }))
                     .maybe_child(status_bar_shown.read().then(|| {
                         bars::status_bar(
-                            &current,
+                            *free_space.read(),
                             items.read().len(),
                             selected.len(),
                             (*mode.read() == ViewMode::Icons).then_some(icon_size),
@@ -2103,7 +2120,7 @@ impl Component for FinderWindow {
                             }))
                             .maybe_child(status_bar_shown.read().then(|| {
                                 bars::status_bar(
-                                    &path,
+                                    *other_free_space.read(),
                                     other_items.read().len(),
                                     other_selection.read().len(),
                                     None,

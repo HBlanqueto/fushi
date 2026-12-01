@@ -46,6 +46,9 @@ fn pixels(size: f32) -> u32 {
 }
 
 pub fn icon(path: &Path, size: f32) -> Option<Bytes> {
+    if crate::live::on_silent_volume(path) {
+        return None;
+    }
     let pixels = pixels(size);
     CACHE.with(|cache| {
         cache
@@ -65,6 +68,9 @@ pub fn icon(path: &Path, size: f32) -> Option<Bytes> {
 /// A file's kind icon, never its thumbnail: View Options' «Mostrar ícono de vista previa» off. A folder is drawn as
 /// `icon` draws it.
 pub fn kind_icon(path: &Path, size: f32) -> Option<Bytes> {
+    if crate::live::on_silent_volume(path) {
+        return None;
+    }
     if path.is_dir() {
         return icon(path, size);
     }

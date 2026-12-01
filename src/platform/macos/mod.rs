@@ -301,6 +301,11 @@ pub fn computer_name() -> String {
 
 /// The name Finder shows: localized for the system folders, "Macintosh HD" for `/`.
 pub fn display_name(path: &Path) -> String {
+    // NSFileManager reads the volume, which would wait on one that does not answer.
+    if crate::live::on_silent_volume(path) {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        return name.to_string_lossy().into_owned();
+    }
     let Some(path) = path.to_str() else {
         return String::new();
     };

@@ -119,11 +119,20 @@ pub fn sidebar(
             (false, true) => Symbol::ExternalDrive,
             (false, false) => Symbol::InternalDrive,
         };
+        let silent = crate::live::on_silent_volume(&path);
         let location = Location::Local(path);
         let row = SidebarItem::new(volume.name.clone())
             .symbol(symbol)
-            .tag(place, location.clone())
             .style(gray_symbol);
+        // Opening a volume that does not answer would wait on it, so its row only shows it.
+        let row = match silent {
+            true => row.style(|style| SidebarItemStyle {
+                label: StateValue::new(ShapeStyle::Role(Role::TertiaryLabel)),
+                symbol: StateValue::new(ShapeStyle::Role(Role::TertiaryLabel)),
+                ..style
+            }),
+            false => row.tag(place, location.clone()),
+        };
         // shortcut: Settings ▸ Sidebar hides volumes by kind, so one volume cannot be removed; enable it when the
         // settings keep hidden volumes by id.
         let row = menu(row, location, false);
