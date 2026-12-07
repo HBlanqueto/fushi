@@ -310,10 +310,12 @@ impl Component for FinderWindow {
             let items = folder::list(&path, hidden).unwrap_or_default();
             Some((path, hidden, items))
         });
+        // Each listing of what it last asked for is asked once: a wake that changes none of it lists nothing again.
+        let asked = use_hook(|| Rc::new(RefCell::new(None::<(PathBuf, bool, bool, u64)>)));
         use_side_effect(move || {
-            revision.read();
             silent.read();
-            platform::show_all_extensions(preferences.read().show_all_extensions);
+            let extensions = preferences.read().show_all_extensions;
+            platform::show_all_extensions(extensions);
             let hidden = *show_hidden.read();
             let history = history.read();
             // A silent volume's folder is not listed: a dead server would hold the thread.
@@ -322,7 +324,11 @@ impl Component for FinderWindow {
                 .as_local()
                 .filter(|path| !crate::live::on_silent_volume(path))
             {
-                let _ = list_request.send((path.to_path_buf(), hidden));
+                let key = (path.to_path_buf(), hidden, extensions, *revision.read());
+                if asked.borrow().as_ref() != Some(&key) {
+                    *asked.borrow_mut() = Some(key);
+                    let _ = list_request.send((path.to_path_buf(), hidden));
+                }
             }
         });
         let listing_pending = use_memo(move || {
@@ -426,11 +432,12 @@ impl Component for FinderWindow {
                 Some(views::GroupBy::Tags) => items.sort_by_key(views::tag_group),
                 None => {}
             }
-            views::disclose(
+            // Shared, so a render's views take the items without copying them.
+            Rc::new(views::disclose(
                 items,
                 &expanded.read(),
                 (*sort_order.read(), *show_hidden.read()),
-            )
+            ))
         });
         // The browser's path is indexes: a new listing finds the chosen items again by path, as Finder keeps its
         // columns open while their folders change.
@@ -567,7 +574,7 @@ impl Component for FinderWindow {
                 .and_then(|path| folder::list(path, *show_hidden.read()).ok())
                 .unwrap_or_default();
             views::sort(&mut items, other_view.read().sort_order());
-            items
+            Rc::new(items)
         });
         use_side_effect(move || {
             let listed = other_items.read();
@@ -3567,7 +3574,7 @@ fn name_and_kind(path: &Path) -> io::Result<(String, bool)> {
 #[derive(Clone, Copy)]
 struct Files {
     history: State<History<Location>>,
-    items: Memo<Vec<Item>>,
+    items: Memo<Rc<Vec<Item>>>,
     selection: State<Vec<usize>>,
     /// Column view's folder and chosen item past its first column (`views::column_target`).
     column: Memo<Option<(PathBuf, Vec<PathBuf>)>>,

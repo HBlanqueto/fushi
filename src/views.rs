@@ -133,7 +133,7 @@ const FILENAME_PITCH: f32 = 95.0;
 #[allow(clippy::too_many_arguments)]
 pub fn content(
     mode: ViewMode,
-    items: &[Item],
+    items: &Rc<Vec<Item>>,
     selection: State<Vec<usize>>,
     open: impl Fn(Vec<usize>) + 'static,
     open_folder: Callback<PathBuf, ()>,
@@ -158,7 +158,7 @@ pub fn content(
 ) -> Element {
     let grouped = grouping.is_some();
     let menu = {
-        let (listed, view) = (items.to_vec(), (mode, grouped, free.is_some()));
+        let (listed, view) = (items.clone(), (mode, grouped, free.is_some()));
         Rc::new(move |targets: Vec<usize>| {
             context_menu(selection, targets, &listed, &open_with_menu, view, place)
         })
@@ -268,7 +268,7 @@ pub fn content(
         ViewMode::Gallery => {
             // A drop anywhere on the gallery lands in its folder.
             let dropping = Rc::new(drop_action(items, current, drop_into));
-            let (items, open) = (items.to_vec(), Rc::new(open));
+            let (items, open) = (items.clone(), Rc::new(open));
             InSafeArea::new(move |insets| {
                 let (open, dropping) = (open.clone(), dropping.clone());
                 let (width, height) = content_size;
@@ -291,7 +291,7 @@ pub fn content(
         }
         ViewMode::Columns => {
             let listing = (*sort_order.read(), show_hidden);
-            let (shown, listed) = (items.to_vec(), items.to_vec());
+            let (shown, listed) = (items.clone(), items.clone());
             // The browser's paths start at the volume's column; the window's own folder is `prefix`.
             let prefix = chain_prefix(columns.2);
             let (opening, editing, renaming) = (prefix.clone(), prefix.clone(), prefix.clone());
@@ -299,9 +299,9 @@ pub fn content(
             let (dragging, accepting, dropping) =
                 (columns.2.to_vec(), columns.2.to_vec(), columns.2.to_vec());
             let (drag_items, accept_items, drop_items, here) = (
-                items.to_vec(),
-                items.to_vec(),
-                items.to_vec(),
+                items.clone(),
+                items.clone(),
+                items.clone(),
                 current.to_path_buf(),
             );
             let view = column_view(items, columns, listing, options)
