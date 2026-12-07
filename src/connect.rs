@@ -7,6 +7,7 @@ use bk::app::{Shortcut, use_app_storage, use_published};
 use bk::buttons::MenuButton;
 use bk::menu::MenuItem;
 use bk::prelude::*;
+use bk::views::feedback::Alert;
 use torin::prelude::Gaps;
 
 use crate::localize::tr;
@@ -78,6 +79,7 @@ impl Component for ConnectPanel {
         // shortcut: an address counts as recent when Fushi connects to it, not once the mount succeeds.
         let recents = use_app_storage("recent_servers", Vec::<String>::new());
         let favorites = use_app_storage("favorite_servers", Vec::<String>::new());
+        let mut clearing = use_state(|| false);
         let chosen = use_state(|| None::<usize>);
         let connect = move || {
             if let Some(uri) = server_uri(&address.peek()) {
@@ -102,7 +104,7 @@ impl Component for ConnectPanel {
             ])
             .collect();
         let pick_recent = move |id: String| {
-            let (mut address, mut recents) = (address, recents);
+            let (mut address, recents) = (address, recents);
             match id
                 .strip_prefix("recent:")
                 .and_then(|index| index.parse::<usize>().ok())
@@ -112,8 +114,7 @@ impl Component for ConnectPanel {
                         address.set(uri);
                     }
                 }
-                // shortcut: Finder asks first (MN3); this clears at once.
-                None if id == CLEAR_RECENTS => recents.set(Vec::new()),
+                None if id == CLEAR_RECENTS => clearing.set(true),
                 None => {}
             }
         };
@@ -214,6 +215,15 @@ impl Component for ConnectPanel {
                             .on_press(move |_| connect()),
                     ),
             ))
+            .alert(clearing, move || {
+                Alert::new(tr!("connect-clear-recents-question"), "").confirm(
+                    tr!("connect-clear-button"),
+                    move |_| {
+                        let mut recents = recents;
+                        recents.set(Vec::new());
+                    },
+                )
+            })
             .into_element()
     }
 }
