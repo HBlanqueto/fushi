@@ -13,33 +13,12 @@ use crate::menus::{
 };
 use crate::window::{FinderWindow, Open};
 
+// One folder window per test binary: two on parallel test threads abort in AppKit on macOS (a foreign exception).
 #[test]
-fn each_view_goes_up_back_and_forward_without_a_crash() {
+fn a_first_run_hides_the_path_bar_and_each_view_goes_up_back_and_forward_without_a_crash() {
     let folder = std::env::temp_dir().join(format!("fushi-smoke-{}", std::process::id()));
     fs::create_dir_all(folder.join("inner")).unwrap();
     fs::write(folder.join("note.txt"), "note").unwrap();
-    let open = Open {
-        folder: Location::Local(folder.clone()),
-        select: Vec::new(),
-        smart_folder: false,
-    };
-    let app = Application::new(crate::ID)
-        .window("Fushi", move || FinderWindow(Some(open.clone())))
-        .options(|window| window.window_style(WindowStyle::HiddenTitleBar));
-    let mut window = TestWindow::new(app, Size2D::new(920.0, 436.0));
-    for view in [AS_ICONS, AS_LIST, AS_COLUMNS, AS_GALLERY] {
-        window.perform(view.id);
-        for step in [ENCLOSING_FOLDER, BACK, FORWARD, BACK] {
-            window.perform(step.id);
-        }
-    }
-    let _ = fs::remove_dir_all(folder);
-}
-
-#[test]
-fn a_first_run_hides_the_path_bar_until_the_view_menu_shows_it() {
-    let folder = std::env::temp_dir().join(format!("fushi-path-bar-{}", std::process::id()));
-    fs::create_dir_all(&folder).unwrap();
     let open = Open {
         folder: Location::Local(folder.clone()),
         select: Vec::new(),
@@ -65,5 +44,11 @@ fn a_first_run_hides_the_path_bar_until_the_view_menu_shows_it() {
     assert!(!path_bar(&window));
     window.perform(TOGGLE_PATH_BAR.id);
     assert!(path_bar(&window));
+    for view in [AS_ICONS, AS_LIST, AS_COLUMNS, AS_GALLERY] {
+        window.perform(view.id);
+        for step in [ENCLOSING_FOLDER, BACK, FORWARD, BACK] {
+            window.perform(step.id);
+        }
+    }
     let _ = fs::remove_dir_all(folder);
 }
