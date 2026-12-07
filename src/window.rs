@@ -905,15 +905,8 @@ impl Component for FinderWindow {
                 renaming.set(None);
             }
             let wanted = reveal.peek().clone();
-            if let Some(Reveal { paths, kept }) = wanted {
-                let chosen_now = selection.peek().clone();
-                let paths = match kept {
-                    Some((chosen, before)) if chosen_now != chosen => chosen_now
-                        .iter()
-                        .filter_map(|&index| before.get(index).cloned())
-                        .collect(),
-                    _ => paths,
-                };
+            if let Some(wanted) = wanted {
+                let paths = wanted.wanted(&selection.peek());
                 let chosen: Vec<usize> = listed
                     .iter()
                     .enumerate()
@@ -2949,11 +2942,24 @@ pub fn extension_question(old: &str, new: &str) -> (String, String, String) {
 }
 
 /// What to select once the next listing lands: `paths`, unless the selection moved away from `kept`'s
-/// chosen rows of the listing before it; then the rows chosen since, found by path in the new listing.
+/// chosen rows of the listing before it, or there are no `paths`, as when the folder changed by itself; then the rows
+/// chosen now, found by path in the new listing.
 #[derive(Clone, PartialEq)]
 struct Reveal {
     paths: Vec<PathBuf>,
     kept: Option<(Vec<usize>, Vec<PathBuf>)>,
+}
+
+impl Reveal {
+    fn wanted(self, chosen_now: &[usize]) -> Vec<PathBuf> {
+        match self.kept {
+            Some((chosen, before)) if chosen_now != chosen || self.paths.is_empty() => chosen_now
+                .iter()
+                .filter_map(|&index| before.get(index).cloned())
+                .collect(),
+            _ => self.paths,
+        }
+    }
 }
 
 // shortcut: Finder's own pasteboard flavor for Copy as Link was not read; this is the file URL as text and as an anchor.
@@ -4957,6 +4963,24 @@ fn recent_folder_items(folders: &[PathBuf]) -> Vec<MenuItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_that_changes_by_itself_keeps_the_selection_by_path() {
+        let before = vec![PathBuf::from("a"), PathBuf::from("b")];
+        let reveal = |paths: Vec<PathBuf>| Reveal {
+            paths,
+            kept: Some((vec![1], before.clone())),
+        };
+        assert_eq!(reveal(Vec::new()).wanted(&[1]), vec![PathBuf::from("b")]);
+        assert_eq!(
+            reveal(vec![PathBuf::from("c")]).wanted(&[1]),
+            vec![PathBuf::from("c")]
+        );
+        assert_eq!(
+            reveal(vec![PathBuf::from("c")]).wanted(&[0]),
+            vec![PathBuf::from("a")]
+        );
+    }
 
     #[test]
     fn enclosing_folder_goes_from_a_volume_root_to_the_computer() {
