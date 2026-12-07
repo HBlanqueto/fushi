@@ -577,12 +577,8 @@ fn quick_actions(items: &[Item], on_action: Callback<String, ()>, rotates_right:
                 .spacing(SPACE_2)
                 .maybe_child(rotates.then(|| {
                     let (symbol, title, id) = match rotates_right {
-                        true => (Symbol::ArrowClockwise, tr!("rotate-right"), ROTATE_RIGHT),
-                        false => (
-                            Symbol::ArrowCounterclockwise,
-                            tr!("rotate-left"),
-                            ROTATE_LEFT,
-                        ),
+                        true => (Symbol::RotateRight, tr!("rotate-right"), ROTATE_RIGHT),
+                        false => (Symbol::RotateLeft, tr!("rotate-left"), ROTATE_LEFT),
                     };
                     quick_action(symbol, title.to_string(), move || {
                         rotation.call(id.to_string())
