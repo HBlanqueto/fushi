@@ -586,13 +586,6 @@ move-items-here = { $count ->
    *[other] Transferir { $count } elementos aquí
 }
 # Finder's shorter kinds for a narrow Kind cell (LocalizableMerged.strings KIND_FORMATTER_<n>_<i>).
-kind-plain-text = Texto sin formato
-kind-text = Texto
-kind-rtf = RTF
-kind-pdf = PDF
-kind-zip = ZIP
-kind-jpeg = JPEG
-kind-png = PNG
 # Finder's groups for Group By Kind (LocalizableMerged.strings GROUP_*).
 group-folders = Carpetas
 group-applications = Aplicaciones

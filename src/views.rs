@@ -82,7 +82,6 @@ pub const LIST_COLUMN_WIDTHS: [(usize, f32); 9] = [
     (TAGS, 100.0),
 ];
 // Finder's Kind cell at its default width: 115 pt less 6 pt of inset on each side.
-const KIND_TEXT_WIDTH: f32 = 103.0;
 // Finder's column view, measured: 245 pt columns and rows 22 pt apart; the preview column's content is 203 pt
 // wide, its picture box 269 pt tall.
 const BROWSER_COLUMN_WIDTH: f32 = 245.0;
@@ -621,40 +620,6 @@ fn quick_action(symbol: Symbol, title: String, press: impl Fn() + 'static) -> El
                 .line_limit(2),
         )
         .into_element()
-}
-
-/// The longest of `kinds` that fits `width`, else the shortest cut in the middle, as Finder shortens a Kind cell.
-fn fitting_kind(kinds: Vec<String>, width: f32, measure: impl Fn(&str) -> f32) -> String {
-    let shortest = kinds.last().cloned().unwrap_or_default();
-    kinds
-        .into_iter()
-        .find(|kind| measure(kind) <= width)
-        .unwrap_or_else(|| bk::menu::truncate_middle(&shortest, width, &measure))
-}
-
-// Finder's Kind at its default width: the system's kind, or one of Finder's shorter forms
-// (`LocalizableMerged.strings` KIND_FORMATTER_<n>_<i>, docs/finder-behavior/list-view.md).
-fn finder_kind(item: &Item, width: f32) -> String {
-    let long = platform::kind(&item.path, item.is_dir);
-    let extension = item
-        .path
-        .extension()
-        .map(|extension| extension.to_string_lossy().to_lowercase());
-    let shorter: Vec<String> = match extension.as_deref().filter(|_| !item.is_dir) {
-        Some("txt" | "text") => vec![tr!("kind-plain-text").into(), tr!("kind-text").into()],
-        Some("rtf") => vec![tr!("kind-rtf").into()],
-        Some("pdf") => vec![tr!("kind-pdf").into()],
-        Some("zip") => vec![tr!("kind-zip").into()],
-        Some("jpg" | "jpeg") => vec![tr!("kind-jpeg").into()],
-        Some("png") => vec![tr!("kind-png").into()],
-        _ => Vec::new(),
-    };
-    let size = TableStyle::tengen().font.size as f32;
-    fitting_kind(
-        std::iter::once(long).chain(shorter).collect(),
-        width,
-        |kind| bk::menu::measure_text(kind, size),
-    )
 }
 
 /// Finder's groups for Group By Kind, in Finder's order: folders, applications, documents, images, movies, music, then
@@ -1628,7 +1593,7 @@ fn list_view(
                     item.modified.map(date).unwrap_or_default(),
                     dated(DATE_CREATED),
                     size.clone(),
-                    finder_kind(item, KIND_TEXT_WIDTH),
+                    platform::kind(&item.path, item.is_dir),
                     text(TAGS),
                     text(VERSION),
                     text(COMMENTS),
@@ -2078,14 +2043,8 @@ impl Component for Preview {
             None => format::byte_count(items.iter().map(|item| item.size).sum()),
         };
         let kind = match &items[..] {
-            // Finder's preview shows the kind that fits beside the size: «Texto sin formato - 5 bytes».
-            [item] => {
-                let kind_size = tr!("kind-and-size", kind = "", size = size.clone());
-                finder_kind(
-                    item,
-                    width - bk::menu::measure_text(&kind_size, SUBHEADLINE.size as f32),
-                )
-            }
+            // One kind per file, as the list and Get Info show it (L41).
+            [item] => platform::kind(&item.path, item.is_dir),
             _ => {
                 let folders = items.iter().filter(|item| item.is_dir).count();
                 let documents = items.len() - folders;
@@ -3061,22 +3020,6 @@ mod tests {
         assert_eq!(kind_group(&item("script.sh", false, 1, 1)), 7);
         assert_eq!(kind_group(&item("archivo.zip", false, 1, 1)), 8);
         assert_eq!(kind_group(&item("grande.bin", false, 1, 1)), 8);
-    }
-
-    #[test]
-    fn fitting_kind_takes_the_longest_form_that_fits() {
-        let kinds = || {
-            vec![
-                "Plain Text Document".to_owned(),
-                "Plain Text".to_owned(),
-                "Text".to_owned(),
-            ]
-        };
-        let width = |kind: &str| kind.chars().count() as f32;
-        assert_eq!(fitting_kind(kinds(), 30.0, width), "Plain Text Document");
-        assert_eq!(fitting_kind(kinds(), 12.0, width), "Plain Text");
-        assert_eq!(fitting_kind(kinds(), 4.0, width), "Text");
-        assert_eq!(fitting_kind(kinds(), 3.0, width), "T…t");
     }
 
     #[test]
