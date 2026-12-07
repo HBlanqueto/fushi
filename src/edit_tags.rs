@@ -10,14 +10,13 @@ use crate::settings::tag_dot;
 use crate::tags::{self, TagColor};
 use crate::{icons, platform};
 
-// Finder's card, measured on its capture (toolbar-buttons.md §5): 252 × 238; the title 4 in, the field 242 × 27 at 24,
-// the list of 19-point rows at 63, each row's 18-point icon box 14 in with a 10-point dot, its name at 32.
-const SIZE: (f32, f32) = (252.0, 238.0);
-const FIELD_WIDTH: f32 = 242.0;
-const LIST_TOP: f32 = 12.0;
-const LIST_HEIGHT: f32 = 162.0;
+// Finder's card on macOS 27 (fushi-lab scratch/malaysia/pairs/NOTES.md, the popover pair): 226 × 225; the field 218 × 27,
+// 4 in and 24 down; 19-point rows whose 10-point dot is 21 under the field and 19 in; 11 under the last row.
+const SIZE: (f32, f32) = (226.0, 225.0);
+const FIELD_WIDTH: f32 = 218.0;
+const LIST_TOP: f32 = 16.0;
 const ROW_HEIGHT: f32 = 19.0;
-const ROW_INSET: f32 = 14.0;
+const ROW_INSET: f32 = 16.0;
 const ICON_BOX: f32 = 18.0;
 const DOT: f32 = 10.0;
 const SHOW_ALL_ICON: f32 = 13.0;
@@ -152,7 +151,7 @@ impl Component for EditTags {
 
         rect()
             .expanded()
-            .padding(Gaps::new(4.0, 0.0, 0.0, 0.0))
+            .padding(Gaps::new(5.0, 0.0, 0.0, 0.0))
             .direction(Direction::Vertical)
             .cross_align(Alignment::Center)
             .child(Text::new(title).line_limit(1))
@@ -165,7 +164,7 @@ impl Component for EditTags {
                 rect()
                     .margin(Gaps::new(LIST_TOP, 0.0, 0.0, 0.0))
                     .width(Size::fill())
-                    .height(Size::px(LIST_HEIGHT))
+                    .height(Size::fill())
                     .child(
                         ScrollView::new().expanded().child(
                             rect()
