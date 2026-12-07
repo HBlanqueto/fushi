@@ -122,7 +122,7 @@ Fushi's values are read from its code: `src/main.rs` (window), `src/window.rs` (
 | Toolbar | shown | shown | medium |
 | Toolbar items | Back/Forward, View, Group, Share, Edit Tags, Action, Search | Back/Forward, View, Group, Share, Edit Tags, Action, Search; Path and the palette items off | low |
 | Tab bar | hidden with one tab | hidden with one tab | medium |
-| Path bar | off | **on** (`show_path_bar` true) | low |
+| Path bar | off | off (`show_path_bar` false; a saved choice wins) | low |
 | Status bar | off | off | low |
 | Preview pane | not known | off, 250 pt wide | unknown |
 | Open folders in tabs | not known | on | unknown |
@@ -135,7 +135,7 @@ Fushi's values are read from its code: `src/main.rs` (window), `src/window.rs` (
 | Search scope | This Mac | This Mac on macOS, This Computer on Linux (`THIS_COMPUTER`) | low |
 | Desktop items | hard disks off, external on, CDs on, servers off | drawn disabled until Fushi has a desktop | low |
 
-The one difference with a source behind Finder's side is the path bar, and that source is a community page tested up to Sonoma.
+The path bar was the one difference with a source behind Finder's side, a community page tested up to Sonoma; Fushi's first run hides it too now.
 
 ## What could not be known, and the check that settles it
 

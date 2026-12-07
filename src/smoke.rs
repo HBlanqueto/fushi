@@ -6,8 +6,11 @@ use bk::prelude::*;
 use bk::testing::TestWindow;
 use torin::prelude::Size2D;
 
+use crate::localize::tr;
 use crate::location::Location;
-use crate::menus::{AS_COLUMNS, AS_GALLERY, AS_ICONS, AS_LIST, BACK, ENCLOSING_FOLDER, FORWARD};
+use crate::menus::{
+    AS_COLUMNS, AS_GALLERY, AS_ICONS, AS_LIST, BACK, ENCLOSING_FOLDER, FORWARD, TOGGLE_PATH_BAR,
+};
 use crate::window::{FinderWindow, Open};
 
 #[test]
@@ -30,5 +33,37 @@ fn each_view_goes_up_back_and_forward_without_a_crash() {
             window.perform(step.id);
         }
     }
+    let _ = fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_first_run_hides_the_path_bar_until_the_view_menu_shows_it() {
+    let folder = std::env::temp_dir().join(format!("fushi-path-bar-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    let open = Open {
+        folder: Location::Local(folder.clone()),
+        select: Vec::new(),
+        smart_folder: false,
+    };
+    let app = Application::new(crate::ID)
+        .window("Fushi", move || FinderWindow(Some(open.clone())))
+        .options(|window| window.window_style(WindowStyle::HiddenTitleBar));
+    // Before the app runs, its settings live in memory only: this window is a first run.
+    let mut window = TestWindow::new(app, Size2D::new(920.0, 436.0));
+    let path = tr!("path").to_string();
+    let path_bar = |window: &TestWindow| {
+        window
+            .runner
+            .find(|_, element| {
+                let node = &element.accessibility().builder;
+                (node.role() == AccessibilityRole::Navigation
+                    && node.label() == Some(path.as_str()))
+                .then_some(())
+            })
+            .is_some()
+    };
+    assert!(!path_bar(&window));
+    window.perform(TOGGLE_PATH_BAR.id);
+    assert!(path_bar(&window));
     let _ = fs::remove_dir_all(folder);
 }

@@ -191,7 +191,8 @@ impl Component for FinderWindow {
         };
         // Finder keeps the pane's width app-wide, as `PreviewPaneWidth` in its defaults.
         let preview_width = use_app_storage("preview_pane_width", views::PREVIEW_PANE_WIDTH);
-        let path_bar_shown = use_app_storage("show_path_bar", true);
+        // Finder's path bar is off for a new user (docs/finder-behavior/first-launch.md); a saved choice wins.
+        let path_bar_shown = use_app_storage("show_path_bar", false);
         // Finder shows a hidden path bar while ⌥ is held (Apple's «Path bar»).
         let option_held = use_state(|| false);
         let status_bar_shown = use_app_storage("show_status_bar", false);

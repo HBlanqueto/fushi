@@ -119,7 +119,7 @@ pub const TOGGLE_PREVIEW: Action =
 pub const TOGGLE_TOOLBAR: Action =
     Action::new("toggle-toolbar", || tr!("hide-toolbar")).shortcut(keys(OPTION_COMMAND, 't'));
 pub const TOGGLE_PATH_BAR: Action =
-    Action::new("toggle-path-bar", || tr!("hide-path-bar")).shortcut(keys(OPTION_COMMAND, 'p'));
+    Action::new("toggle-path-bar", || tr!("show-path-bar")).shortcut(keys(OPTION_COMMAND, 'p'));
 pub const TOGGLE_STATUS_BAR: Action =
     Action::new("toggle-status-bar", || tr!("show-status-bar")).shortcut(keys(COMMAND, '/'));
 // Split View, a Linux extra off by default (docs/split-view.md); its keys are the mockup's Control ones, the kit's Super.
