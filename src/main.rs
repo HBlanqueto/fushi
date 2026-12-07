@@ -194,5 +194,26 @@ fn main() -> Result<(), RunError> {
         .commands(menus::commands())
         // Fushi runs in the background as Finder does; SIGTERM, from its unit or the session's end, stops it.
         .should_terminate_after_last_window_closed(false)
+        // With no window, Finder's menu bar keeps About, New Finder Window, Settings and the Go menu's places on.
+        .windowless_menu_items(
+            [
+                bk::app::ABOUT.id,
+                bk::app::NEW_WINDOW.id,
+                bk::app::SETTINGS.id,
+                menus::RECENTS.id,
+                menus::DOCUMENTS.id,
+                menus::DESKTOP.id,
+                menus::DOWNLOADS.id,
+                menus::HOME.id,
+                menus::COMPUTER.id,
+                menus::NETWORK.id,
+                menus::APPLICATIONS.id,
+                menus::UTILITIES.id,
+                menus::GO_TO_FOLDER.id,
+                menus::CONNECT_TO_SERVER.id,
+            ]
+            .into_iter()
+            .filter(|id| *id != menus::NETWORK.id || platform::BROWSES_NETWORK),
+        )
         .run()
 }
