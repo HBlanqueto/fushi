@@ -295,6 +295,19 @@ pub fn open(path: &Path) {
     }
 }
 
+pub fn has_terminal() -> bool {
+    true
+}
+
+pub fn open_in_terminal(folder: &Path) -> io::Result<()> {
+    let mut child = Command::new("open")
+        .args(["-a", "Terminal"])
+        .arg(folder)
+        .spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 /// The Mac's name as Sharing settings set it, which Finder's computer row shows.
 pub fn computer_name() -> String {
     Command::new("scutil")

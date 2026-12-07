@@ -755,10 +755,18 @@ burning.
 - Dolphin reads service menus: `Type=Service` desktop files with `MimeType`
   and `Actions` in `~/.local/share/kio/servicemenus`. A local one must be
   executable ([D-servicemenus]).
-- Fushi omits Services in v1. If needed, KDE's service menus are the cheapest
-  path: they are desktop entries, which Fushi already parses (section 5).
-- **Open in Terminal** waits for the Terminal Intent spec to leave draft
-  ([terminal-intent]).
+- Fushi's Services submenu has one item, for a single picture: Set Desktop
+  Picture, which calls BK's `portal::set_desktop_image`, the Wallpaper portal's
+  `SetWallpaperFile` with `set-on` `background` and no preview ([P-wallpaper]).
+  KDE's service menus show under Quick Actions (section 5).
+- **Open in Terminal**, in a path bar folder's menu, runs the terminal
+  xdg-terminal-exec picks ([xdg-terminal-exec], a proposal; the Terminal
+  Intent spec is a draft D-Bus interface, [terminal-intent]). The first
+  installed entry named in `<desktop>-xdg-terminals.list` or
+  `xdg-terminals.list` (config dirs, then each data dir's `xdg-terminal-exec/`)
+  wins; else the first installed `TerminalEmulator` with `X-TerminalArgExec`.
+  It opens at the folder through `X-TerminalArgDir`, or starts there without
+  it (`src/platform/linux.rs` `open_in_terminal`).
 
 ## 14. Packaging
 
@@ -900,6 +908,8 @@ BK's "Who provides what" table ([BK-platform]).
 [mimeapps-default]: https://specifications.freedesktop.org/mime-apps/latest/default.html
 [menu-categories]: https://specifications.freedesktop.org/menu/latest/additional-category-registry.html
 [onlyshowin]: https://specifications.freedesktop.org/menu/latest/onlyshowin-registry.html
+[xdg-terminal-exec]: https://github.com/Vladimir-csp/xdg-terminal-exec
+[P-wallpaper]: https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Wallpaper.html
 [terminal-intent]: https://specifications.freedesktop.org/terminal-intent/latest/
 [intent-apps]: https://specifications.freedesktop.org/intent-apps/latest/
 [bookmark-spec]: https://wiki.freedesktop.org/Specifications/desktop-bookmark-spec/

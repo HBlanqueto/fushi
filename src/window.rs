@@ -1476,6 +1476,11 @@ impl Component for FinderWindow {
                 _ if id == views::ROTATE_LEFT || id == views::ROTATE_RIGHT => {
                     files.rotate(id == views::ROTATE_RIGHT)
                 }
+                _ if id == views::SET_DESKTOP_PICTURE => {
+                    if let [picture] = files.selected().as_slice() {
+                        bk::prelude::spawn_global(bk::portal::set_desktop_image(picture.clone()));
+                    }
+                }
                 _ if id.starts_with(views::QUICK_ACTION) => {
                     let action = &id[views::QUICK_ACTION.len()..];
                     if let Err(error) = platform::run_quick_action(&files.selected(), action) {
@@ -2238,6 +2243,11 @@ impl Component for FinderWindow {
                         }
                     }
                     Some(path) if id == GET_INFO.id => open_window.open_value(Info(path)),
+                    Some(path) if id == OPEN_IN_TERMINAL.id => {
+                        if let Err(error) = platform::open_in_terminal(&path) {
+                            files.notice(tr!("operation-failed"), error.to_string());
+                        }
+                    }
                     Some(path) if id == COPY_PATHNAME.id => {
                         Pasteboard::general().copy(&path.to_string_lossy().into_owned());
                         let mut revision = files.revision;

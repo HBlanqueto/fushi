@@ -1263,6 +1263,7 @@ pub struct MenuPlace {
 // Finder's item menu for `chosen`, with Open With when apps are known.
 /// The id prefix of a Quick Action's menu row; the rest is the action's `platform::QuickAction::id`.
 pub const QUICK_ACTION: &str = "quick-action:";
+pub const SET_DESKTOP_PICTURE: &str = "set-desktop-picture";
 pub const ROTATE_LEFT: &str = "rotate-left";
 pub const ROTATE_RIGHT: &str = "rotate-right";
 
@@ -1293,6 +1294,18 @@ fn quick_action_items(chosen: &[&Item], customize: MenuItem) -> Vec<MenuItem> {
         .chain(separated)
         .chain([customize.with_enabled(false)])
         .collect()
+}
+
+/// The one picture Services ▸ Set Desktop Picture would set, as Finder offers it for a single image.
+// shortcut: a picture is known by its extension; ask the MIME type if a desktop takes formats beyond these.
+fn desktop_picture(paths: &[&Path]) -> Option<PathBuf> {
+    let [path] = paths else { return None };
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    [
+        "jpg", "jpeg", "png", "heic", "webp", "avif", "tif", "tiff", "bmp", "gif",
+    ]
+    .contains(&extension.as_str())
+    .then(|| path.to_path_buf())
 }
 
 fn item_menu(chosen: &[&Item], place: MenuPlace, open_with: Vec<MenuItem>) -> Vec<MenuItem> {
@@ -1397,6 +1410,16 @@ fn item_menu(chosen: &[&Item], place: MenuPlace, open_with: Vec<MenuItem>) -> Ve
             .with_icon(MenuIcon::System(Symbol::Gear))
             .with_enabled(write),
     ]);
+    let paths: Vec<&Path> = chosen.iter().map(|item| item.path.as_path()).collect();
+    if desktop_picture(&paths).is_some() {
+        menu.push(MenuItem::submenu(
+            tr!("services"),
+            vec![MenuItem::action(
+                SET_DESKTOP_PICTURE,
+                tr!("set-desktop-picture"),
+            )],
+        ));
+    }
     bare(menu)
 }
 
@@ -2674,6 +2697,15 @@ fn gallery_view(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn set_desktop_picture_takes_one_picture_only() {
+        let (photo, note) = (Path::new("/p/Foto.JPG"), Path::new("/p/nota.txt"));
+        assert_eq!(desktop_picture(&[photo]), Some(photo.to_path_buf()));
+        assert_eq!(desktop_picture(&[note]), None);
+        assert_eq!(desktop_picture(&[photo, photo]), None);
+        assert_eq!(desktop_picture(&[Path::new("/p/sin-extension")]), None);
+    }
+
     use super::*;
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime};

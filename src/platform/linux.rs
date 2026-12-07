@@ -1012,6 +1012,79 @@ fn launch_focused(entry: DesktopEntry, path: &Path, mime: String) {
     });
 }
 
+/// The terminal xdg-terminal-exec picks: the first installed one its `xdg-terminals.list` files name
+/// (`<desktop>-xdg-terminals.list` before the plain one, in the config dirs, then in each data dir's
+/// `xdg-terminal-exec/`), else the first installed terminal.
+fn terminal(levels: &[mimeapps::Level]) -> Option<DesktopEntry> {
+    let entry = |id: &str| {
+        levels
+            .iter()
+            .flat_map(|level| &level.entries)
+            .find(|entry| entry.id == id)
+            .filter(|entry| !entry.hidden && entry.is_terminal() && usable(entry))
+            .cloned()
+    };
+    let names = mimeapps::list_names(&env::var("XDG_CURRENT_DESKTOP").unwrap_or_default())
+        .into_iter()
+        .map(|name| name.replace("mimeapps.list", "xdg-terminals.list"))
+        .collect::<Vec<_>>();
+    let dirs = std::iter::once(config_home(&home()))
+        .chain(config_dirs())
+        .chain(
+            data_dirs()
+                .into_iter()
+                .map(|dir| dir.join("xdg-terminal-exec")),
+        );
+    dirs.flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .filter_map(|file| read_text(&file))
+        .flat_map(|text| desktop_entry::terminal_list(&text))
+        .find_map(|id| entry(&id))
+        .or_else(|| {
+            let mut ids: Vec<&str> = levels
+                .iter()
+                .flat_map(|level| &level.entries)
+                .filter(|entry| entry.is_terminal())
+                .map(|entry| entry.id.as_str())
+                .collect();
+            ids.sort_unstable();
+            ids.into_iter().find_map(entry)
+        })
+}
+
+/// Whether Open in Terminal has a terminal to open.
+pub fn has_terminal() -> bool {
+    terminal(&levels()).is_some()
+}
+
+/// Finder's Open in Terminal: the terminal xdg-terminal-exec picks, opened at `folder` with the focus token.
+pub fn open_in_terminal(folder: &Path) -> io::Result<()> {
+    let entry = terminal(&levels()).ok_or(io::ErrorKind::NotFound)?;
+    let argv = entry
+        .terminal_command(folder)
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let folder = folder.to_path_buf();
+    let token =
+        bk::portal::activation_token(entry.id.strip_suffix(".desktop").unwrap_or(&entry.id));
+    bk::prelude::spawn_global(async move {
+        let token = token.await;
+        let (program, args) = argv
+            .split_first()
+            .expect("terminal_command returns a program");
+        let mut command = Command::new(program);
+        command.args(args).current_dir(&folder);
+        for variable in ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"] {
+            match &token {
+                Some(token) => command.env(variable, token),
+                None => command.env_remove(variable),
+            };
+        }
+        if let Ok(mut child) = command.spawn() {
+            std::thread::spawn(move || child.wait());
+        }
+    });
+    Ok(())
+}
+
 /// Opens `path` with the default app of its type (mimeapps.list, then the associated apps).
 pub fn open(path: &Path) {
     let mime = mime_type(path);

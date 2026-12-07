@@ -666,6 +666,9 @@ paste-items-exactly = { $count ->
 open-in-new-window = Open in New Window
 remove-from-sidebar = Remove from Sidebar
 show-in-enclosing-folder = Show in Enclosing Folder
+open-in-terminal = Open in Terminal
+services = Services
+set-desktop-picture = Set Desktop Picture
 compress-items = { $count ->
     [0] Compress
     [one] Compress “{ $name }”

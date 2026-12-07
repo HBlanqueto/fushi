@@ -57,6 +57,7 @@ pub use sys::{
 };
 pub use sys::{SAVED_SEARCH_EXTENSION, read_saved_search, save_search, saved_searches_dir};
 pub use sys::{date_added, metadata_date, metadata_text, version};
+pub use sys::{has_terminal, open_in_terminal};
 pub use sys::{quick_actions, run_quick_action};
 
 /// One row of the item menu's Quick Actions: `id` runs it through `run_quick_action`.

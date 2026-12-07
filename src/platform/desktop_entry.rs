@@ -20,6 +20,11 @@ pub struct DesktopEntry {
     pub mime_types: Vec<String>,
     pub terminal: bool,
     pub dbus_activatable: bool,
+    pub categories: Vec<String>,
+    /// xdg-terminal-exec's `X-TerminalArgExec`, present (even empty) on a terminal that runs commands.
+    pub terminal_arg_exec: Option<String>,
+    /// xdg-terminal-exec's `X-TerminalArgDir`: the argument that sets the terminal's working directory.
+    pub terminal_arg_dir: Option<String>,
     /// `Hidden=true`: the entry is deleted, and still hides entries of the same ID in lower dirs.
     pub hidden: bool,
 }
@@ -71,10 +76,38 @@ impl DesktopEntry {
                 .unwrap_or_default(),
             terminal: group.flag("Terminal"),
             dbus_activatable,
+            categories: group
+                .get("Categories")
+                .map(|value| xdg::list(value, ';'))
+                .unwrap_or_default(),
+            terminal_arg_exec: group.get("X-TerminalArgExec").map(xdg::unescape),
+            terminal_arg_dir: text("X-TerminalArgDir"),
             hidden: group.flag("Hidden"),
             id,
             path,
         })
+    }
+
+    /// A terminal as xdg-terminal-exec picks one: `TerminalEmulator` with an `X-TerminalArgExec` key.
+    pub fn is_terminal(&self) -> bool {
+        self.terminal_arg_exec.is_some() && self.categories.iter().any(|c| c == "TerminalEmulator")
+    }
+
+    /// The terminal's argv opened at `dir`, with `X-TerminalArgDir` (`--working-directory=` joins the path, any
+    /// other value takes it as the next argument); without that key the argv is returned alone and the caller
+    /// starts it in `dir`, as xdg-terminal-exec does.
+    pub fn terminal_command(&self, dir: &Path) -> Option<Vec<OsString>> {
+        let mut argv = self.command_lines(&[]).into_iter().next()?;
+        match self.terminal_arg_dir.as_deref() {
+            Some(arg) if arg.ends_with('=') => {
+                let mut joined = OsString::from(arg);
+                joined.push(dir);
+                argv.push(joined);
+            }
+            Some(arg) => argv.extend([OsString::from(arg), dir.as_os_str().to_owned()]),
+            None => {}
+        }
+        Some(argv)
     }
 
     /// The argv of each process that opens `files`: one process for `%F`/`%U`, one per file for `%f`/`%u`,
@@ -216,6 +249,20 @@ pub fn id(applications: &Path, file: &Path) -> Option<String> {
     Some(parts.join("-"))
 }
 
+/// The desktop file IDs of an `xdg-terminals.list`, in order: `#` lines skipped, `-id` (kept out of the fallback)
+/// skipped, `+id` taken as `id`, and an `id:action` taken as its entry.
+// shortcut: an entry's action is dropped and the terminal's main Exec runs; honor `:action` if a list names one.
+pub fn terminal_list(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with('-'))
+        .map(|line| {
+            let id = line.strip_prefix('+').unwrap_or(line);
+            id.split_once(':').map_or(id, |(id, _)| id).to_owned()
+        })
+        .collect()
+}
+
 /// A KDE service menu (`Type=Service` with `MimeType` and `Actions`, which Dolphin reads from `kio/servicemenus`):
 /// its MIME patterns and one launchable entry per `[Desktop Action x]`, its id `file#x`.
 pub fn service_menu(
@@ -294,6 +341,38 @@ mod tests {
         assert!(!mime_matches(&["all/allfiles".into()], "inode/directory"));
         let app = "[Desktop Entry]\nType=Application\nMimeType=image/*;\nActions=a\n";
         assert_eq!(service_menu("app.desktop", PathBuf::new(), app, &[]), None);
+    }
+
+    #[test]
+    fn terminal_list_reads_ids_and_skips_comments_and_excluded_entries() {
+        let list = "# mine\n+foot.desktop\n-xterm.desktop\n\nkitty.desktop:new-window\n";
+        assert_eq!(terminal_list(list), ["foot.desktop", "kitty.desktop"]);
+    }
+
+    #[test]
+    fn a_terminal_opens_at_a_folder_by_its_dir_argument_or_by_its_working_directory() {
+        let terminal = |extra: &str| {
+            let file = format!(
+                "[Desktop Entry]\nType=Application\nName=Term\nExec=term --new %U\nCategories=System;TerminalEmulator;\n{extra}"
+            );
+            DesktopEntry::parse("term.desktop".into(), "term".into(), &file, &[]).unwrap()
+        };
+        let dir = Path::new("/home/me/a b");
+        assert!(!terminal("").is_terminal());
+        let joined = terminal("X-TerminalArgExec=-e\nX-TerminalArgDir=--working-directory=\n");
+        assert!(joined.is_terminal());
+        assert_eq!(
+            joined.terminal_command(dir).unwrap(),
+            ["term", "--new", "--working-directory=/home/me/a b"]
+        );
+        let separate = terminal("X-TerminalArgExec=\nX-TerminalArgDir=--dir\n");
+        assert!(separate.is_terminal());
+        assert_eq!(
+            separate.terminal_command(dir).unwrap(),
+            ["term", "--new", "--dir", "/home/me/a b"]
+        );
+        let plain = terminal("X-TerminalArgExec=-e\n");
+        assert_eq!(plain.terminal_command(dir).unwrap(), ["term", "--new"]);
     }
 
     fn entry(exec: &str) -> DesktopEntry {

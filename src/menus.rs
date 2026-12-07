@@ -310,9 +310,11 @@ pub const SHOW_IN_ENCLOSING_FOLDER: Action = Action::new("show-in-enclosing-fold
     tr!("show-in-enclosing-folder")
 });
 
+/// Finder's Open in Terminal, in a path bar folder's menu (docs/finder-behavior/context-menus.md, N67).
+pub const OPEN_IN_TERMINAL: Action = Action::new("open-in-terminal", || tr!("open-in-terminal"));
+
 /// Finder's menu of a path bar item (docs/finder-behavior/context-menus.md, "Path bar item"); a place off disk,
-/// as Recents, keeps only Open in New Tab. Open in Terminal waits for the Terminal Intent spec to leave draft;
-/// Continuity Camera and Services are Apple's.
+/// as Recents, keeps only Open in New Tab. Continuity Camera and Services are Apple's.
 pub fn path_item_menu(location: &Location) -> Vec<MenuItem> {
     let path = location.as_local();
     let name = path.map(platform::display_name).unwrap_or_default();
@@ -323,6 +325,8 @@ pub fn path_item_menu(location: &Location) -> Vec<MenuItem> {
         MenuItem::Separator,
         GET_INFO.item(path.is_some()),
         labeled(COPY_PATHNAME.item(path.is_some()), pathname),
+        MenuItem::Separator,
+        OPEN_IN_TERMINAL.item(path.is_some_and(Path::is_dir) && platform::has_terminal()),
     ])
 }
 
