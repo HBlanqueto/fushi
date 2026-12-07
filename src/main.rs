@@ -192,5 +192,7 @@ fn main() -> Result<(), RunError> {
             }),
         )
         .commands(menus::commands())
+        // Fushi runs in the background as Finder does; SIGTERM, from its unit or the session's end, stops it.
+        .should_terminate_after_last_window_closed(false)
         .run()
 }

@@ -808,7 +808,8 @@ Fushi ships these files:
    path; Malaysia installs Fushi's instead of Nautilus's.
 4. `/usr/lib/systemd/user/fushi.service`: `Type=dbus`,
    `BusName=org.malaysia.Fushi`, `ExecStart=/usr/bin/fushi --gapplication-service`,
-   `PartOf=graphical-session.target`, as Nautilus's unit does ([N-unit]). This
+   `PartOf=graphical-session.target`, as Nautilus's unit does ([N-unit]), plus
+   `Restart=on-failure` and `WantedBy=graphical-session.target`. This
    matches Malaysia's "systemd user units started by D-Bus name" ([M-readme]).
 5. `/usr/share/metainfo/org.malaysia.Fushi.metainfo.xml`: `component
    type="desktop-application"` with `id`, `name`, `summary`, `description`,
@@ -841,12 +842,19 @@ single instance) covers both start-up needs.
 - **Second run.** `src/main.rs` calls `launch`; a second `fushi ~/Downloads`
   sends `Open` with the folder, and the window shows it through `on_open_url`,
   as a FileManager1 `ShowFolders` does.
-- **Start without a window.** With `--gapplication-service`, `run` opens no
-  window until a request asks, and quits 10 s after the last window closes.
-- **Not on yet.** `DBusActivatable=true`, `org.malaysia.Fushi.service` and the
-  flag in `org.freedesktop.FileManager1.service` wait for a check in a Linux
-  session. With `DBusActivatable=true` launchers skip `Exec`
-  ([de-dbus]), so a broken D-Bus start would leave Fushi unable to start.
+- **In the background, as Finder.** `src/main.rs` sets BK's
+  `should_terminate_after_last_window_closed(false)`: closing the last window
+  leaves the process running, with no idle expiry, and each `Activate` or
+  `Open` (a second `fushi`, `gapplication launch org.malaysia.Fushi`, a
+  `DBusActivatable` launch) opens a window again. Fushi has no Quit, as Finder.
+- **Start without a window.** With `--gapplication-service`, as the unit and
+  both D-Bus service files start it, `run` opens no window until a request
+  asks. The unit (`data/fushi.service`) is `WantedBy=graphical-session.target`,
+  so an enabled unit starts Fushi with the session.
+- **End.** Stopping the unit or ending the session (`PartOf=`) sends SIGTERM,
+  whose default action ends the process; systemd counts that a clean stop.
+  Settings and folder views are written when they change, so nothing waits to
+  be saved; a copy in progress stops where it is.
 
 **Later.** Nautilus also serves `org.freedesktop.impl.portal.FileChooser` at
 `/org/freedesktop/portal/desktop` on its own name ([N-portal]). Malaysia's own

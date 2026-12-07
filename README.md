@@ -93,7 +93,7 @@ outside any shell: install them from a build of way 2.
    0.104.0 release has prebuilt Skia for two Linux feature sets, and neither
    is BK's (`ganesh`, `vulkan`, `svg`, `textlayout`, JPEG and WebP).
 
-### Install the desktop entry, icon, metainfo and FileManager1 service
+### Install the desktop entry, icon, metainfo, D-Bus services and user unit
 
 After way 2, from the repository root. The paths in the desktop entry and the
 service file point at the installed binary:
@@ -102,7 +102,12 @@ service file point at the installed binary:
 install -Dm755 target/release/fushi ~/.local/bin/fushi
 mkdir -p ~/.local/share/applications ~/.local/share/dbus-1/services
 sed "s|^Exec=fushi|Exec=$HOME/.local/bin/fushi|" data/org.malaysia.Fushi.desktop > ~/.local/share/applications/org.malaysia.Fushi.desktop
-sed "s|^Exec=/usr/bin/fushi|Exec=$HOME/.local/bin/fushi|" data/org.freedesktop.FileManager1.service > ~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service
+for service in org.freedesktop.FileManager1 org.malaysia.Fushi; do
+  sed "s|^Exec=/usr/bin/fushi|Exec=$HOME/.local/bin/fushi|" data/$service.service > ~/.local/share/dbus-1/services/$service.service
+done
+mkdir -p ~/.config/systemd/user
+sed "s|^ExecStart=/usr/bin/fushi|ExecStart=$HOME/.local/bin/fushi|" data/fushi.service > ~/.config/systemd/user/fushi.service
+systemctl --user daemon-reload && systemctl --user enable --now fushi.service
 install -Dm644 data/icons/hicolor/scalable/apps/org.malaysia.Fushi.svg -t ~/.local/share/icons/hicolor/scalable/apps
 install -Dm644 data/icons/hicolor/symbolic/apps/org.malaysia.Fushi-symbolic.svg -t ~/.local/share/icons/hicolor/symbolic/apps
 install -Dm644 data/org.malaysia.Fushi.metainfo.xml -t ~/.local/share/metainfo

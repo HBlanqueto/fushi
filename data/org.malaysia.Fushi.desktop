@@ -1,4 +1,3 @@
-# No DBusActivatable=true: launchers would then skip Exec (Desktop Entry spec, D-Bus Activation), and the D-Bus start is unchecked in a Linux session; Exec plus BK's launch already keep one process.
 [Desktop Entry]
 Type=Application
 Version=1.5
@@ -9,6 +8,7 @@ GenericName[es]=Administrador de archivos
 Comment=Browse and open your files and folders
 Comment[es]=Explora y abre tus archivos y carpetas
 Exec=fushi %U
+DBusActivatable=true
 Icon=org.malaysia.Fushi
 Terminal=false
 StartupNotify=true

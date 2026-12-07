@@ -1,0 +1,6 @@
+# Installed as /usr/share/dbus-1/services/org.malaysia.Fushi.service: an Activate or Open on org.malaysia.Fushi
+# (the desktop entry's DBusActivatable launch, gapplication launch) starts Fushi through its user unit.
+[D-BUS Service]
+Name=org.malaysia.Fushi
+Exec=/usr/bin/fushi --gapplication-service
+SystemdService=fushi.service

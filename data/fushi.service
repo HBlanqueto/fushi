@@ -1,0 +1,15 @@
+# Installed as /usr/lib/systemd/user/fushi.service. Fushi runs in the background for the whole session, as Finder:
+# it keeps running with no windows, and stopping the unit or ending the session sends SIGTERM, which ends it.
+[Unit]
+Description=Fushi
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.malaysia.Fushi
+ExecStart=/usr/bin/fushi --gapplication-service
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target
