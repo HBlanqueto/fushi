@@ -52,19 +52,21 @@ up() {
 }
 
 # What CI runs on Linux, on copies of two trees (a Fushi and a BarrierKit export, for example). Only the copies go
-# when it ends: the target dir stays so the next run is warm.
+# when it ends: the target dir stays so the next run is warm. Each session has its own target dir (CHECK_ID): two
+# checks sharing one deleted each other's build files. A target past CHECK_MAX_MB is removed when its check ends.
 check() {
-	usage="usage: $0 check <fushi-tree> <barrierkit-tree>"
+	usage="usage: CHECK_ID=<session> $0 check <fushi-tree> <barrierkit-tree>"
 	fushi=$(cd "${1:?$usage}" && pwd)
 	bk=$(cd "${2:?$usage}" && pwd)
+	target=/cache/check-${CHECK_ID:?$usage}
 	dir=/check.$$
-	trap 'podman exec "$NAME" rm -rf "$dir"' EXIT
+	trap 'podman exec "$NAME" sh -c "rm -rf $dir; [ \$(du -sm $target | cut -f1) -le ${CHECK_MAX_MB:-8192} ] || rm -rf $target"' EXIT
 	podman exec "$NAME" mkdir -p "$dir/fushi/.cargo" "$dir/barrierkit"
 	tar -C "$fushi" --exclude ./target --exclude ./.git -cf - . | podman exec -i "$NAME" tar -xf - -C "$dir/fushi"
 	tar -C "$bk" --exclude ./target --exclude ./.git -cf - . | podman exec -i "$NAME" tar -xf - -C "$dir/barrierkit"
 	printf '[patch."https://github.com/HBlanqueto/barrierkit"]\nbk = { path = "%s/barrierkit/crates/bk" }\n' "$dir" |
 		podman exec -i "$NAME" sh -c "cat >$dir/fushi/.cargo/config.toml"
-	podman exec -w "$dir/fushi" -e CARGO_TARGET_DIR=/cache/check-target "$NAME" nix develop "$SHELL_REF" -c \
+	podman exec -w "$dir/fushi" -e CARGO_TARGET_DIR="$target" -e CARGO_INCREMENTAL=0 "$NAME" nix develop "$SHELL_REF" -c \
 		sh -c 'cargo fmt --check && cargo clippy -- -D warnings && cargo test'
 }
 
@@ -99,5 +101,5 @@ run) shift; in_box "$@" ;;
 shell) shift; in_shell "$@" ;;
 # The machine also runs malaysia-dev, so only the container stops.
 down) podman stop "$NAME" ;;
-*) echo "usage: $0 up|build|start [args]|stop|server|log|shot <file.png>|keys <wtype args>|sh|run <cmd...>|shell <cmd...>|down" >&2; exit 2 ;;
+*) echo "usage: $0 up|build|check <fushi-tree> <bk-tree>|start [args]|stop|server|log|shot <file.png>|keys <wtype args>|sh|run <cmd...>|shell <cmd...>|down" >&2; exit 2 ;;
 esac

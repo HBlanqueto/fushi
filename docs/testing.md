@@ -230,12 +230,15 @@ BarrierKit checkouts side by side. **Output:** a grim capture per row.
 5. `./scripts/linux-box.sh shot <file.png>` captures the screen with grim;
    `keys <wtype args>` types into the focused window, such as
    `keys -M ctrl -k 2 -m ctrl` for Ctrl+2.
-6. `./scripts/linux-box.sh check <fushi-tree> <barrierkit-tree>` runs what
-   Linux CI runs, `cargo fmt --check`, `cargo clippy -- -D warnings` and
-   `cargo test`, on copies of two trees, such as `git archive` exports of
+6. `CHECK_ID=<session> ./scripts/linux-box.sh check <fushi-tree> <barrierkit-tree>`
+   runs what Linux CI runs, `cargo fmt --check`, `cargo clippy -- -D warnings`
+   and `cargo test`, on copies of two trees, such as `git archive` exports of
    HEAD. It exits non-zero on the first failure. The copies are removed when
-   it ends; the target dir `/cache/check-target` stays, so a warm run takes
-   about 90 s. It leaves running sessions in the box alone.
+   it ends; the session's own target dir `/cache/check-<session>` stays, so a
+   warm run takes about 90 s, unless it passed `CHECK_MAX_MB` (default 8192),
+   in which case it is removed too. Two sessions never share a target dir.
+   It leaves running sessions in the box alone. The disk it needs is in
+   [linux-integration.md §14](linux-integration.md#14-packaging).
 7. `./scripts/linux-box.sh down` stops the container; the machine keeps
    running for its other containers.
 

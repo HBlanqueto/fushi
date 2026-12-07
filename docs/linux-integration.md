@@ -820,6 +820,13 @@ Emoji (nixpkgs `noto-fonts-color-emoji`, Debian `fonts-noto-color-emoji`,
 Fedora `google-noto-color-emoji-fonts`), and Malaysia's image ships it among
 its system fonts. BK's dev shell has it since barrierkit 7357a2e7.
 
+**Disk.** A build from source of Fushi and BarrierKit needs about 6 GB for a
+debug target with `CARGO_INCREMENTAL=0` (Skia's build included; measured
+5.6 GB in the Linux box on 2026-12-01) and about 1.5 GB for a release one
+(1.2 GB measured), plus the nix store of BK's dev shell. The box's
+`check` keeps one such target per session and removes it past 8 GB
+([testing.md](testing.md#in-the-linux-box), step 6).
+
 **Start-up.** BK's `launch` (barrierkit 5dea78f7, `docs/barrierkit/13-app.md`,
 single instance) covers both start-up needs.
 
