@@ -145,6 +145,9 @@ pub struct Preferences {
     pub copy_pathname_quoted: bool,
     pub remove_old_trash_items: bool,
     pub folders_on_top: bool,
+    /// Finder's hidden `_FXShowPosixPathInTitle` and `PathBarRootAtHome`: set only in the settings file.
+    pub show_posix_path_in_title: bool,
+    pub path_bar_root_at_home: bool,
     pub search_scope: usize,
     pub open_folders_in_tabs: bool,
     pub split_view: bool,
@@ -196,6 +199,8 @@ impl Default for Preferences {
             copy_pathname_quoted: false,
             remove_old_trash_items: false,
             folders_on_top: false,
+            show_posix_path_in_title: false,
+            path_bar_root_at_home: false,
             search_scope: THIS_COMPUTER,
             open_folders_in_tabs: true,
             split_view: false,

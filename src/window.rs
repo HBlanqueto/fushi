@@ -192,6 +192,8 @@ impl Component for FinderWindow {
         // Finder keeps the pane's width app-wide, as `PreviewPaneWidth` in its defaults.
         let preview_width = use_app_storage("preview_pane_width", views::PREVIEW_PANE_WIDTH);
         let path_bar_shown = use_app_storage("show_path_bar", true);
+        // Finder shows a hidden path bar while ⌥ is held (Apple's «Path bar»).
+        let option_held = use_state(|| false);
         let status_bar_shown = use_app_storage("show_status_bar", false);
         let toolbar_shown = use_app_storage("show_toolbar", true);
         // Finder's new windows take the sidebar width last set.
@@ -2398,6 +2400,10 @@ impl Component for FinderWindow {
             false => content,
         };
         // Finder's path and status bars float over the views, which scroll behind them.
+        let path_root = preferences
+            .read()
+            .path_bar_root_at_home
+            .then(|| home.clone());
         let live_pane = rect()
             .width(Size::fill())
             .height(Size::fill())
@@ -2407,7 +2413,7 @@ impl Component for FinderWindow {
                 // Finder's status bar meets the path bar with no gap.
                 VStack::new()
                     .spacing(0.0)
-                    .maybe_child(path_bar_shown.read().then(|| {
+                    .maybe_child((*path_bar_shown.read() || *option_held.read()).then(|| {
                         bars::path_bar(
                             &location,
                             match &selected[..] {
@@ -2418,6 +2424,7 @@ impl Component for FinderWindow {
                             history,
                             path_menu.clone(),
                             drop_on.clone(),
+                            path_root.as_deref(),
                         )
                     }))
                     .maybe_child((*status_bar_shown.read() && !status_on_top).then(status_bar)),
@@ -2488,16 +2495,19 @@ impl Component for FinderWindow {
                         VStack::new()
                             .spacing(0.0)
                             .opacity(0.6)
-                            .maybe_child(path_bar_shown.read().then(|| {
-                                bars::path_bar(
-                                    &folder,
-                                    None,
-                                    &volumes.read(),
-                                    other_history,
-                                    pane_menu,
-                                    pane_drop,
-                                )
-                            }))
+                            .maybe_child((*path_bar_shown.read() || *option_held.read()).then(
+                                || {
+                                    bars::path_bar(
+                                        &folder,
+                                        None,
+                                        &volumes.read(),
+                                        other_history,
+                                        pane_menu,
+                                        pane_drop,
+                                        path_root.as_deref(),
+                                    )
+                                },
+                            ))
                             .maybe_child(status_bar_shown.read().then(|| {
                                 bars::status_bar(
                                     *other_free_space.read(),
@@ -2586,8 +2596,19 @@ impl Component for FinderWindow {
                         }
                     })
                     // Finder's hidden ⇧⌘. shows and hides the dot files in every view; it is no menu item.
+                    // shortcut: an ⌥ released while another window has the focus leaves the path bar up until the next key.
+                    .on_global_key_up(move |event: Event<KeyboardEventData>| {
+                        if event.key == Key::Named(NamedKey::Alt) {
+                            let mut option_held = option_held;
+                            option_held.set_if_modified(false);
+                        }
+                    })
                     .on_global_key_down(move |event: Event<KeyboardEventData>| {
                         let held = event.modifiers;
+                        let mut option_held = option_held;
+                        option_held.set_if_modified(
+                            held.contains(Modifiers::ALT) || event.key == Key::Named(NamedKey::Alt),
+                        );
                         let command = held.intersects(Modifiers::META | Modifiers::CONTROL);
                         if command && held.contains(Modifiers::SHIFT) && event.code == Code::Period
                         {
@@ -2652,7 +2673,13 @@ impl Component for FinderWindow {
                                 false => platform::this_computer_labels().0.to_string(),
                             }
                         ),
-                        false => sidebar::location_name(&places, &location),
+                        false => match (
+                            preferences.read().show_posix_path_in_title,
+                            location.as_local(),
+                        ) {
+                            (true, Some(path)) => path.display().to_string(),
+                            _ => sidebar::location_name(&places, &location),
+                        },
                     },
                     history,
                     *mode.read(),

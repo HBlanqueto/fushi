@@ -22,9 +22,10 @@ pub fn path_bar(
     mut history: State<History<Location>>,
     on_menu: Callback<(String, Location), ()>,
     on_drop: Callback<(Location, Vec<PathBuf>), ()>,
+    home: Option<&Path>,
 ) -> Element {
     let mut ancestors: Vec<Location> = match current.as_local() {
-        Some(path) => from_disk(path, volumes)
+        Some(path) => from_disk(path, volumes, home)
             .into_iter()
             .map(Location::Local)
             .collect(),
@@ -118,13 +119,16 @@ pub fn path_bar(
         .into_element()
 }
 
-// The folders from the disk `path` lies on down to `path`: the root of the startup disk, or another volume's own folder.
-fn from_disk(path: &Path, volumes: &[Volume]) -> Vec<PathBuf> {
-    let disk = volumes
-        .iter()
-        .filter_map(|volume| volume.path.as_deref())
-        .filter(|root| path.starts_with(root))
-        .max_by_key(|root| root.components().count());
+// The folders from the disk `path` lies on down to `path`: the root of the startup disk, or another volume's own folder;
+// from `home` when given and `path` lies in it, as Finder's hidden `PathBarRootAtHome`.
+fn from_disk(path: &Path, volumes: &[Volume], home: Option<&Path>) -> Vec<PathBuf> {
+    let disk = home.filter(|home| path.starts_with(home)).or_else(|| {
+        volumes
+            .iter()
+            .filter_map(|volume| volume.path.as_deref())
+            .filter(|root| path.starts_with(root))
+            .max_by_key(|root| root.components().count())
+    });
     let mut folders: Vec<PathBuf> = path
         .ancestors()
         .filter(|folder| !folder.as_os_str().is_empty())
@@ -482,13 +486,22 @@ mod tests {
     #[test]
     fn the_path_starts_at_the_disk_the_folder_lies_on() {
         let volumes = [volume("/"), volume("/Volumes/Ext-SSD")];
-        let start = |path: &str| from_disk(Path::new(path), &volumes)[0].clone();
+        let start = |path: &str| from_disk(Path::new(path), &volumes, None)[0].clone();
         assert_eq!(
             start("/Volumes/Ext-SSD/Dev/src"),
             PathBuf::from("/Volumes/Ext-SSD")
         );
         assert_eq!(start("/Users/humbe"), PathBuf::from("/"));
-        assert_eq!(from_disk(Path::new("/Volumes/Ext-SSD"), &volumes).len(), 1);
-        assert_eq!(from_disk(Path::new("/a/b"), &[]).len(), 3);
+        assert_eq!(
+            from_disk(Path::new("/Volumes/Ext-SSD"), &volumes, None).len(),
+            1
+        );
+        assert_eq!(from_disk(Path::new("/a/b"), &[], None).len(), 3);
+        let home = Some(Path::new("/home/ana"));
+        assert_eq!(
+            from_disk(Path::new("/home/ana/Fotos"), &[], home),
+            vec![PathBuf::from("/home/ana"), PathBuf::from("/home/ana/Fotos")]
+        );
+        assert_eq!(from_disk(Path::new("/srv/x"), &[], home).len(), 3);
     }
 }
