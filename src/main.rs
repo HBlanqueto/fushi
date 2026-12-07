@@ -1,7 +1,7 @@
 mod bars;
 mod batch_rename;
-mod connect;
 mod clipboard;
+mod connect;
 mod customize;
 mod edit_tags;
 mod folder;

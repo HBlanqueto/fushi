@@ -98,7 +98,10 @@ impl Component for EditTags {
                 }
                 crate::window::record(crate::ops::Step {
                     action: "tags-edit",
-                    name: paths.first().map(|path| platform::display_name(path)).unwrap_or_default(),
+                    name: paths
+                        .first()
+                        .map(|path| platform::display_name(path))
+                        .unwrap_or_default(),
                     count: changes.len(),
                     changes,
                 });

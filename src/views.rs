@@ -2655,15 +2655,17 @@ fn gallery_view(
                 .direction(Direction::Horizontal)
                 .width(Size::fill())
                 .height(Size::px(strip))
-                .child(strip_drag.attach(
-                    rect().child(
-                        HStack::new()
-                            .spacing(THUMBNAIL_GAP - 2.0 * THUMBNAIL_BACKING)
-                            .padding(THUMBNAIL_BACKING)
-                            .children(thumbnails),
+                .child(
+                    strip_drag.attach(
+                        rect().child(
+                            HStack::new()
+                                .spacing(THUMBNAIL_GAP - 2.0 * THUMBNAIL_BACKING)
+                                .padding(THUMBNAIL_BACKING)
+                                .children(thumbnails),
+                        ),
+                        move || payload(selection.peek().clone()),
                     ),
-                    move || payload(selection.peek().clone()),
-                ))
+                )
         })
 }
 
