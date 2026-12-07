@@ -21,6 +21,7 @@ mod platform;
 mod preview_options;
 mod progress;
 mod quick_look;
+mod resume;
 mod rotate;
 mod search;
 mod settings;

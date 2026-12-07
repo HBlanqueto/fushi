@@ -109,7 +109,8 @@ pub fn copy_item_counted(
     copied
 }
 
-fn copy_tree(from: &Path, to: &Path, keep_going: &dyn Fn(u64) -> bool) -> io::Result<()> {
+/// `copy_item_counted` that keeps what it made of `to` when stopped, for a resumable copy.
+pub fn copy_tree(from: &Path, to: &Path, keep_going: &dyn Fn(u64) -> bool) -> io::Result<()> {
     let metadata = fs::symlink_metadata(from)?;
     if metadata.is_symlink() {
         symlink(fs::read_link(from)?, to)
@@ -688,6 +689,18 @@ mod tests {
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 7);
         remove_item_until(&dir, &|| true).unwrap();
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn copy_tree_keeps_the_partial_item_when_stopped() {
+        let dir = std::env::temp_dir().join(format!("fushi-partial-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("from")).unwrap();
+        fs::write(dir.join("from/a"), "a").unwrap();
+        let copied = copy_tree(&dir.join("from"), &dir.join("to"), &|_| false);
+        assert!(copied.is_err_and(|error| is_stopped(&error)));
+        assert!(dir.join("to").is_dir());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

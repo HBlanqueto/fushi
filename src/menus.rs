@@ -330,6 +330,9 @@ pub fn path_item_menu(location: &Location) -> Vec<MenuItem> {
 pub const SHOW_PACKAGE_CONTENTS: Action =
     Action::new("show-package-contents", || tr!("show-package-contents"));
 
+/// Finder's «Reanudar copia» (N158.1), in the item menu of a kept resumable copy.
+pub const RESUME_COPY: Action = Action::new("resume-copy", || tr!("resume-copy"));
+
 pub fn alternate(action: Action, enabled: bool) -> MenuItem {
     action.item(enabled).with_alternate(true)
 }

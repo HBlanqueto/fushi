@@ -34,10 +34,10 @@ use crate::menus::{
     COMPRESS_PASSWORD, COPY_PATHNAME, CUSTOMIZE_FOLDER, DELETE_IMMEDIATELY, DUPLICATE,
     DUPLICATE_EXACTLY, EDIT_TAGS, EMPTY_TRASH, GET_INFO, MAKE_ALIAS, MOVE_TO_TRASH, NEW_FOLDER,
     NEW_FOLDER_WITH_SELECTION, OPEN, OPEN_IN_NEW_TAB, OPEN_IN_NEW_WINDOW, OPEN_WITH, PASTE_EXACTLY,
-    QUICK_LOOK, RENAME, SHOW_INSPECTOR, SHOW_ORIGINAL, SHOW_PACKAGE_CONTENTS, SLIDESHOW,
-    SNAP_TO_GRID, SORT_BY_CREATED, SORT_BY_KIND, SORT_BY_MODIFIED, SORT_BY_NAME, SORT_BY_NONE,
-    SORT_BY_SIZE, SORT_BY_TAGS, USE_GROUPS, alternate, bare, labeled, sort_items, tag_dots,
-    view_options_item,
+    QUICK_LOOK, RENAME, RESUME_COPY, SHOW_INSPECTOR, SHOW_ORIGINAL, SHOW_PACKAGE_CONTENTS,
+    SLIDESHOW, SNAP_TO_GRID, SORT_BY_CREATED, SORT_BY_KIND, SORT_BY_MODIFIED, SORT_BY_NAME,
+    SORT_BY_NONE, SORT_BY_SIZE, SORT_BY_TAGS, USE_GROUPS, alternate, bare, labeled, sort_items,
+    tag_dots, view_options_item,
 };
 use crate::ops::Rename;
 use crate::view_options::{self, ListColumns, Options};
@@ -1316,6 +1316,9 @@ fn item_menu(chosen: &[&Item], place: MenuPlace, open_with: Vec<MenuItem>) -> Ve
             .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
     });
     let mut menu = Vec::new();
+    if only.is_some_and(|item| crate::resume::is_kept(&item.path)) {
+        menu.extend([RESUME_COPY.item(true), MenuItem::Separator]);
+    }
     if !one {
         let title = tr!("new-folder-with", count = count, name = name.as_str());
         menu.push(labeled(NEW_FOLDER_WITH_SELECTION.item(write), title));

@@ -51,7 +51,7 @@ use crate::split::{self, Focus, PaneId, Split};
 use crate::tags;
 use crate::view_options::{self, ViewOptions};
 use crate::views::ViewMode;
-use crate::{ID, bars, icons, panels, platform, sidebar, toolbar, views};
+use crate::{ID, bars, icons, panels, platform, resume, sidebar, toolbar, views};
 
 /// The scene of the windows that open on a folder (`Open`), beside the first window's.
 pub const FOLDER_WINDOW: &str = "folder";
@@ -1635,6 +1635,12 @@ impl Component for FinderWindow {
                     }
                 }
                 _ if id == COMPRESS.id => files.compress(),
+                _ if id == RESUME_COPY.id => {
+                    let copy = files.selected().first().and_then(|path| resume::take(path));
+                    if let Some(copy) = copy {
+                        files.resume_copy(copy);
+                    }
+                }
                 _ if id == GET_SUMMARY_INFO.id => {
                     let selected = files.selected();
                     if !selected.is_empty() {
@@ -3021,6 +3027,8 @@ struct Transfer {
     changes: Vec<Change>,
     all: Option<Choice>,
     name: String,
+    /// The item a stopped copy left half made, until Stop's question keeps or removes it.
+    partial: Option<PathBuf>,
 }
 
 fn step_title(undo: bool, step: &Step) -> String {
@@ -3398,18 +3406,25 @@ fn place(
     let (name, is_dir) = name_and_kind(from)?;
     let here = from.parent() == Some(transfer.folder.as_path());
     let (moving, exact) = (transfer.moving, transfer.exact);
+    let stopped_at = RefCell::new(None);
     let put = |to: &Path| match moving {
         true => ops::move_item(from, to),
-        false => ops::copy_item_counted(from, to, keep_going).and_then(|()| match exact {
-            true => ops::keep_owner(from, to),
-            false => Ok(()),
-        }),
+        false => ops::copy_tree(from, to, keep_going)
+            .inspect_err(|error| {
+                if ops::is_stopped(error) {
+                    stopped_at.replace(Some(to.to_path_buf()));
+                }
+            })
+            .and_then(|()| match exact {
+                true => ops::keep_owner(from, to),
+                false => Ok(()),
+            }),
     };
     let placed = |to: PathBuf| match moving {
         true => Change::Moved(from.to_path_buf(), to),
         false => Change::Created(to),
     };
-    match choice {
+    let placing = match choice {
         Some(Choice::Skip) => Ok(()),
         _ if moving && here => Ok(()),
         Some(Choice::Merge) => {
@@ -3448,6 +3463,36 @@ fn place(
             transfer.changes.push(placed(to));
             Ok(())
         }
+    };
+    transfer.partial = stopped_at.into_inner();
+    placing
+}
+
+/// Finder's question after Stop on a copy (NE111): «Conservar copia reanudable» keeps the partial item and the copy's
+/// plan for «Reanudar copia»; Stop, or closing the window, removes the partial item.
+fn offer_resumable(transfer: &Transfer, partial: PathBuf, open_window: &OpenWindowAction) {
+    let copy = resume::Resumable {
+        partial: partial.clone(),
+        folder: transfer.folder.clone(),
+        left: transfer.left.clone(),
+    };
+    progress::ask(progress::Question {
+        message: tr!("keep-resumable-message").to_owned(),
+        item: partial,
+        buttons: vec![
+            ("stop", tr!("stop").to_owned()),
+            ("keep", tr!("keep-resumable").to_owned()),
+        ],
+        apply_all: false,
+        reply: Box::new(move |id, _| {
+            let _ = match id {
+                "keep" => resume::keep(copy.clone()),
+                _ => ops::remove_item(&copy.partial),
+            };
+        }),
+    });
+    if !panels::is_open(PROGRESS_ID) {
+        open_window.open_value(Progress);
     }
 }
 
@@ -3858,9 +3903,11 @@ impl Files {
                 self.ask(transfer, &from, merge, open_window)
             }
             Finished::Transfer(transfer, Ok(None)) => self.end_transfer(transfer),
-            Finished::Transfer(transfer, Err(error)) => {
+            Finished::Transfer(mut transfer, Err(error)) => {
                 if failed(&error) {
                     report(&transfer, &error, open_window);
+                } else if let Some(partial) = transfer.partial.take() {
+                    offer_resumable(&transfer, partial, open_window);
                 }
                 self.end_transfer(transfer)
             }
@@ -4310,7 +4357,18 @@ impl Files {
             changes: Vec::new(),
             all: None,
             name,
+            partial: None,
         });
+    }
+
+    /// «Reanudar copia»: copies what the kept copy had left into its folder.
+    // shortcut: the interrupted item is copied again whole, not from its last byte; continue its bytes if large items
+    // make that slow.
+    fn resume_copy(self, copy: resume::Resumable) {
+        match ops::remove_item(&copy.partial) {
+            Ok(()) => self.transfer_to(copy.left, copy.folder, false, false),
+            Err(error) => self.notice(tr!("operation-failed"), error.to_string()),
+        }
     }
 
     /// Adds the tag `name` to `paths`, or takes it from them when all have it, as one undo step titled with the tag as
@@ -4430,6 +4488,7 @@ impl Files {
                 changes: Vec::new(),
                 all: None,
                 name,
+                partial: None,
             }),
         }
     }
@@ -5082,6 +5141,7 @@ mod tests {
             changes: Vec::new(),
             all: None,
             name: String::new(),
+            partial: None,
         }
     }
 
