@@ -80,6 +80,18 @@ specs.
   ([N-icons]), so read every `XDG_*_DIR` key, not a fixed list.
 - **Fushi today.** `src/xdg.rs` `user_dirs` parses the file;
   `src/platform/linux.rs` `places` keeps Desktop, Documents and Downloads.
+
+**Applications.** Linux has no folder of apps, so Fushi lists them.
+
+- **Spec.** Each `applications/` dir of `$XDG_DATA_HOME` and `$XDG_DATA_DIRS`
+  holds desktop entries. The first file of a desktop file ID wins; `Hidden`
+  deletes the entry and `NoDisplay` keeps it out of menus ([desktop-entry]).
+- **Fushi today.** `applications:///` is a place of its own, first in
+  Favorites and in Go ▸ Applications. `desktop_entry::listed` keeps each ID's
+  first entry that is not `Hidden` or `NoDisplay`, by name, and
+  `src/platform/linux.rs` `installed_apps` drops the ones that cannot launch.
+  An entry shows its app's `Name` and `Icon`, and opening it launches the app,
+  as Finder opens an app bundle.
 - **BK.** `ctappearance::xdg` already has `config_home`, `data_home` and
   `data_dirs`. User dirs belong next to them (Foundation's
   `FileManager.urls(for:)`).

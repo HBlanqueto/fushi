@@ -343,6 +343,13 @@ pub fn display_name(path: &Path) -> String {
 /// Finder browses the network on macOS, so Fushi's Network place is Linux's alone (finder-menus.md, «Left out»).
 pub const BROWSES_NETWORK: bool = false;
 
+/// /Applications is a folder on macOS, so Fushi lists no apps of its own.
+pub const LISTS_APPLICATIONS: bool = false;
+
+pub fn installed_apps() -> Vec<PathBuf> {
+    Vec::new()
+}
+
 /// Finder's ⌥⌘⌫: the kit's Control is the Mac's Command.
 pub const DELETE_IMMEDIATELY_SHORTCUT: bk::app::Shortcut = bk::app::Shortcut::new(
     bk::prelude::Modifiers::CONTROL.union(bk::prelude::Modifiers::ALT),

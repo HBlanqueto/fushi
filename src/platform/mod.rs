@@ -55,6 +55,7 @@ pub use sys::{
     set_folder_icon_name, set_tags, show_character_picker, symbol_image, tags, thumbnail, trash,
     utilities, watch, watch_volumes,
 };
+pub use sys::{LISTS_APPLICATIONS, installed_apps};
 pub use sys::{SAVED_SEARCH_EXTENSION, read_saved_search, save_search, saved_searches_dir};
 pub use sys::{date_added, metadata_date, metadata_text, version};
 pub use sys::{has_terminal, open_in_terminal};

@@ -300,6 +300,10 @@ impl Component for FinderWindow {
             *history.read().current() == Location::Network,
             *revision.read(),
         );
+        let applications = crate::live::use_applications(
+            *history.read().current() == Location::Applications,
+            *revision.read(),
+        );
         // The shown view's order, Name A to Z as None: switching views lists again only when it differs.
         let listed_order = use_memo(move || {
             let order = match *mode.read() {
@@ -388,6 +392,17 @@ impl Component for FinderWindow {
             } else if folder == Location::AllTags {
                 // Settings ▸ Tags' order stands, as Finder lists the tags.
                 return tag_items(&preferences.read(), &known_tags.read());
+            } else if folder == Location::Applications {
+                // Finder names an app without its `.app`; an app's name here is its entry's, so it sorts by that.
+                applications
+                    .read()
+                    .iter()
+                    .filter_map(|path| recent_item(path))
+                    .map(|item| Item {
+                        name: item.display.clone(),
+                        ..item
+                    })
+                    .collect()
             } else if folder == Location::Network {
                 network
                     .read()
@@ -1421,6 +1436,9 @@ impl Component for FinderWindow {
                 _ if id == DOCUMENTS.id => go(place(PlaceKind::Documents)),
                 _ if id == DESKTOP.id => go(place(PlaceKind::Desktop)),
                 _ if id == DOWNLOADS.id => go(place(PlaceKind::Downloads)),
+                _ if id == APPLICATIONS.id && platform::LISTS_APPLICATIONS => {
+                    history.write().push(Location::Applications)
+                }
                 _ if id == APPLICATIONS.id => go(place(PlaceKind::Applications)),
                 _ if id == UTILITIES.id => go(platform::utilities()),
                 _ if [EJECT.id, EJECT_CONTROL.id, EJECT_OPTION.id].contains(&id) => {
@@ -1798,7 +1816,8 @@ impl Component for FinderWindow {
         use_menu_enabled(DESELECT_ALL.id, !selection.read().is_empty());
         use_menu_enabled(
             APPLICATIONS.id,
-            sidebar::place_of(&places, PlaceKind::Applications).is_some(),
+            platform::LISTS_APPLICATIONS
+                || sidebar::place_of(&places, PlaceKind::Applications).is_some(),
         );
         use_menu_enabled(UTILITIES.id, platform::utilities().is_some());
         use_submenu_items(RECENT_FOLDERS, recent_folder_items(&recent_folders.read()));

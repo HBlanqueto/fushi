@@ -21,6 +21,8 @@ pub enum Location {
     /// Finder's «Todas las etiquetas»: every tag, each an item that opens its `Tag`.
     AllTags,
     Network,
+    /// Linux's Applications: the installed apps, as Finder lists /Applications.
+    Applications,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -57,6 +59,7 @@ const RECENT_URIS: [&str; 3] = ["recent:///", "recent:", "recents:"];
 const TRASH_URIS: [&str; 3] = ["trash:///", "trash:/", "trash:"];
 const COMPUTER_URIS: [&str; 2] = ["computer:///", "computer:"];
 const NETWORK_URIS: [&str; 2] = ["network:///", "network:"];
+const APPLICATIONS_URIS: [&str; 2] = ["applications:///", "applications:"];
 const TAG: &str = "tag:";
 const ALL_TAGS: &str = "tags:";
 
@@ -80,6 +83,9 @@ impl Location {
         }
         if NETWORK_URIS.contains(&text) {
             return Some(Location::Network);
+        }
+        if APPLICATIONS_URIS.contains(&text) {
+            return Some(Location::Applications);
         }
         if text == ALL_TAGS {
             return Some(Location::AllTags);
@@ -110,6 +116,7 @@ impl Location {
             Location::Computer => COMPUTER_URIS[0].to_owned(),
             Location::AllTags => ALL_TAGS.to_owned(),
             Location::Network => NETWORK_URIS[0].to_owned(),
+            Location::Applications => APPLICATIONS_URIS[0].to_owned(),
         }
     }
 
@@ -123,6 +130,7 @@ impl Location {
             Location::Computer => computer_name().to_owned(),
             Location::AllTags => tr!("all-tags").to_owned(),
             Location::Network => tr!("network").to_owned(),
+            Location::Applications => tr!("applications").to_owned(),
             Location::Remote(remote) => self
                 .file_name()
                 .unwrap_or_else(|| remote.authority().to_owned()),
@@ -150,7 +158,8 @@ impl Location {
             | Location::Tag(_)
             | Location::Computer
             | Location::AllTags
-            | Location::Network => None,
+            | Location::Network
+            | Location::Applications => None,
         }
     }
 
@@ -172,7 +181,8 @@ impl Location {
             | Location::Tag(_)
             | Location::Computer
             | Location::AllTags
-            | Location::Network => None,
+            | Location::Network
+            | Location::Applications => None,
         }
     }
 
@@ -315,6 +325,7 @@ mod tests {
             ("computer:///", Some(Location::Computer)),
             ("computer:", Some(Location::Computer)),
             ("network:///", Some(Location::Network)),
+            ("applications:", Some(Location::Applications)),
             ("tag:Rojo", Some(Location::Tag("Rojo".into()))),
             ("tags:", Some(Location::AllTags)),
             (
@@ -355,6 +366,7 @@ mod tests {
             (Some(Location::Trash), "trash:///"),
             (Some(Location::Computer), "computer:///"),
             (Some(Location::Network), "network:///"),
+            (Some(Location::Applications), "applications:///"),
             (Some(Location::AllTags), "tags:"),
             (
                 Some(Location::Tag("Mi etiqueta".into())),

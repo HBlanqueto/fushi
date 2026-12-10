@@ -643,18 +643,27 @@ pub fn icon(path: &Path, size: u32, previews: bool) -> Option<Vec<u8>> {
 }
 
 fn unbadged(path: &Path, size: u32, previews: bool) -> Option<Vec<u8>> {
-    if previews
-        && path.is_file()
-        && let Some(png) = thumbnail(path, size)
-    {
-        return Some(png);
-    }
     let launcher = path
         .extension()
         .filter(|extension| *extension == "desktop")
         .and_then(|_| {
             DesktopEntry::parse(String::new(), path.to_path_buf(), &read_text(path)?, &[])?.icon
         });
+    if previews
+        && launcher.is_none()
+        && path.is_file()
+        && let Some(png) = thumbnail(path, size)
+    {
+        return Some(png);
+    }
+    // The app's own icon wins over its file type's, which the theme may have at a closer size.
+    if let Some(found) = launcher
+        .as_ref()
+        .filter(|icon| !icon.contains('/'))
+        .and_then(|icon| lock(&ICONS).find(vec![icon.clone()], size))
+    {
+        return fs::read(found).ok();
+    }
     let names = match launcher.or_else(|| path.is_dir().then(|| directory_icon(path)).flatten()) {
         Some(icon) if icon.contains('/') => return fs::read(path.join(icon)).ok(),
         Some(icon) => [icon].into_iter().chain(icon_names(path)).collect(),
@@ -973,10 +982,9 @@ fn activate(entry: &DesktopEntry, files: &[PathBuf], token: Option<&str>) -> zbu
 }
 
 /// Starts `entry` on `path` by D-Bus or by its `Exec` argv (never a shell), then records the file in Recents.
-fn launch(entry: &DesktopEntry, path: &Path, mime: &str, token: Option<String>) -> io::Result<()> {
-    let files = [path.to_path_buf()];
-    if !(entry.dbus_activatable && activate(entry, &files, token.as_deref()).is_ok()) {
-        let argvs = entry.command_lines(&files);
+fn launch(entry: &DesktopEntry, files: &[PathBuf], token: Option<String>) -> io::Result<()> {
+    if !(entry.dbus_activatable && activate(entry, files, token.as_deref()).is_ok()) {
+        let argvs = entry.command_lines(files);
         if argvs.is_empty() {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -998,18 +1006,52 @@ fn launch(entry: &DesktopEntry, path: &Path, mime: &str, token: Option<String>) 
             std::thread::spawn(move || child.wait());
         }
     }
-    add_recent(path, mime);
     Ok(())
 }
 
-/// Launches `entry` on `path` once the compositor hands over a token that lets it take the focus.
-fn launch_focused(entry: DesktopEntry, path: &Path, mime: String) {
+/// Launches `entry` on `path`, or with no file, once the compositor hands over a token that lets it take the focus;
+/// an opened file joins the recent files.
+fn launch_focused(entry: DesktopEntry, path: Option<&Path>, mime: String) {
     let token =
         bk::portal::activation_token(entry.id.strip_suffix(".desktop").unwrap_or(&entry.id));
-    let path = path.to_path_buf();
+    let files: Vec<PathBuf> = path.map(Path::to_path_buf).into_iter().collect();
     bk::prelude::spawn_global(async move {
-        let _ = launch(&entry, &path, &mime, token.await);
+        if launch(&entry, &files, token.await).is_ok()
+            && let [path] = files.as_slice()
+        {
+            add_recent(path, &mime);
+        }
     });
+}
+
+/// The desktop entry `path` is when it launches an app: what Applications lists and what opening it starts, as an app
+/// bundle on macOS.
+fn app_entry(path: &Path) -> Option<DesktopEntry> {
+    let launcher = path
+        .extension()
+        .is_some_and(|extension| extension == "desktop");
+    let text = launcher.then(|| read_text(path)).flatten()?;
+    let id = path.file_name()?.to_string_lossy().into_owned();
+    DesktopEntry::parse(id, path.to_path_buf(), &text, &languages())
+}
+
+/// Lists /Applications as macOS does: Linux has no such folder, so it lists the installed apps, each app's first
+/// desktop entry of its ID that menus show and that can launch.
+pub const LISTS_APPLICATIONS: bool = true;
+
+pub fn installed_apps() -> Vec<PathBuf> {
+    let levels = levels();
+    let apps = desktop_entry::listed(levels.iter().flat_map(|level| &level.entries));
+    // A packaged app's entry is often a link into the package; the file itself carries no alias badge.
+    apps.into_iter()
+        .filter(|entry| usable(entry))
+        .map(|entry| {
+            entry
+                .path
+                .canonicalize()
+                .unwrap_or_else(|_| entry.path.clone())
+        })
+        .collect()
 }
 
 /// The terminal xdg-terminal-exec picks: the first installed one its `xdg-terminals.list` files name
@@ -1087,10 +1129,14 @@ pub fn open_in_terminal(folder: &Path) -> io::Result<()> {
 
 /// Opens `path` with the default app of its type (mimeapps.list, then the associated apps).
 pub fn open(path: &Path) {
+    if let Some(app) = app_entry(path).filter(usable) {
+        launch_focused(app, None, String::new());
+        return;
+    }
     let mime = mime_type(path);
     let levels = levels();
     if let Some((entry, _)) = applications(&mime, &levels).first() {
-        launch_focused((*entry).clone(), path, mime);
+        launch_focused((*entry).clone(), Some(path), mime);
     }
 }
 
@@ -1117,7 +1163,7 @@ pub fn open_with(path: &Path, app: &App) -> io::Result<()> {
         .find(|entry| entry.id == app.id)
         .filter(|entry| !entry.hidden)
         .ok_or(io::ErrorKind::NotFound)?;
-    launch_focused(entry.clone(), path, mime_type(path));
+    launch_focused(entry.clone(), Some(path), mime_type(path));
     Ok(())
 }
 
@@ -1561,6 +1607,9 @@ pub fn hides_extension(_path: &Path) -> bool {
 pub const EXTENSIONS_HIDE: bool = false;
 
 pub fn display_name(path: &Path) -> String {
+    if let Some(app) = app_entry(path).filter(|app| !app.name.is_empty()) {
+        return app.name;
+    }
     if let Some(label) = gvfs_share(path).and_then(|name| gvfs::share_label(&name)) {
         return label;
     }
@@ -1705,6 +1754,9 @@ pub fn kind(path: &Path, is_dir: bool) -> String {
     }
     if is_dir {
         return tr!("folder").to_owned();
+    }
+    if app_entry(path).is_some() {
+        return tr!("application").to_owned();
     }
     let mime = mime_type(path);
     let comment = lock(&COMMENTS)

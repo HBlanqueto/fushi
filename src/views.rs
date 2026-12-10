@@ -1856,9 +1856,12 @@ fn disclosure_rows(
     items
         .iter()
         .map(|item| DisclosureTableRow {
+            // A virtual place (Recents, Applications, a tag) has no folder: its items are all at the top.
             level: item
                 .path
                 .strip_prefix(current)
+                .ok()
+                .filter(|_| !current.as_os_str().is_empty())
                 .map_or(0, |inside| inside.components().count().saturating_sub(1)),
             expanded: is_folder(item).then(|| expanded.contains(&item.path)),
         })
@@ -3037,6 +3040,10 @@ mod tests {
         let shape: Vec<(usize, Option<bool>)> =
             rows.iter().map(|row| (row.level, row.expanded)).collect();
         assert_eq!(shape, [(0, Some(true)), (1, Some(false)), (0, None)]);
+        let mut scattered = item("x", false, 0, 1);
+        scattered.path = PathBuf::from("/nix/store/app/share/x.desktop");
+        let virtual_place = disclosure_rows(&[scattered], Path::new(""), &open);
+        assert_eq!(virtual_place[0].level, 0);
     }
 
     #[test]

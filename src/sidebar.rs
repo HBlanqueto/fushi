@@ -103,7 +103,15 @@ pub fn sidebar(
         };
         with_menu(row, location, removable, on_menu.clone())
     };
-    let own_favorites = shown(&FAVORITES).len();
+    let applications = (platform::LISTS_APPLICATIONS && preferences.shows(PlaceKind::Applications))
+        .then(|| {
+            let row = SidebarItem::new(tr!("applications"))
+                .symbol(place_symbol(PlaceKind::Applications))
+                .tag(place, Location::Applications)
+                .style(finder_glyph);
+            menu(row, Location::Applications, true)
+        });
+    let own_favorites = usize::from(applications.is_some()) + shown(&FAVORITES).len();
     let favorites = shown(&FAVORITES).into_iter().map(|entry| {
         let location = Location::Local(entry.path.clone());
         let row = SidebarItem::new(place_name(places, &entry.path))
@@ -147,7 +155,11 @@ pub fn sidebar(
             .style(finder_glyph);
         menu(row, location, true)
     });
-    let favorites = favorites.chain(added).chain(searches);
+    let favorites = applications
+        .into_iter()
+        .chain(favorites)
+        .chain(added)
+        .chain(searches);
     let tags_expanded = use_state(|| preferences.sidebar_tags_open);
     // Finder keeps the Tags section open or folded across launches (`SidebarTagsSctionDisclosedState`): saved when it
     // changes, never when a window opens.
@@ -325,6 +337,7 @@ pub fn remove(places: &[Place], preferences: &Preferences, location: &Location) 
     }
     match location {
         Location::Recent => set_default(ID, "sidebar_recents", &false),
+        Location::Applications => set_default(ID, "sidebar_applications", &false),
         Location::Computer => set_default(ID, "sidebar_this_computer", &false),
         Location::Tag(name) => {
             let mut tags = preferences.tags.clone();

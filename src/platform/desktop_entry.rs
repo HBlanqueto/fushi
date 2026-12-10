@@ -27,6 +27,8 @@ pub struct DesktopEntry {
     pub terminal_arg_dir: Option<String>,
     /// `Hidden=true`: the entry is deleted, and still hides entries of the same ID in lower dirs.
     pub hidden: bool,
+    /// `NoDisplay=true`: the app opens files but stays out of menus and of Applications.
+    pub no_display: bool,
 }
 
 impl DesktopEntry {
@@ -83,6 +85,7 @@ impl DesktopEntry {
             terminal_arg_exec: group.get("X-TerminalArgExec").map(xdg::unescape),
             terminal_arg_dir: text("X-TerminalArgDir"),
             hidden: group.flag("Hidden"),
+            no_display: group.flag("NoDisplay"),
             id,
             path,
         })
@@ -242,6 +245,19 @@ pub fn split(exec: &str) -> Option<Vec<String>> {
     }
 }
 
+/// The apps a launcher lists, by name: the first entry of each ID in `entries` (highest dir first), unless it is
+/// `Hidden` or `NoDisplay` (Desktop Entry spec, "Desktop File ID" and "Recognized desktop entry keys").
+pub fn listed<'a>(entries: impl IntoIterator<Item = &'a DesktopEntry>) -> Vec<&'a DesktopEntry> {
+    let mut seen = std::collections::HashSet::new();
+    let mut apps: Vec<&DesktopEntry> = entries
+        .into_iter()
+        .filter(|entry| seen.insert(entry.id.as_str()))
+        .filter(|entry| !entry.hidden && !entry.no_display)
+        .collect();
+    apps.sort_by_cached_key(|entry| entry.name.to_lowercase());
+    apps
+}
+
 /// The desktop file ID of `file` under the `applications` dir: `kde/foo.desktop` is `kde-foo.desktop`.
 pub fn id(applications: &Path, file: &Path) -> Option<String> {
     let relative = file.strip_prefix(applications).ok()?;
@@ -312,6 +328,31 @@ pub fn mime_matches(patterns: &[String], mime: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_launcher_lists_each_id_once_from_its_highest_dir_without_hidden_or_nodisplay_ones_by_name()
+    {
+        let app = |id: &str, name: &str, hidden: bool, no_display: bool| DesktopEntry {
+            id: id.into(),
+            name: name.into(),
+            hidden,
+            no_display,
+            ..DesktopEntry::default()
+        };
+        let entries = [
+            app("zed.desktop", "zed", false, false),
+            app("calc.desktop", "Calculator", false, false),
+            app("old.desktop", "Old", true, false),
+            app("helper.desktop", "Helper", false, true),
+            app("calc.desktop", "System Calculator", false, false),
+            app("old.desktop", "Old", false, false),
+        ];
+        let names: Vec<&str> = listed(&entries)
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, ["Calculator", "zed"]);
+    }
 
     #[test]
     fn a_service_menu_gives_one_entry_per_action_and_matches_its_types() {

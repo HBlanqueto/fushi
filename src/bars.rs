@@ -50,6 +50,7 @@ pub fn path_bar(
                         control.item(Symbol::DesktopComputer, location.display_name())
                     }
                     Location::Network => control.item(Symbol::Network, tr!("network")),
+                    Location::Applications => control.item(Symbol::AppStore, tr!("applications")),
                     _ => control.item(Symbol::Folder, location.display_name()),
                 };
             };

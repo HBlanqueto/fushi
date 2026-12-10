@@ -85,6 +85,15 @@ pub fn use_network_items(shown: bool, revision: u64) -> State<Vec<(String, Strin
     })
 }
 
+/// The installed apps' desktop entries, listed off the UI thread when `shown` turns on and each time `revision` changes
+/// while it is, so a new app shows; nothing while the window shows another place.
+pub fn use_applications(shown: bool, revision: u64) -> State<Vec<PathBuf>> {
+    use_answer((shown, revision), Vec::new(), |(shown, _)| match shown {
+        true => platform::installed_apps(),
+        false => Vec::new(),
+    })
+}
+
 /// Whether `path` lies on a volume that did not answer its last probe.
 pub fn on_silent_volume(path: &Path) -> bool {
     SILENT.with(|silent| on_any(&silent.borrow(), path))
