@@ -66,7 +66,7 @@ pub fn icon(path: &Path, size: u32, previews: bool) -> Option<Vec<u8>> {
         return Some(png);
     }
     let icon = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path.to_str()?));
-    square_png(&artwork(icon, f64::from(size) / scale, size), size)
+    square_png(&artwork(icon, f64::from(size) / scale, size), size, false)
 }
 
 // The icon's smallest artwork at least `points` and `pixels` big, as Finder draws a 64 pt icon from the 128 pt
@@ -114,7 +114,7 @@ pub fn symbol_image(name: &str) -> Option<Vec<u8>> {
     // A symbol's natural size is at the system font's size.
     let scale = f64::from(SYMBOL_EM) / NSFont::systemFontSize();
     let size = |side: f64| (side * scale).round() as u32;
-    png(&image, (size(natural.width), size(natural.height)))
+    png(&image, (size(natural.width), size(natural.height)), false)
 }
 
 // shortcut: the QLThumbnailMinimumDimension of macOS 27.2's own QuickLook extensions
@@ -151,13 +151,25 @@ fn thumbnail_minimum(path: &Path) -> f64 {
         .map_or(THUMBNAIL_MINIMUM, |(_, minimum)| *minimum)
 }
 
-// `image` drawn `size` pixels square, fitted inside with its proportions kept.
-fn square_png(image: &NSImage, size: u32) -> Option<Vec<u8>> {
-    png(image, (size, size))
+// `image` drawn `size` pixels square, fitted inside with its proportions kept, or `filled` and cropped.
+fn square_png(image: &NSImage, size: u32, filled: bool) -> Option<Vec<u8>> {
+    png(image, (size, size), filled)
 }
 
-// `image` drawn in `width` × `height` pixels, fitted inside with its proportions kept.
-fn png(image: &NSImage, (width, height): (u32, u32)) -> Option<Vec<u8>> {
+// `image` at its own proportions, its longer side `side` pixels, as the gallery's big preview sizes it.
+fn natural_png(image: &NSImage, side: u32) -> Option<Vec<u8>> {
+    let natural = image.size();
+    let scale = f64::from(side) / natural.width.max(natural.height).max(1.0);
+    let pixels = |length: f64| (length * scale).round().max(1.0) as u32;
+    png(
+        image,
+        (pixels(natural.width), pixels(natural.height)),
+        false,
+    )
+}
+
+// `image` drawn in `width` × `height` pixels with its proportions kept: fitted inside, or `filled` and cropped.
+fn png(image: &NSImage, (width, height): (u32, u32), filled: bool) -> Option<Vec<u8>> {
     // SAFETY: null planes make the bitmap own its pixels, and the color space name is AppKit's constant.
     let bitmap = unsafe {
         NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
@@ -180,7 +192,14 @@ fn png(image: &NSImage, (width, height): (u32, u32)) -> Option<Vec<u8>> {
     NSGraphicsContext::setCurrentContext(Some(&context));
     let (room_width, room_height) = (f64::from(width), f64::from(height));
     let natural = image.size();
-    let scale = (room_width / natural.width.max(1.0)).min(room_height / natural.height.max(1.0));
+    let (across, down) = (
+        room_width / natural.width.max(1.0),
+        room_height / natural.height.max(1.0),
+    );
+    let scale = match filled {
+        true => across.max(down),
+        false => across.min(down),
+    };
     let (drawn_width, drawn_height) = (natural.width * scale, natural.height * scale);
     let origin = NSPoint::new(
         (room_width - drawn_width) / 2.0,
@@ -202,6 +221,10 @@ type IconKey = (PathBuf, u32);
 
 // Thumbnails QuickLook made, by file and size in pixels: None while one is made or when a file has none.
 static THUMBNAILS: LazyLock<Mutex<HashMap<IconKey, Option<Vec<u8>>>>> =
+    LazyLock::new(Mutex::default);
+// The same without icon mode, by file, size and whether the picture fills its square.
+type PictureKey = (PathBuf, u32, bool);
+static PICTURES: LazyLock<Mutex<HashMap<PictureKey, Option<Vec<u8>>>>> =
     LazyLock::new(Mutex::default);
 // The thumbnails made since the views last asked, and how to wake each view still open.
 static MADE: Mutex<Vec<IconKey>> = Mutex::new(Vec::new());
@@ -227,14 +250,32 @@ pub fn thumbnail(path: &Path, size: u32) -> Option<Vec<u8>> {
         made.insert(key.clone(), None);
     }
     if !path.is_dir() {
-        request_thumbnail(key);
+        request_thumbnail(key, None);
     }
     None
 }
 
-// Asks QLThumbnailGenerator, in icon mode as Finder's icon preview, for a thumbnail off the UI thread; it
-// lands in THUMBNAILS and wakes the window.
-fn request_thumbnail(key: IconKey) {
+/// The picture of `path` once QuickLook made it, without icon mode's plate, rim and shadow, as Finder's gallery
+/// shows it: its longer side `size` pixels, or `filled` and cropped to `size` square; the first call asks for it.
+/// None for a folder.
+pub fn picture(path: &Path, size: u32, filled: bool) -> Option<Vec<u8>> {
+    let key = (path.to_path_buf(), size, filled);
+    {
+        let mut made = lock(&PICTURES);
+        if let Some(found) = made.get(&key) {
+            return found.clone();
+        }
+        made.insert(key.clone(), None);
+    }
+    if !path.is_dir() {
+        request_thumbnail((key.0, size), Some(filled));
+    }
+    None
+}
+
+// Asks QLThumbnailGenerator for a thumbnail off the UI thread: in icon mode as Finder's icon preview, landing in
+// THUMBNAILS, or for a `picture` that fills its square or not, landing in PICTURES; then wakes the window.
+fn request_thumbnail(key: IconKey, picture: Option<bool>) {
     let (Some(requests), Some(generators)) = (
         AnyClass::get(c"QLThumbnailGenerationRequest"),
         AnyClass::get(c"QLThumbnailGenerator"),
@@ -250,8 +291,14 @@ fn request_thumbnail(key: IconKey) {
         // SAFETY: QuickLook hands a live QLThumbnailRepresentation or null; its NSImage is a property.
         let image: Option<Retained<NSImage>> = unsafe { thumbnail.as_ref() }
             .and_then(|thumbnail| unsafe { msg_send![thumbnail, NSImage] });
-        let png = image.and_then(|image| square_png(&image, key.1));
-        lock(&THUMBNAILS).insert(key.clone(), png);
+        let png = image.and_then(|image| match picture {
+            Some(false) => natural_png(&image, key.1),
+            _ => square_png(&image, key.1, picture == Some(true)),
+        });
+        match picture {
+            Some(filled) => lock(&PICTURES).insert((key.0.clone(), key.1, filled), png),
+            None => lock(&THUMBNAILS).insert(key.clone(), png),
+        };
         lock(&MADE).push(key.clone());
         lock(&ICON_WAKERS).retain(|waker| waker.upgrade().inspect(|waker| waker.wake()).is_some());
     });
@@ -269,7 +316,7 @@ fn request_thumbnail(key: IconKey) {
         let Some(request) = request else {
             return;
         };
-        let _: () = msg_send![&request, setIconMode: true];
+        let _: () = msg_send![&request, setIconMode: picture.is_none()];
         let generator: Retained<AnyObject> = msg_send![generators, sharedGenerator];
         let _: () = msg_send![
             &generator,
@@ -1408,6 +1455,7 @@ const FOLDER_RECORD: &str = "user.fushi.folder";
 const FINDER_RECORD: &str = "com.apple.icon.folder#S";
 const FINDER_INFO: &str = "com.apple.FinderInfo";
 const HAS_CUSTOM_ICON: u16 = 0x0400;
+const IS_STATIONERY: u16 = 0x0800;
 
 #[derive(Default, serde::Deserialize, serde::Serialize)]
 struct FinderFolder {
@@ -1461,20 +1509,30 @@ pub fn set_folder_adornment(path: &Path, adornment: Option<&Adornment>) -> io::R
         .map_err(io::Error::other)?
         .unwrap_or_default();
     set_attribute(path, FINDER_RECORD, &json)?;
-    set_custom_icon_flag(path, finder.is_some() || path.join("Icon\r").exists())?;
+    set_finder_flag(
+        path,
+        HAS_CUSTOM_ICON,
+        finder.is_some() || path.join("Icon\r").exists(),
+    )?;
     if let Some(path) = path.to_str() {
         NSWorkspace::sharedWorkspace().noteFileSystemChanged_(&NSString::from_str(path));
     }
     Ok(())
 }
 
-fn set_custom_icon_flag(path: &Path, on: bool) -> io::Result<()> {
+// FinderInfo's finderFlags, the big-endian word at byte 8 (Files.h `FileInfo`).
+fn finder_flag(path: &Path, flag: u16) -> bool {
+    attribute(path, FINDER_INFO)
+        .is_some_and(|info| info.len() >= 10 && u16::from_be_bytes([info[8], info[9]]) & flag != 0)
+}
+
+fn set_finder_flag(path: &Path, flag: u16, on: bool) -> io::Result<()> {
     let mut info = attribute(path, FINDER_INFO).unwrap_or_default();
     info.resize(32, 0);
     let flags = u16::from_be_bytes([info[8], info[9]]);
     let flags = match on {
-        true => flags | HAS_CUSTOM_ICON,
-        false => flags & !HAS_CUSTOM_ICON,
+        true => flags | flag,
+        false => flags & !flag,
     };
     info[8..10].copy_from_slice(&flags.to_be_bytes());
     let empty = info.iter().all(|byte| *byte == 0);
@@ -1488,10 +1546,38 @@ pub fn set_folder_icon_name(_path: &Path, _name: Option<&str>) -> io::Result<()>
 
 /// Whether the item shows an image of its own: the custom icon flag without Finder's symbol record.
 pub fn has_custom_icon(path: &Path) -> bool {
-    let flagged = attribute(path, FINDER_INFO).is_some_and(|info| {
-        info.len() >= 10 && u16::from_be_bytes([info[8], info[9]]) & HAS_CUSTOM_ICON != 0
-    });
-    flagged && attribute(path, FINDER_RECORD).is_none()
+    finder_flag(path, HAS_CUSTOM_ICON) && attribute(path, FINDER_RECORD).is_none()
+}
+
+/// Get Info's «Plantilla» (Stationery pad): FinderInfo's `kIsStationery`; None where it cannot be read.
+pub fn stationery(path: &Path) -> Option<bool> {
+    Some(finder_flag(path, IS_STATIONERY))
+}
+
+pub fn set_stationery(path: &Path, on: bool) -> io::Result<()> {
+    set_finder_flag(path, IS_STATIONERY, on)
+}
+
+/// Get Info's «Bloqueado» (Locked): BSD's user immutable flag, which Finder sets; None where it cannot be read.
+pub fn locked(path: &Path) -> Option<bool> {
+    use std::os::macos::fs::MetadataExt;
+    Some(std::fs::metadata(path).ok()?.st_flags() & libc::UF_IMMUTABLE != 0)
+}
+
+pub fn set_locked(path: &Path, on: bool) -> io::Result<()> {
+    use std::os::macos::fs::MetadataExt;
+    use std::os::unix::ffi::OsStrExt;
+    let flags = std::fs::metadata(path)?.st_flags();
+    let flags = match on {
+        true => flags | libc::UF_IMMUTABLE,
+        false => flags & !libc::UF_IMMUTABLE,
+    };
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: the path is NUL-terminated and outlives the call.
+    match unsafe { libc::chflags(path.as_ptr(), flags) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
 }
 
 /// NSWorkspace gives files images of their own too.

@@ -90,6 +90,14 @@ Header date strings: relative words for recent days, «hoy, 1:44 pm» (today), �
 
 Each section has a disclosure triangle (`AXDisclosureTriangle`, 15 × 15 at x = 6) and a title at x = 21 in system 11 white. A one-point separator line sits above each section. Source: AX dump, [get-info-text-expanded.png](../reference/finder-behavior/get-info-text-expanded.png).
 
+Pixels of the 2026-12-10 Finder captures (`fushi-lab/compare-2026-12-10`, raw pixels) (the text file's window, 927 tall):
+
+- Separators run the window's width. Closed sections are 20 px apart, a 19 px row and the line.
+- The header's icon box is 4 px under the title bar and 5 px in; the name starts right after it. The tag field is a square box 4 px in, 33 px tall, with a 1 px rgb(53,53,53) line and no fill; its placeholder sits at its top left.
+- General's labels end at x = 87 and their values start at x = 93; rows are 14 px apart, and a label stays on the first line of a wrapped value. The checkboxes are small (14 px boxes), 20 px apart, 15 px under the rows.
+- «Ubicación» starts at the item's volume: «Ext-SSD ▸ Dev ▸ …» for a folder on an external disk.
+- Preview's text view is framed: x 15–249, a 2 px rgb(41,41,41) line, the text 9 px in from the frame's edge, an always-shown scroller.
+
 | # | AX id | es-419 | English | Strings | Default | Present for |
 |---|---|---|---|---|---|---|
 | 1 | `General` | «General:» | General: | `InfoWindowGeneralView` 4.title | expanded | all |

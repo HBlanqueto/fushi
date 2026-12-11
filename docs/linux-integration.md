@@ -684,8 +684,12 @@ in-process ([baloo-searchstore]). Fushi cannot use it without KDE's library.
 - **Open with.** Linux has no per-file app association. "Change All…" sets the
   type's default as in section 5, as COSMIC's `set_default` does
   ([C-mime-app]). Fushi omits the per-file choice.
-- **Omitted.** Hide extension, Locked and Stationery pad have no Linux
-  equivalent.
+- **Omitted.** Hide extension has no Linux equivalent.
+- **Disabled.** Locked and Stationery pad show in General, disabled. Stationery
+  pad has no Linux equivalent. The nearest lock, `FS_IMMUTABLE_FL`
+  (`chattr +i`), needs `CAP_LINUX_IMMUTABLE` ([ioctl_iflags.2]), which a file
+  manager does not hold. On macOS they set FinderInfo's `kIsStationery` and
+  BSD's `UF_IMMUTABLE`.
 
 ## 11. Connect to Server
 
@@ -1056,6 +1060,7 @@ BK's "Who provides what" table ([BK-platform]).
 [xattr.7]: https://man7.org/linux/man-pages/man7/xattr.7.html
 [getxattr]: https://man7.org/linux/man-pages/man2/getxattr.2.html
 [acl.5]: https://man7.org/linux/man-pages/man5/acl.5.html
+[ioctl_iflags.2]: https://man7.org/linux/man-pages/man2/ioctl_iflags.2.html
 [posix-acl-xattr]: https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/include/uapi/linux/posix_acl_xattr.h
 [statx.2]: https://man7.org/linux/man-pages/man2/statx.2.html
 [rename.2]: https://man7.org/linux/man-pages/man2/rename.2.html

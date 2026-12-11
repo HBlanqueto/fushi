@@ -50,7 +50,7 @@ pub use sys::{
     attribute, bookmarks_file, can_connect, changed_icons, computer_name, connect, copy_attributes,
     disk_volumes, display_name, eject, folder_adornment, has_custom_icon, hidden_flag, icon,
     icon_revision, icon_theme_dirs, is_package, kind, last_opened, named_icon, network_items, open,
-    open_with, open_with_apps, open_with_other, places, recents, rename_new, search,
+    open_with, open_with_apps, open_with_other, picture, places, recents, rename_new, search,
     serve_file_manager, set_attribute, set_custom_icon, set_default_app, set_folder_adornment,
     set_folder_icon_name, set_tags, show_character_picker, symbol_image, tags, thumbnail, trash,
     utilities, watch, watch_volumes,
@@ -59,6 +59,7 @@ pub use sys::{LISTS_APPLICATIONS, installed_apps};
 pub use sys::{SAVED_SEARCH_EXTENSION, read_saved_search, save_search, saved_searches_dir};
 pub use sys::{date_added, metadata_date, metadata_text, version};
 pub use sys::{has_terminal, open_in_terminal};
+pub use sys::{locked, set_locked, set_stationery, stationery};
 pub use sys::{quick_actions, run_quick_action};
 
 /// One row of the item menu's Quick Actions: `id` runs it through `run_quick_action`.

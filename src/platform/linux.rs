@@ -423,6 +423,33 @@ pub fn thumbnail(path: &Path, size: u32) -> Option<Vec<u8>> {
     found
 }
 
+/// Get Info's «Plantilla» (Stationery pad) has no Linux equivalent (docs/linux-integration.md §10): None, and
+/// the checkbox shows disabled.
+pub fn stationery(_path: &Path) -> Option<bool> {
+    None
+}
+
+pub fn set_stationery(_path: &Path, _on: bool) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Get Info's «Bloqueado» (Locked): the nearest flag, `FS_IMMUTABLE_FL` (`chattr +i`), needs
+/// `CAP_LINUX_IMMUTABLE` (ioctl_iflags(2)), which a file manager does not hold: None, and the checkbox shows disabled.
+pub fn locked(_path: &Path) -> Option<bool> {
+    None
+}
+
+pub fn set_locked(_path: &Path, _on: bool) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// The picture of a file, as Finder's gallery shows it: the freedesktop thumbnail, which has no icon plate.
+/// shortcut: `filled` is not cropped here, as the cache keeps the picture's proportions; crop it when the gallery
+/// strip's pictures must fill their squares on Linux too.
+pub fn picture(path: &Path, size: u32, _filled: bool) -> Option<Vec<u8>> {
+    path.is_file().then(|| thumbnail(path, size)).flatten()
+}
+
 // shortcut: one worker, in the order the views ask; add workers if folders of large photos fill slowly.
 static THUMBNAILER: LazyLock<mpsc::Sender<IconKey>> = LazyLock::new(|| {
     let (sender, asked) = mpsc::channel::<IconKey>();

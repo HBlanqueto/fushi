@@ -66,6 +66,12 @@ Source: AX frames of column 8 (the lab folder) and [column-view-folder-active.pn
 
 Source: AX after picking 10, 16 and then 13 in «Tamaño del texto:».
 
+Pixels of the 2026-12-10 Finder captures (`fushi-lab/compare-2026-12-10`, raw pixels), text 13, with the column's frame from the end of the previous divider strip:
+
+- The selection band is 13 px from each divider strip (column x + 10 to x + 217). The icon's 18 pt box starts 6 px into the band; the name starts 4 px after the box. Names that do not fit are shortened in the middle («finder-defau…-before.plist»).
+- The folder chevron's ink is 3 × 7 px, its centre 7 px before the band's end: rgb(108,107,108) dark, rgb(174,174,175) light.
+- With nothing chosen in the open folder's column, typing, Tab and the arrows act in that column: «Proy» chose Proyecto there, then → went into it.
+
 ## Column divider and resize handle
 
 - Each column ends in a rounded vertical strip 11 px wide at column x + 231 to x + 241. It is rgb(42,42,42) and runs y≈55–771.
@@ -91,6 +97,8 @@ Source: [column-view-folder-active.png](../reference/finder-behavior/column-view
 | Select a file (nota.txt) | A preview column is added on the right. The window title stays «fx-list». The path bar extends to the file name («nota.txt»). |
 | Select several files | The preview column shows a stack of icons, «3 elementos» (3 items) and «3 documentos - 28 KB» (3 documents – 28 KB). The info rows show date ranges («25 – 27 de nov de 2026»). |
 
+- The window's target is the deepest chosen folder (a chosen file's folder). Go ▸ Enclosing Folder (⌘↑) chooses one column to the left and the columns stay: from specimen ▸ Proyecto ▸ Notas, ⌘↑ chooses Proyecto, then specimen (2026-12-10 lab, `fushi-lab/compare-2026-12-10/specimen`). Fushi does the same; past the window's own folder it opens the parent folder with the folder it left chosen.
+- Fushi's Back and Forward still step through the window's folders, not through the choices in its columns: whether Finder's history records each choice was not measured.
 - «^0 elementos» / «^0 items»: `LocalizableMerged.strings` `I_ITEMS_V1`. «^0 documentos» / «^0 documents»: `I_DOC_V1`.
 - Selection carries over when switching views: three files selected in list view were still selected in column view.
 
@@ -102,12 +110,14 @@ The column has the default column width (245). When scrolled to the end, it show
 |---|---|---|
 | Preview (`previewPaneQLPreview`) | (870,62) 203 × 269 | Quick Look: a 203 × 203 image centred at y=95 for images, PDFs and apps; a scrollable text view for plain text |
 | Name | (870,357) 203 × 20 | bold, «nota.txt» |
-| Kind and size (`sizeAndKind`) | (869,379) 205 × 18 | «Texto sin formato - 5 bytes» (medium kind, " - ", size) |
-| «Información» (Information) | (869,403) | section title, bold; `ColumnPreview.strings` `W7L-LA-s4a` |
+| Kind and size (`sizeAndKind`) | (869,379) 205 × 18 | «Texto sin formato - 5 bytes» (medium kind `KIND_FORMATTER_4_1`, " - ", size; Fushi shows the LaunchServices kind, «Documento de texto sin formato», as [list-view.md](list-view.md#kind-strings) explains); 13 pt (cap height 10 px in the 2026-12-10 Finder captures (`fushi-lab/compare-2026-12-10`, raw pixels)), where the preview pane's is 11 pt |
+| «Información» (Information) | (869,403) | section title, 13 pt bold like «Etiquetas» (cap height 10 px); `ColumnPreview.strings` `W7L-LA-s4a` |
 | «Mostrar más» / «Mostrar menos» (Show More / Show Less) | (989,405) 85 × 16, right-aligned, accent colour | `AXToggle`; images only; `4jc-Hy-JNJ.title` / `.alternateTitle` |
 | Metadata rows | 203 × 22, pitch 23, from y=425 | title left (secondary), value right-aligned, hairline between rows |
 | «Etiquetas» (Tags) | title; token field 203 × 33 below | placeholder «Agregar etiquetas…» (Add Tags…), `2wl-9C-wUI` |
 | Quick Actions | buttons centred at y≈736–778 | see the next table |
+
+- The text view is framed: a 2 px rgb(41,41,41) line with corners of radius ≈5, 1 px outside the AX frame (x 869–1073, y 61–331), the text 9 px in from the line's outer edge, and an always-shown scroller track (x 1059–1069). Source: raw pixels of `rt-dark-3columns-finder.png` (2026-12-10 captures).
 
 Metadata rows: «Creación» (Created, `3le-R7-Qpt`), «Modificación» (Modified, `QS2-p8-Khf`) and «Última apertura» (Last opened, `Vn0-3M-3gY`) for every file. Apps add «Versión» (Version, `lph-Ck-t1E`), «1.0». After «Mostrar más», images add «Creación del contenido» (Content Created; read from AX, no Finder key found).
 

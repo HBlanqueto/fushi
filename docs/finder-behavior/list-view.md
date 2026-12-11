@@ -214,8 +214,8 @@ Source: AX cells, `stat` byte counts, and `ByteCountFormatter` (`.file` style) o
 
 Finder starts from the LaunchServices kind and swaps it for shorter variants when the cell is too narrow. This is decided per cell, not per column. The variants are `LocalizableMerged.strings` keys `KIND_FORMATTER_<n>_<0…3>`, longest first. A kind with no variants (here the third-party «Markdown Document») truncates in the middle. Source: AX cells while setting the Kind column's `AXSize` from 300 down to 60.
 
-Fushi shows one kind per file, the platform's, in the list, the preview pane and Get Info, and truncates it in a
-narrow cell; it does not swap in Finder's shorter variants (L41), so the divider's double click fits the whole kind.
+Fushi shows one kind per file, the platform's, in the list, the preview pane and Get Info, and shortens it in the
+middle in a narrow cell; it does not swap in Finder's shorter variants (L41), so the divider's double click fits the whole kind.
 
 | Item | Cell at 300 | At 115 (default) | At 60 | Keys (es-419 → English) |
 |---|---|---|---|---|

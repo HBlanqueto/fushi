@@ -15,8 +15,10 @@ use bk::menu::MenuIcon;
 use bk::pasteboard::Pasteboard;
 use bk::platform::WindowControls;
 use bk::prelude::*;
+use bk::styles::{DisclosureGroupStyle, TextFieldStyle};
 use bk::views::feedback::Alert;
 use bk::views::group::DisclosureGroup;
+use torin::prelude::Gaps;
 
 use crate::localize::tr;
 use crate::menus::SHOW_INSPECTOR;
@@ -36,6 +38,27 @@ const PREVIEW_ICON: f32 = 128.0;
 const APP_ICON: f32 = 16.0;
 // More Info's labels are longer than General's; Finder widens their column.
 const MORE_INFO_LABEL_WIDTH: f32 = 100.0;
+// Measured on Finder's window (fushi-lab compare-2026-12-10, get-info.md "Header" and "Sections"): the icon's box
+// 5 pt in and 4 pt under the title bar, the name right after it; the tag field 4 pt in, 2 pt under the header, a
+// square 33 pt tall with a hairline and its text 1 pt under its top; sections 10 pt in, each a 19 pt row of 11 pt
+// text, their content 5 pt under it and 6 pt over the next line; rows 14 pt apart with values 6 pt after labels,
+// General's first text 2 pt lower than a bare Text would sit; its checkboxes 14 pt under the rows, 20 pt apart, at x 75.
+// Every stack here sets `spacing(0.0)`: a VStack's adaptive SwiftUI gaps (8 pt) would sit between all of these.
+const HEADER_PADDING: Gaps = Gaps::new(5.0, 9.0, 0.0, 5.0);
+const TAG_FIELD: (f32, Gaps) = (33.0, Gaps::new(1.0, 4.0, 3.0, 4.0));
+const TAG_TEXT_HEIGHT: f32 = 18.0;
+const SECTION_INSET: Gaps = Gaps::new(0.0, 8.0, 0.0, 10.0);
+const SECTION_ROW: f32 = 19.0;
+const SECTION_CONTENT: Gaps = Gaps::new(5.0, 0.0, 6.0, 0.0);
+const ROW_GAP: f32 = 6.0;
+const CHECKBOXES_TOP: f32 = 14.0;
+const CHECKBOX_GAP: f32 = 6.0;
+const CHECKBOX_INSET: f32 = 59.0;
+const GENERAL_PADDING: Gaps = Gaps::new(2.0, 0.0, 1.0, 0.0);
+// Preview's text sits in a frame 5 pt in, of a 2 pt line, its text 7 pt inside it.
+const PREVIEW_FRAME: f32 = 2.0;
+const PREVIEW_TEXT_INSET: Gaps = Gaps::new(1.0, 7.0, 1.0, 7.0);
+const PREVIEW_INDENT: f32 = 5.0;
 
 /// Which sections Info windows open with: a toggle holds for the windows opened after it, across launches, as
 /// Finder's `FXInfoPanesExpanded` (get-info.md, "Expanded state").
@@ -230,11 +253,26 @@ fn own_groups() -> Vec<u32> {
     groups
 }
 
-/// Get Info's Where: the folders from the disk down to `folder`, joined by " ▸ ".
+/// Get Info's Where: the folders from `folder`'s disk down to it, joined by " ▸ ", as Finder's starts at the volume.
 fn place(folder: &Path) -> String {
-    let mut names: Vec<String> = folder.ancestors().map(platform::display_name).collect();
+    let root = volume_root(folder);
+    let mut names: Vec<String> = folder
+        .ancestors()
+        .take_while(|path| path.starts_with(root))
+        .map(platform::display_name)
+        .collect();
     names.reverse();
     names.join(tr!("path-separator"))
+}
+
+/// The folder `folder`'s disk is mounted at: the startup disk's `/` for a disk mounted right under it, as APFS's
+/// firmlinked `/Users` or a `/home` partition, which Finder shows inside Macintosh HD.
+fn volume_root(folder: &Path) -> &Path {
+    let device = |path: &Path| fs::metadata(path).map(|metadata| metadata.dev()).ok();
+    folder
+        .ancestors()
+        .find(|path| path.ancestors().count() > 2 && device(path) != path.parent().and_then(device))
+        .unwrap_or(Path::new("/"))
 }
 
 /// The first and last of `times`, as Get Summary Info shows a span of dates.
@@ -253,9 +291,11 @@ fn row(label: &'static str, value: String) -> impl IntoElement {
     row_in(LABEL_WIDTH, label, value)
 }
 
+// Finder's labels end 87 pt in, their values start 93 pt in, and a label stays on a wrapped value's first line.
 fn row_in(label_width: f32, label: &'static str, value: String) -> impl IntoElement {
     HStack::new()
-        .spacing(4.0)
+        .spacing(ROW_GAP)
+        .cross_align(Alignment::Start)
         .child(
             rect()
                 .width(Size::px(label_width))
@@ -267,6 +307,85 @@ fn row_in(label_width: f32, label: &'static str, value: String) -> impl IntoElem
                 .width(Size::px(VALUE_WIDTH + LABEL_WIDTH - label_width))
                 .child(Text::new(value).font(SUBHEADLINE)),
         )
+}
+
+/// One of Get Info's sections: its row, then `content`.
+fn section(title: &'static str, expanded: State<bool>, content: impl IntoElement) -> Element {
+    rect()
+        .width(Size::fill())
+        .padding(SECTION_INSET)
+        .child(
+            DisclosureGroup::new(title)
+                .is_expanded(expanded)
+                .style(|style| DisclosureGroupStyle {
+                    row_height: SECTION_ROW,
+                    font: SUBHEADLINE,
+                    ..style
+                })
+                .child(
+                    rect()
+                        .width(Size::fill())
+                        .padding(SECTION_CONTENT)
+                        .child(content),
+                ),
+        )
+        .into_element()
+}
+
+/// `content` inside a `width` frame in `ink`, drawn as a fill behind the content's own window background.
+fn framed(ink: Role, width: f32, content: impl IntoElement) -> Rect {
+    rect()
+        .padding(width)
+        .background_style(ShapeStyle::Role(ink))
+        .child(
+            rect()
+                .expanded()
+                .background_style(ShapeStyle::Role(Role::WindowBackground))
+                .child(content),
+        )
+}
+
+/// The header's tag field: Finder's square box, its text at the top left.
+fn tags_field(tags: State<String>) -> Element {
+    let (height, margin) = TAG_FIELD;
+    rect()
+        .width(Size::fill())
+        .padding(margin)
+        .child(
+            framed(
+                Role::ControlBorder,
+                1.0,
+                TextField::new(tags, tr!("info-add-tags"))
+                    .width(Size::fill())
+                    .style(|style| TextFieldStyle {
+                        height: TAG_TEXT_HEIGHT,
+                        padding_x: 0.0,
+                        ..style.plain()
+                    }),
+            )
+            .width(Size::fill())
+            .height(Size::px(height)),
+        )
+        .into_element()
+}
+
+/// A General checkbox bound to one of the item's flags (`read`, `write`) and whether the system has the flag: a
+/// change writes it, and a refused write puts the box back.
+fn use_flag(
+    current: State<PathBuf>,
+    read: fn(&Path) -> Option<bool>,
+    write: fn(&Path, bool) -> std::io::Result<()>,
+) -> (State<bool>, bool) {
+    let shown = read(&current.peek());
+    let mut checked = use_state(move || shown.unwrap_or_default());
+    use_side_effect(move || {
+        let on = *checked.read();
+        let path = current.peek().clone();
+        if read(&path).is_some_and(|was| was != on) && write(&path, on).is_err() {
+            checked.set(!on);
+        }
+    });
+    (checked, shown.is_some())
 }
 
 /// A picture's pixel size, read off the UI thread for More Info.
@@ -281,10 +400,22 @@ fn dimensions(path: &Path) -> Option<(u32, u32)> {
 fn preview(path: &Path) -> Element {
     let file = path.is_file();
     if let Some(text) = quick_look::text(path).filter(|_| file) {
-        return ScrollView::new()
-            .width(Size::px(PREVIEW_WIDTH))
-            .height(Size::px(PREVIEW_TEXT_HEIGHT))
-            .child(Text::new(text).font(Font { size: 11, ..MONO }))
+        return rect()
+            .padding(Gaps::new(0.0, 0.0, 0.0, PREVIEW_INDENT))
+            .child(
+                framed(
+                    Role::Outline,
+                    PREVIEW_FRAME,
+                    ScrollView::new().expanded().child(
+                        rect()
+                            .width(Size::fill())
+                            .padding(PREVIEW_TEXT_INSET)
+                            .child(Text::new(text).font(Font { size: 11, ..MONO })),
+                    ),
+                )
+                .width(Size::px(PREVIEW_WIDTH + PREVIEW_FRAME))
+                .height(Size::px(PREVIEW_TEXT_HEIGHT + PREVIEW_FRAME)),
+            )
             .into_element();
     }
     let picture = fs::read(path)
@@ -347,6 +478,9 @@ impl Component for InfoWindow {
             }
         });
         let tag_text = use_state(|| tags::tags(&self.0).join(", "));
+        let (stationery, can_stationery) =
+            use_flag(current, platform::stationery, platform::set_stationery);
+        let (locked, can_lock) = use_flag(current, platform::locked, platform::set_locked);
         use_side_effect(move || {
             let typed = tags::parse(tag_text.read().as_bytes());
             let path = current.peek().clone();
@@ -589,7 +723,8 @@ impl Component for InfoWindow {
         };
         let header = HStack::new()
             .width(Size::fill())
-            .spacing(6.0)
+            .padding(HEADER_PADDING)
+            .spacing(0.0)
             .child(
                 rect()
                     .width(Size::px(44.0))
@@ -627,14 +762,31 @@ impl Component for InfoWindow {
                         .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
                     ),
             );
+        // Finder's checkboxes sit under the rows, their names on the values' column (get-info.md "General").
         let general = VStack::new()
-            .spacing(2.0)
+            .spacing(0.0)
+            .padding(GENERAL_PADDING)
             .cross_align(Alignment::Start)
             .child(row(tr!("info-kind"), platform::kind(&path, is_dir)))
             .child(row(tr!("info-size"), size))
             .child(row(tr!("info-where"), place))
             .child(row(tr!("info-created"), created))
-            .child(row(tr!("info-modified"), date(modified_at)));
+            .child(row(tr!("info-modified"), date(modified_at)))
+            .child(
+                VStack::new()
+                    .spacing(CHECKBOX_GAP)
+                    .padding(Gaps::new(CHECKBOXES_TOP, 0.0, 0.0, CHECKBOX_INSET))
+                    .maybe_child(document.then(|| {
+                        Checkbox::new(tr!("info-stationery"), stationery)
+                            .size(ControlSize::Small)
+                            .disabled(!can_stationery)
+                    }))
+                    .child(
+                        Checkbox::new(tr!("info-locked"), locked)
+                            .size(ControlSize::Small)
+                            .disabled(!can_lock),
+                    ),
+            );
         // The window fits its open sections, as Finder's (get-info.md, "Window").
         // shortcut: a window taller than the screen runs past its bottom; upgrade once BK clamps a fitted window there.
         rect()
@@ -653,61 +805,54 @@ impl Component for InfoWindow {
             .child(
                 VStack::new()
                     .width(Size::fill())
-                    .padding(8.0)
-                    .spacing(8.0)
+                    .spacing(0.0)
                     .cross_align(Alignment::Start)
                     .child(header)
-                    .child(TextField::new(tag_text, tr!("info-add-tags")).width(Size::fill()))
+                    .child(tags_field(tag_text))
                     .child(Divider::new())
-                    .child(
-                        DisclosureGroup::new(tr!("info-general"))
-                            .is_expanded(panes.general)
-                            .child(general),
-                    )
+                    .child(section(tr!("info-general"), panes.general, general))
                     .child(Divider::new())
-                    .child(
-                        DisclosureGroup::new(tr!("info-more-info"))
-                            .is_expanded(panes.more_info)
-                            .child(match *more.read() {
-                                None => Text::new(tr!("info-fetching"))
-                                    .font(SUBHEADLINE)
-                                    .into_element(),
-                                // Finder writes «--» (IN_B4) where it knows nothing.
-                                Some(None) if last_opened.is_none() => {
-                                    Text::new("--").font(SUBHEADLINE).into_element()
-                                }
-                                Some(size) => VStack::new()
-                                    .spacing(2.0)
-                                    .cross_align(Alignment::Start)
-                                    .maybe_child(last_opened.clone().map(|date| {
-                                        row_in(MORE_INFO_LABEL_WIDTH, tr!("info-last-opened"), date)
-                                    }))
-                                    .maybe_child(size.map(|(width, height)| {
-                                        row_in(
-                                            MORE_INFO_LABEL_WIDTH,
-                                            tr!("info-dimensions"),
-                                            format!("{width} × {height}"),
-                                        )
-                                    }))
-                                    .into_element(),
-                            }),
-                    )
+                    .child(section(
+                        tr!("info-more-info"),
+                        panes.more_info,
+                        match *more.read() {
+                            None => Text::new(tr!("info-fetching"))
+                                .font(SUBHEADLINE)
+                                .into_element(),
+                            // Finder writes «--» (IN_B4) where it knows nothing.
+                            Some(None) if last_opened.is_none() => {
+                                Text::new("--").font(SUBHEADLINE).into_element()
+                            }
+                            Some(size) => VStack::new()
+                                .spacing(0.0)
+                                .cross_align(Alignment::Start)
+                                .maybe_child(last_opened.clone().map(|date| {
+                                    row_in(MORE_INFO_LABEL_WIDTH, tr!("info-last-opened"), date)
+                                }))
+                                .maybe_child(size.map(|(width, height)| {
+                                    row_in(
+                                        MORE_INFO_LABEL_WIDTH,
+                                        tr!("info-dimensions"),
+                                        format!("{width} × {height}"),
+                                    )
+                                }))
+                                .into_element(),
+                        },
+                    ))
                     .child(Divider::new())
-                    .child(
-                        DisclosureGroup::new(tr!("info-name-extension"))
-                            .is_expanded(panes.name)
-                            .child(
-                                TextField::new(name_text, "")
-                                    .width(Size::fill())
-                                    .on_submit(Callback::new(submit)),
-                            ),
-                    )
+                    .child(section(
+                        tr!("info-name-extension"),
+                        panes.name,
+                        TextField::new(name_text, "")
+                            .width(Size::fill())
+                            .on_submit(Callback::new(submit)),
+                    ))
                     .child(Divider::new())
-                    .child(
-                        DisclosureGroup::new(tr!("info-comments"))
-                            .is_expanded(panes.comments)
-                            .child(TextField::new(comment, "").width(Size::fill())),
-                    )
+                    .child(section(
+                        tr!("info-comments"),
+                        panes.comments,
+                        TextField::new(comment, "").width(Size::fill()),
+                    ))
                     .child(Divider::new())
                     .maybe_child(document.then(|| {
                         let listed = apps.read().clone();
@@ -736,35 +881,34 @@ impl Component for InfoWindow {
                             )
                             .separator()
                             .item(tr!("open-with-other"));
-                        DisclosureGroup::new(tr!("info-open-with"))
-                            .is_expanded(panes.open_with)
-                            .child(
-                                VStack::new()
-                                    .width(Size::fill())
-                                    .spacing(6.0)
-                                    .child(popup)
-                                    .child(Text::new(tr!("info-open-with-hint")).font(SUBHEADLINE))
-                                    .child(
-                                        Button::new(tr!("info-change-all"))
-                                            .disabled(!changed)
-                                            .on_press(move |_| {
-                                                let mut change_all_shown = change_all_shown;
-                                                change_all_shown.set(true);
-                                            }),
-                                    ),
-                            )
-                            .into_element()
+                        section(
+                            tr!("info-open-with"),
+                            panes.open_with,
+                            VStack::new()
+                                .width(Size::fill())
+                                .spacing(6.0)
+                                .child(popup)
+                                .child(Text::new(tr!("info-open-with-hint")).font(SUBHEADLINE))
+                                .child(
+                                    Button::new(tr!("info-change-all"))
+                                        .disabled(!changed)
+                                        .on_press(move |_| {
+                                            let mut change_all_shown = change_all_shown;
+                                            change_all_shown.set(true);
+                                        }),
+                                ),
+                        )
+                        .into_element()
                     }))
                     .maybe_child(document.then(|| Divider::new().into_element()))
-                    .child(
-                        DisclosureGroup::new(tr!("info-preview"))
-                            .is_expanded(panes.preview)
-                            .child(preview(&path)),
-                    )
+                    .child(section(tr!("info-preview"), panes.preview, preview(&path)))
                     .child(Divider::new())
-                    .child(
-                        DisclosureGroup::new(tr!("info-sharing"))
-                            .is_expanded(panes.sharing)
+                    .child(section(
+                        tr!("info-sharing"),
+                        panes.sharing,
+                        VStack::new()
+                            .width(Size::fill())
+                            .cross_align(Alignment::Start)
                             .child(Text::new(summary).font(SUBHEADLINE))
                             .child(VStack::new().width(Size::fill()).spacing(6.0).children(
                                 accounts.into_iter().zip(chosen).zip(ACCOUNT_SYMBOLS).map(
@@ -813,7 +957,7 @@ impl Component for InfoWindow {
                                     }
                                 }),
                             ),
-                    ),
+                    )),
             )
             .alert(change_all_shown, move || {
                 let app = apps.read().get(*chosen_app.read()).cloned();
@@ -871,6 +1015,12 @@ fn set_image(path: &Path, png: Option<&[u8]>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn where_starts_at_the_startup_disk_for_a_folder_on_it() {
+        assert_eq!(volume_root(Path::new("/")), Path::new("/"));
+        assert_eq!(volume_root(Path::new("/no/such/folder")), Path::new("/"));
+    }
 
     #[test]
     fn with_privilege_changes_read_and_write_and_keeps_execute() {
@@ -991,7 +1141,8 @@ impl Component for SummaryWindow {
         let header =
             HStack::new()
                 .width(Size::fill())
-                .spacing(6.0)
+                .padding(HEADER_PADDING)
+                .spacing(0.0)
                 .child(
                     rect()
                         .width(Size::px(44.0))
@@ -1019,7 +1170,8 @@ impl Component for SummaryWindow {
                         ),
                 );
         let general = VStack::new()
-            .spacing(2.0)
+            .spacing(0.0)
+            .padding(GENERAL_PADDING)
             .cross_align(Alignment::Start)
             .child(row(tr!("info-kind"), kind))
             .child(row(tr!("info-size"), size))
@@ -1029,22 +1181,17 @@ impl Component for SummaryWindow {
         rect().width(Size::px(WINDOW_WIDTH)).child(
             VStack::new()
                 .width(Size::fill())
-                .padding(8.0)
-                .spacing(8.0)
+                .spacing(0.0)
                 .cross_align(Alignment::Start)
                 .child(header)
                 .child(Divider::new())
-                .child(
-                    DisclosureGroup::new(tr!("info-general"))
-                        .is_expanded(panes.general)
-                        .child(general),
-                )
+                .child(section(tr!("info-general"), panes.general, general))
                 .child(Divider::new())
-                .child(
-                    DisclosureGroup::new(tr!("info-name-extension"))
-                        .is_expanded(panes.name)
-                        .child(Text::new(tr!("items-count", count = count))),
-                ),
+                .child(section(
+                    tr!("info-name-extension"),
+                    panes.name,
+                    Text::new(tr!("items-count", count = count)),
+                )),
         )
     }
 }

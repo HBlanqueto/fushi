@@ -14,10 +14,10 @@ use crate::search::{ATTRIBUTES, Attribute, DATE_OPERATORS, DateOperator, Row};
 use crate::view_options::use_field;
 use crate::{format, icons, menus, platform};
 
-// Finder's path bar starts at the folder's disk and ends with the one selected item, if any.
+// Finder's path bar starts at the folder's disk and ends with the one selected item, or column view's chosen items.
 pub fn path_bar(
     current: &Location,
-    selected: Option<PathBuf>,
+    trail: Vec<PathBuf>,
     volumes: &[Volume],
     mut history: State<History<Location>>,
     on_menu: Callback<(String, Location), ()>,
@@ -31,7 +31,7 @@ pub fn path_bar(
             .collect(),
         None => vec![current.clone()],
     };
-    ancestors.extend(selected.map(Location::Local));
+    ancestors.extend(trail.into_iter().map(Location::Local));
     let targets = ancestors.clone();
     let (parts, menu_targets, drop_targets, drag_targets) = (
         ancestors.clone(),

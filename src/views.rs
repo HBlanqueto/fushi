@@ -82,10 +82,16 @@ pub const LIST_COLUMN_WIDTHS: [(usize, f32); 9] = [
     (TAGS, 100.0),
 ];
 // Finder's Kind cell at its default width: 115 pt less 6 pt of inset on each side.
-// Finder's column view, measured: 245 pt columns and rows 22 pt apart; the preview column's content is 203 pt
-// wide, its picture box 269 pt tall.
+// Finder's column view, measured: 245 pt columns and rows 24 pt apart with 18 pt icons at text 13, each 2 pt more
+// for every 3 pt of text (column-view.md "Rows"); in a row's band the icon starts 6 pt in, its name 4 pt after it,
+// and a 10 pt chevron's box ends 2 pt before the band's end. The preview column's content is 203 pt wide, its
+// picture box 269 pt tall.
 const BROWSER_COLUMN_WIDTH: f32 = 245.0;
-const BROWSER_ROW_HEIGHT: f32 = 22.0;
+const BROWSER_ROW_HEIGHT: f32 = 24.0;
+const BROWSER_ICON: f32 = 18.0;
+const BROWSER_LABEL_GAP: f32 = 4.0;
+const BROWSER_BAND_PADDING: (f32, f32) = (6.0, 2.0);
+const BROWSER_CHEVRON: f32 = 10.0;
 const PREVIEW_SIZE: f32 = 203.0;
 const COLUMN_PICTURE: f32 = 269.0;
 // Finder's preview pane is 250 pt at every window width (measured at 920, 1100 and 1400 pt): its
@@ -112,18 +118,26 @@ const FIELD_INSET: f32 = 4.0;
 // Finder's tag field is 33 pt tall; several items' pictures stack at 85 % of the box; a text file's box
 // is round by 6 pt, its text's ink 4 pt under the top and 8 pt in.
 const TAG_FIELD_HEIGHT: f32 = 33.0;
+// Its placeholder starts 5 pt in, on a line as tall as a tag (measured on the 2026-12-10 captures).
+const TAG_FIELD_LINE: f32 = 15.0;
+const TAG_FIELD_INSET: f32 = 5.0;
 const STACKED: f32 = 0.85;
-const TEXT_INSET: (f32, f32) = (2.0, 7.0);
-const TEXT_CORNER: f32 = 6.0;
+// A text preview's box: a 2 pt frame in the outline's ink, radius 5, its text 6 pt in and at the frame's top
+// (column-view.md "Preview column").
+const TEXT_FRAME: f32 = 2.0;
+const TEXT_INSET: (f32, f32) = (0.0, 6.0);
+const TEXT_CORNER: f32 = 5.0;
 // Finder's gallery view, measured with medium thumbnails: the preview fills the content 32 pt in;
-// 48 pt thumbnails sit 11 pt apart, the selected one on a backing 3 pt larger on each side, over a
-// 19 pt scroller.
+// 48 pt thumbnails sit 11 pt apart, the selected one on a backing 3 pt larger on each side, 5 pt above the
+// window's foot: its scroller overlays the strip and takes no room.
 const GALLERY_INSET: f32 = 32.0;
+const GALLERY_CORNER: f32 = 4.0;
 /// Gallery view's thumbnail sizes, small, medium and large (docs/finder-behavior/gallery-view.md "Thumbnail sizes").
 const THUMBNAILS: [f32; 3] = [32.0, 48.0, 64.0];
 const THUMBNAIL_GAP: f32 = 11.0;
 const THUMBNAIL_BACKING: f32 = 3.0;
-const GALLERY_SCROLLER: f32 = 19.0;
+// The strip: its top padding, the backing, then the 5 pt under the backing.
+const GALLERY_FOOT: f32 = THUMBNAIL_BACKING + 5.0;
 // With View Options' «Mostrar nombre de archivo» Finder's strip grows 34 pt for two lines of name and its pitch to 95
 // (gallery-view.md "Filenames under thumbnails").
 const FILENAME_BAND: f32 = 34.0;
@@ -144,7 +158,7 @@ pub fn content(
     column_space: State<Option<Vec<usize>>>,
     columns: (State<Vec<usize>>, State<Vec<usize>>, &[ChainLevel]),
     show_hidden: bool,
-    (current, expanded, content_size): (&Path, State<HashSet<PathBuf>>, (f32, f32)),
+    (current, expanded): (&Path, State<HashSet<PathBuf>>),
     grouping: Option<GroupBy>,
     open_with_menu: Callback<Vec<usize>, Vec<MenuItem>>,
     drop_into: Callback<(Vec<PathBuf>, PathBuf), ()>,
@@ -270,7 +284,6 @@ pub fn content(
             let (items, open) = (items.clone(), Rc::new(open));
             InSafeArea::new(move |insets| {
                 let (open, dropping) = (open.clone(), dropping.clone());
-                let (width, height) = content_size;
                 rect()
                     .expanded()
                     .padding(Gaps::new(insets.top, insets.trailing, insets.bottom, 0.0))
@@ -278,7 +291,6 @@ pub fn content(
                         &items,
                         selection,
                         move |rows| open(rows),
-                        (width - insets.trailing, height - insets.top - insets.bottom),
                         (on_action.clone(), place, grouped),
                         selection_frame.clone(),
                         options,
@@ -303,7 +315,7 @@ pub fn content(
                 items.clone(),
                 current.to_path_buf(),
             );
-            let view = column_view(items, columns, listing, options)
+            let view = column_view(items, columns, listing, (options, on_action.clone()))
                 .on_selection_frame(selection_frame)
                 // shortcut: only the window's own column renames, as the window renames by its items' indexes.
                 .rename_action(move |path: Vec<usize>| {
@@ -492,6 +504,7 @@ impl Component for PreviewPane {
                                     &self.items,
                                     (*pane_width.read() - 2.0 * PREVIEW_INSET, PANE_PICTURE),
                                     *viewport.read(),
+                                    PANE_FONTS,
                                 )
                             })),
                     )
@@ -868,6 +881,37 @@ fn view_bytes(path: &Path, size: f32, previews: bool) -> Option<Bytes> {
     match previews {
         true => item_bytes(path, size),
         false => icons::kind_icon(path, size).or_else(|| item_bytes(path, size)),
+    }
+}
+
+// Finder's gallery shows a file's own picture, with no icon plate, filling the strip's squares; a file without
+// one, and a folder, keep their icons.
+fn gallery_image(item: &Item, size: f32, previews: bool) -> Image {
+    match previews
+        .then(|| icons::picture(&item.path, size, true))
+        .flatten()
+    {
+        Some(picture) => Image::data(picture).size(size),
+        None => view_image(item, size, previews),
+    }
+}
+
+// The big preview: the picture as large as `area` lets it at its own proportions, its corners GALLERY_CORNER round;
+// a file without one, and a folder, show their icons in the area's square (gallery-view.md).
+fn gallery_preview(item: &Item, (width, height): (f32, f32), previews: bool) -> Element {
+    let picture = previews
+        .then(|| icons::picture(&item.path, width.max(height), false))
+        .flatten();
+    match picture.and_then(|png| Some((bk::symbol::pixel_size(&png)?, png))) {
+        Some(((across, down), png)) => {
+            let scale = (width / across as f32).min(height / down as f32);
+            rect()
+                .corner_radius(GALLERY_CORNER)
+                .overflow(Overflow::Clip)
+                .child(Image::data(png).frame(across as f32 * scale, down as f32 * scale))
+                .into_element()
+        }
+        None => view_image(item, width.min(height), previews).into_element(),
     }
 }
 
@@ -1364,7 +1408,9 @@ fn item_menu(chosen: &[&Item], place: MenuPlace, open_with: Vec<MenuItem>) -> Ve
         tag_dots(tags),
         match folder {
             true => CUSTOMIZE_FOLDER.item(tags),
-            false => EDIT_TAGS.item(tags),
+            false => EDIT_TAGS
+                .item(tags)
+                .with_icon(MenuIcon::System(Symbol::Tag)),
         },
         MenuItem::Separator,
         MenuItem::submenu(tr!("quick-actions"), quick_action_items(chosen, customize))
@@ -1599,14 +1645,28 @@ fn list_view(
             })
             .collect(),
     );
-    // Finder draws every column but Name in the secondary label color.
+    // Finder draws every column but Name in the secondary label color, and shortens a kind in the middle
+    // (list-view.md "Kind strings") within the column less its insets, as the table does a Name.
+    let table = TableStyle::tengen();
+    let (widths, text_size) = (columns.widths, options.list_text_size);
     let secondary = |column: usize| {
         let rows = rows.clone();
         move |row: usize| {
-            Text::new(rows[row][column].clone())
-                .foreground_style(ShapeStyle::Role(Role::SecondaryLabel))
-                .line_limit(1)
-                .text_overflow(TextOverflow::Ellipsis)
+            let value = &rows[row][column];
+            Text::new(match column {
+                KIND => {
+                    let width = widths.read().get(KIND).copied().flatten();
+                    let room =
+                        width.unwrap_or_default() - 2.0 * table.padding_x - table.column_shift;
+                    bk::menu::truncate_middle(value, room, |text| {
+                        bk::menu::measure_text(text, text_size)
+                    })
+                }
+                _ => value.clone(),
+            })
+            .foreground_style(ShapeStyle::Role(Role::SecondaryLabel))
+            .line_limit(1)
+            .text_overflow(TextOverflow::Ellipsis)
         }
     };
     // The widths come with the folder's options (LIST_COLUMN_WIDTHS at first), which the header's dividers change.
@@ -1674,10 +1734,15 @@ fn list_view(
     .primary_action(open)
 }
 
+// How much a column's rows and icons grow past text 13: Finder's 22, 24 and 26 pt rows at text 10, 13 and 16.
+fn browser_growth(options: Options) -> f32 {
+    (options.column_text_size - 13.0) * 2.0 / 3.0
+}
+
 // Only the folders on the selected path are read, so a column fills when it opens.
 fn column_node(item: &Item, options: Options) -> TreeNode {
     let node = TreeNode::new(item.display.clone());
-    let icon_size = TableStyle::tengen().icon_size;
+    let icon_size = BROWSER_ICON + browser_growth(options);
     // View Options' «Mostrar íconos» off: the names move to where the icons were.
     match options.column_icons {
         true => node.icon(listed_image(item, icon_size, options.column_icon_preview)),
@@ -1938,7 +2003,12 @@ fn item_at(items: &[Item], path: &[usize], listing: Listing) -> Option<Item> {
 
 /// The preview of `items` in `width`, its picture box at most `tallest` and smaller in a short
 /// `viewport`, as Finder's pane and preview column; keyed by the items, so each choice counts afresh.
-fn preview(items: &[Item], (width, tallest): (f32, f32), viewport: f32) -> Element {
+fn preview(
+    items: &[Item],
+    (width, tallest): (f32, f32),
+    viewport: f32,
+    fonts: (Font, Font),
+) -> Element {
     let paths: Vec<&PathBuf> = items.iter().map(|item| &item.path).collect();
     rect()
         .key(paths)
@@ -1947,9 +2017,15 @@ fn preview(items: &[Item], (width, tallest): (f32, f32), viewport: f32) -> Eleme
             width,
             tallest,
             viewport,
+            fonts,
         })
         .into_element()
 }
+
+// The kind line's and the section titles' faces: the pane's 11 pt and 12 pt bold (preview-pane.md "Fonts"), the
+// preview column's 13 pt for both (measured on the 2026-12-10 captures, cap heights 10 and 10 px).
+const PANE_FONTS: (Font, Font) = (SUBHEADLINE, CALLOUT);
+const COLUMN_FONTS: (Font, Font) = (BODY, BODY);
 
 // Finder's preview (docs/finder-behavior/preview-pane.md): the picture, the name and kind left-aligned
 // under it, Information and Tags; several items show a stack, their count, kinds and total size, and
@@ -1960,6 +2036,7 @@ struct Preview {
     width: f32,
     tallest: f32,
     viewport: f32,
+    fonts: (Font, Font),
 }
 
 impl Component for Preview {
@@ -2183,33 +2260,40 @@ impl Component for Preview {
                     .padding(below(2.0, 0.0))
                     .child(
                         Text::new(second_line)
-                            .font(SUBHEADLINE)
+                            .font(self.fonts.0)
                             .line_limit(1)
                             .foreground_style(ShapeStyle::Role(Role::SecondaryLabel)),
                     ),
             )
-            .child(information(rows, toggle))
+            .child(information(rows, toggle, self.fonts.1))
             .maybe_child(tags_shown.then(|| {
                 rect()
                     .width(Size::fill())
-                    .height(Size::px(34.0))
+                    .height(Size::px(32.0))
                     .main_align(Alignment::End)
                     .padding(below(0.0, 5.0))
-                    .child(Text::new(tr!("tags")).font(CALLOUT).bold(true))
+                    .child(Text::new(tr!("tags")).font(self.fonts.1).bold(true))
             }))
             .maybe_child(tags_shown.then(|| {
                 // Finder's tag field is a borderless strip in the content's colour (the window background
-                // is the role nearest it), its placeholder faint.
-                TokenField::new(tokens, tr!("info-add-tags"))
+                // is the role nearest it), its placeholder faint, at the strip's top and TAG_FIELD_INSET in.
+                rect()
                     .width(Size::fill())
-                    .style(|style| TokenFieldStyle {
-                        height: TAG_FIELD_HEIGHT,
-                        background: StateValue::new(ShapeStyle::Role(Role::WindowBackground)),
-                        placeholder: StateValue::new(ShapeStyle::Role(Role::TertiaryLabel)),
-                        border: None,
-                        shadows: Vec::new(),
-                        ..style
-                    })
+                    .height(Size::px(TAG_FIELD_HEIGHT))
+                    .background_style(ShapeStyle::Role(Role::WindowBackground))
+                    .child(
+                        TokenField::new(tokens, tr!("info-add-tags"))
+                            .width(Size::fill())
+                            .style(|style| TokenFieldStyle {
+                                height: TAG_FIELD_LINE,
+                                padding_x: TAG_FIELD_INSET,
+                                background: StateValue::new(ShapeStyle::Clear),
+                                placeholder: StateValue::new(ShapeStyle::Role(Role::TertiaryLabel)),
+                                border: None,
+                                shadows: Vec::new(),
+                                ..style
+                            }),
+                    )
             }))
     }
 }
@@ -2278,9 +2362,9 @@ fn picture_bytes(item: &Item) -> Option<Vec<u8>> {
         .flatten()
 }
 
-// Finder previews a plain text file as its text in a dark box, in an 11 pt monospaced face.
-// shortcut: plain text is guessed from the first 2 KB, and only that much shows, unscrolled and with no
-// border; read the MIME type and add a scroller when longer files matter.
+// Finder previews a plain text file as its text in a framed dark box, in an 11 pt monospaced face.
+// shortcut: plain text is guessed from the first 2 KB, and only that much shows, unscrolled; read the MIME type and
+// add a scroller when longer files matter.
 fn text_preview(item: &Item, (width, height): (f32, f32)) -> Option<Element> {
     let mut head = [0; 2048];
     let read = fs::File::open(&item.path)
@@ -2308,23 +2392,34 @@ fn text_preview(item: &Item, (width, height): (f32, f32)) -> Option<Element> {
         rect()
             .width(Size::px(width))
             .height(Size::px(height))
-            .padding(Gaps::new(
-                TEXT_INSET.0,
-                TEXT_INSET.1,
-                TEXT_INSET.1,
-                TEXT_INSET.1,
-            ))
+            .padding(TEXT_FRAME)
             .corner_radius(TEXT_CORNER)
-            .overflow(Overflow::Clip)
-            .background_style(ShapeStyle::Role(Role::WindowBackground))
-            .child(Text::new(text.to_owned()).font(font))
+            .background_style(ShapeStyle::Role(Role::Outline))
+            .child(
+                rect()
+                    .expanded()
+                    .padding(Gaps::new(
+                        TEXT_INSET.0,
+                        TEXT_INSET.1,
+                        TEXT_INSET.1,
+                        TEXT_INSET.1,
+                    ))
+                    .corner_radius(TEXT_CORNER - TEXT_FRAME)
+                    .overflow(Overflow::Clip)
+                    .background_style(ShapeStyle::Role(Role::WindowBackground))
+                    .child(Text::new(text.to_owned()).font(font)),
+            )
             .into_element(),
     )
 }
 
 // «Información» with Show More at its right, then the rows with a value: each title on the left and its
 // value on the right, wrapping as Finder's long color profile does, a hairline between rows.
-fn information(rows: Vec<(&'static str, Option<String>)>, toggle: Option<Element>) -> Element {
+fn information(
+    rows: Vec<(&'static str, Option<String>)>,
+    toggle: Option<Element>,
+    title: Font,
+) -> Element {
     let row = |title: &'static str, value: String| {
         HStack::new()
             .width(Size::fill())
@@ -2361,11 +2456,9 @@ fn information(rows: Vec<(&'static str, Option<String>)>, toggle: Option<Element
                 .height(Size::px(INFO_ROW_HEIGHT))
                 .cross_align(Alignment::Center)
                 .child(
-                    rect().width(Size::flex(1.0)).child(
-                        Text::new(tr!("preview-information"))
-                            .font(CALLOUT)
-                            .bold(true),
-                    ),
+                    rect()
+                        .width(Size::flex(1.0))
+                        .child(Text::new(tr!("preview-information")).font(title).bold(true)),
                 )
                 .maybe_child(toggle),
         );
@@ -2379,7 +2472,7 @@ fn column_view(
     items: &[Item],
     (browser_path, rows, chain): (State<Vec<usize>>, State<Vec<usize>>, &[ChainLevel]),
     listing: Listing,
-    options: Options,
+    (options, on_action): (Options, Callback<String, ()>),
 ) -> Browser {
     let prefix = chain_prefix(chain);
     let path = browser_path.read().clone();
@@ -2390,7 +2483,11 @@ fn column_view(
         .sizes_columns_to_fit(options.column_fits_names)
         .style(move |style| OutlineViewStyle {
             column_width: BROWSER_COLUMN_WIDTH,
-            row_height: BROWSER_ROW_HEIGHT,
+            row_height: BROWSER_ROW_HEIGHT + browser_growth(options),
+            icon_size: BROWSER_ICON + browser_growth(options),
+            spacing: BROWSER_LABEL_GAP,
+            column_padding: BROWSER_BAND_PADDING,
+            chevron_size: BROWSER_CHEVRON,
             font: Font {
                 size: options.column_text_size as u32,
                 ..style.font
@@ -2412,16 +2509,44 @@ fn column_view(
             .collect();
         match chosen.is_empty() {
             true => rect().into_element(),
-            false => ScrollView::new()
-                .expanded()
-                .child(preview(
-                    &chosen,
-                    (PREVIEW_SIZE, COLUMN_PICTURE),
-                    f32::INFINITY,
-                ))
-                .into_element(),
+            false => ColumnPreview {
+                items: chosen,
+                on_action: on_action.clone(),
+            }
+            .into_element(),
         }
     })
+}
+
+// Finder's preview column: the preview, then the Quick Actions band at its foot, as the preview pane's.
+// shortcut: Option does not turn Rotate Left into Rotate Right here, as it does in the pane.
+#[derive(PartialEq)]
+struct ColumnPreview {
+    items: Vec<Item>,
+    on_action: Callback<String, ()>,
+}
+
+impl Component for ColumnPreview {
+    fn render(&self) -> impl IntoElement {
+        let choices = preview_options::use_choices();
+        let band = choices.read().shows(
+            preview_options::kind_of(&self.items),
+            preview_options::QUICK_ACTIONS,
+        );
+        VStack::new()
+            .expanded()
+            .spacing(0.0)
+            .content(Content::flex())
+            .child(rect().width(Size::fill()).height(Size::flex(1.0)).child(
+                ScrollView::new().expanded().child(preview(
+                    &self.items,
+                    (PREVIEW_SIZE, COLUMN_PICTURE),
+                    f32::INFINITY,
+                    COLUMN_FONTS,
+                )),
+            ))
+            .maybe_child(band.then(|| quick_actions(&self.items, self.on_action.clone(), false)))
+    }
 }
 
 /// Gallery's selection after `key`, as Finder's strip: ← and → step, ⇧ extends from the first chosen item, ⌥ and
@@ -2469,7 +2594,6 @@ fn gallery_view(
     items: &[Item],
     mut selection: State<Vec<usize>>,
     open: impl Fn(Vec<usize>) + 'static,
-    (width, height): (f32, f32),
     (on_action, place, grouped): (Callback<String, ()>, MenuPlace, bool),
     selection_frame: Callback<Area, ()>,
     options: Options,
@@ -2477,13 +2601,19 @@ fn gallery_view(
     let thumbnail = THUMBNAILS[options.thumbnail_size.min(THUMBNAILS.len() - 1)];
     let strip = thumbnail
         + 2.0 * THUMBNAIL_BACKING
-        + GALLERY_SCROLLER
+        + GALLERY_FOOT
         + if options.gallery_filenames {
             FILENAME_BAND
         } else {
             0.0
         };
-    let preview = (width.min(height - strip) - 2.0 * GALLERY_INSET).max(thumbnail);
+    let room = move |width: f32, height: f32| {
+        let side = |length: f32| (length - 2.0 * GALLERY_INSET).max(thumbnail);
+        (side(width), side(height))
+    };
+    // Drawn before its first layout, the preview's picture load was dropped by the redraw at the real size and never ended.
+    let area = use_state(|| None::<(f32, f32)>);
+    let preview = *area.read();
     let open = Rc::new(open);
     let selected = selection.read().clone();
     let chosen = selected.last().copied();
@@ -2512,8 +2642,9 @@ fn gallery_view(
             .height(Size::px(thumbnail + 2.0 * THUMBNAIL_BACKING))
             .center()
             .corner_radius(THUMBNAIL_BACKING * 2.0)
+            // Finder's backing is the tertiary label's ink: 565656 over the dark content, bdbdbd over the light.
             .maybe(chosen == Some(index), |thumbnail| {
-                thumbnail.background_style(ShapeStyle::Role(Role::SystemFill))
+                thumbnail.background_style(ShapeStyle::Role(Role::TertiaryLabel))
             })
             .map(
                 (chosen == Some(index)).then(|| selection_frame.clone()),
@@ -2550,7 +2681,7 @@ fn gallery_view(
                 }
             })
             .context_menu(menu, on_action.clone())
-            .child(view_image(item, thumbnail, options.gallery_icon_preview));
+            .child(gallery_image(item, thumbnail, options.gallery_icon_preview));
         match options.gallery_filenames {
             true => VStack::new()
                 .spacing(2.0)
@@ -2616,20 +2747,30 @@ fn gallery_view(
                 .height(Size::flex(1.0))
                 .padding(GALLERY_INSET)
                 .center()
-                .maybe_child(chosen.and_then(|index| items.get(index)).map(|item| {
-                    // The big preview drags the selection, as a tile does in the other views.
-                    let payload = drag_payload(items);
-                    // Freya keeps one pointer-down handler per element, and the menu's is one: it sits on the image
-                    // inside, so it does not replace the drag's (L56).
-                    drag.attach(
-                        rect().child(
-                            rect()
-                                .context_menu(selection_menu.clone(), on_action.clone())
-                                .child(view_image(item, preview, options.gallery_icon_preview)),
-                        ),
-                        move || payload(selection.peek().clone()),
-                    )
-                })),
+                .on_sized(move |event: Event<SizedEventData>| {
+                    let mut area = area;
+                    area.set_if_modified(Some(room(event.area.width(), event.area.height())));
+                })
+                .maybe_child(preview.zip(chosen.and_then(|index| items.get(index))).map(
+                    |(preview, item)| {
+                        // The big preview drags the selection, as a tile does in the other views.
+                        let payload = drag_payload(items);
+                        // Freya keeps one pointer-down handler per element, and the menu's is one: it sits on the image
+                        // inside, so it does not replace the drag's (L56).
+                        drag.attach(
+                            rect().child(
+                                rect()
+                                    .context_menu(selection_menu.clone(), on_action.clone())
+                                    .child(gallery_preview(
+                                        item,
+                                        preview,
+                                        options.gallery_icon_preview,
+                                    )),
+                            ),
+                            move || payload(selection.peek().clone()),
+                        )
+                    },
+                )),
         )
         .child({
             // A thumbnail drags the selection its press made, as a tile does in the other views; the strip holds the

@@ -19,6 +19,7 @@ type Key = (PathBuf, u32, u64);
 thread_local! {
     static CACHE: RefCell<HashMap<Key, Option<Bytes>>> = RefCell::new(HashMap::new());
     static KINDS: RefCell<HashMap<Key, Option<Bytes>>> = RefCell::new(HashMap::new());
+    static PICTURES: RefCell<HashMap<(Key, bool), Option<Bytes>>> = RefCell::new(HashMap::new());
     // Customize Folder's symbols by name, as the platform draws them.
     static SYMBOLS: RefCell<HashMap<String, Option<Bytes>>> = RefCell::new(HashMap::new());
     static THUMBNAILS_ARRIVED: Cell<u64> = const { Cell::new(0) };
@@ -109,6 +110,22 @@ pub fn kind_icon(path: &Path, size: f32) -> Option<Bytes> {
             .borrow_mut()
             .entry((path.to_path_buf(), pixels, platform::icon_revision()))
             .or_insert_with(|| platform::icon(path, pixels, false).map(Bytes::from))
+            .clone()
+    })
+}
+
+/// A file's own picture, not its icon, at its own proportions within `size`, or `filled` and cropped to it, as
+/// Finder's gallery shows it; None for a folder, or until the platform made it.
+pub fn picture(path: &Path, size: f32, filled: bool) -> Option<Bytes> {
+    let pixels = pixels(size);
+    PICTURES.with(|pictures| {
+        pictures
+            .borrow_mut()
+            .entry((
+                (path.to_path_buf(), pixels, platform::icon_revision()),
+                filled,
+            ))
+            .or_insert_with(|| platform::picture(path, pixels, filled).map(Bytes::from))
             .clone()
     })
 }
@@ -245,6 +262,11 @@ fn forget_changed_icons() {
         return;
     }
     let revision = platform::icon_revision();
+    PICTURES.with(|pictures| {
+        pictures.borrow_mut().retain(|((path, pixels, _), _), _| {
+            !restyled.contains(path) && !changed.contains(&(path.clone(), *pixels))
+        })
+    });
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         for (path, pixels) in changed {

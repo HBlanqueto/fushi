@@ -43,7 +43,7 @@ Source: `ax tree <win> 0.2 5`, [gallery-view-default.png](../reference/finder-be
 | Horizontal scroller | (221,774) 880 × 19 | scrolls the strip |
 | Path bar | from y=791 | unchanged |
 
-- The large preview is Quick Look. A text file shows a scrollable text view inside a rounded box (2 px border rgb(42,42,42) on rgb(30,30,30)). An image fills the area, scaled to fit.
+- The large preview is Quick Look. A text file shows a scrollable text view inside a rounded box (2 px border rgb(42,42,42) on rgb(30,30,30)). An image fills the area, scaled to fit. In the 1100 × 700 windows of the 2026-12-10 captures a 600 × 400 PNG shows ≈784 × 523 and the Sonoma picture ≈525 × 524: scaled up to the area's height, past the square of its shorter side.
 - With nothing selected, the preview area is empty.
 - Thumbnails are content previews when «Mostrar ícono de vista previa» is on. Text files appear as white pages; other files show their icon.
 - Background rgb(31,31,32).
@@ -76,6 +76,7 @@ Source: `ax tree <win> 0.2 5`, [gallery-view-default.png](../reference/finder-be
 - A rounded rectangle rgb(86,86,87) sits behind the thumbnail, extending 3 pt on each side (54 × 54 for a 48 pt thumbnail).
 - It looks the same in active and inactive windows; no accent colour is used. Source: pixels of the active and inactive captures, [gallery-view-image.png](../reference/finder-behavior/gallery-view-image.png).
 - On a white thumbnail (a text file) only the 3 pt ring shows.
+- In the 2026-12-10 Finder captures (`fushi-lab/compare-2026-12-10`, raw pixels) the backing is rgb(86,86,86) dark and rgb(189,189,189) light, the tertiary label's ink, radius about 7. The strip's thumbnails are the pictures themselves, filling 48 × 48 (a text file is a full white square). The large preview is the picture itself too: corner radius about 4, no rim, no shadow, a transparent PNG kept transparent. The overlay scroller takes no room: the backing ends 5 px above the window's foot.
 
 ## Preview pane
 

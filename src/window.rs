@@ -964,10 +964,19 @@ impl Component for FinderWindow {
             let mut column_rows = column_rows;
             column_rows.set(Vec::new());
         });
+        // A chosen item leads the browser's rows; with none, the browser's keys act in the window folder's own column,
+        // as Finder's type-select, Tab and arrows do there.
         use_side_effect(move || {
             let prefix = views::chain_prefix(&column_chain.read());
+            let inside = column_path.read().clone();
+            if let Some(&last) = inside.last()
+                && column_rows.peek().is_empty()
+            {
+                let mut column_rows = column_rows;
+                column_rows.set(vec![last]);
+            }
             let mut browser_path = browser_path;
-            browser_path.set_if_modified([prefix, column_path.read().clone()].concat());
+            browser_path.set_if_modified([prefix, inside].concat());
         });
         // A choice in a column above the window's folder moves the window, as Finder's shows the chosen folder,
         // or a chosen file's folder with the file chosen. A path that goes on inside that folder, as a drag's
@@ -1424,7 +1433,21 @@ impl Component for FinderWindow {
                 _ if id == BACK.id => history.write().back(),
                 _ if id == FORWARD.id => history.write().forward(),
                 _ if id == ENCLOSING_FOLDER.id => {
+                    // Column view's target is its last choice, the window's folder with none: ⌘↑ chooses one column to
+                    // the left, as Finder's browser, whose columns stay (column-view.md "Selecting a folder vs a file").
+                    let columns = *mode.peek() == ViewMode::Columns;
+                    let path = column_path.peek().clone();
+                    if let Some((_, rest)) = path.split_last().filter(|_| columns) {
+                        let (mut column_path, mut column_rows) = (column_path, column_rows);
+                        column_rows.set(rest.last().copied().into_iter().collect());
+                        column_path.set(rest.to_vec());
+                        return;
+                    }
                     let here = history.read().current().clone();
+                    let here = match enclosing(&here, &volumes.peek()) {
+                        Some(parent @ Location::Local(_)) if columns => parent,
+                        _ => here,
+                    };
                     match enclosing_choosing(&here, &volumes.peek()) {
                         Some((Location::Local(parent), chosen)) => files.select_in(parent, chosen),
                         Some((parent, _)) => history.write().push(parent),
@@ -1828,6 +1851,18 @@ impl Component for FinderWindow {
                 .iter()
                 .filter_map(|&index| listed.get(index).cloned())
                 .collect()
+        };
+        // The path bar runs on to the one chosen item; in column view, through every chosen column (column-view.md).
+        let trail: Vec<PathBuf> = match (*mode.read() == ViewMode::Columns, &selected[..]) {
+            (true, _) => {
+                let mut chosen = column_chosen.read().clone();
+                if column_rows.read().len() > 1 {
+                    chosen.pop();
+                }
+                chosen
+            }
+            (false, [item]) => vec![item.path.clone()],
+            _ => Vec::new(),
         };
         let ejectable = selected
             .iter()
@@ -2293,6 +2328,16 @@ impl Component for FinderWindow {
         });
         let searching =
             !search.read().is_empty() || !criteria.read().is_empty() || !tokens.read().is_empty();
+        // Column view titles the window with the deepest chosen folder, as Finder's (column-view.md "Selecting a
+        // folder vs a file").
+        let titled = views::column_folders(
+            &items.read(),
+            &column_path.read(),
+            (*sort_order.read(), *show_hidden.read()),
+        )
+        .pop()
+        .filter(|_| *mode.read() == ViewMode::Columns)
+        .map_or_else(|| location.clone(), Location::Local);
         // Sort By None in icon view is Finder's free arrangement; groups and search results stay arranged.
         let free_arrangement = (*mode.read() == ViewMode::Icons
             && arrangement.read().is_none()
@@ -2341,7 +2386,7 @@ impl Component for FinderWindow {
             column_space,
             (browser_path, column_rows, &column_chain.read()),
             *show_hidden.read(),
-            (&current, expanded, *content_size.read()),
+            (&current, expanded),
             *grouping.read(),
             open_with_menu,
             Callback::new(move |(sources, folder)| files.drop_into(sources, folder)),
@@ -2436,10 +2481,7 @@ impl Component for FinderWindow {
                     .maybe_child((*path_bar_shown.read() || *option_held.read()).then(|| {
                         bars::path_bar(
                             &location,
-                            match &selected[..] {
-                                [item] => Some(item.path.clone()),
-                                _ => None,
-                            },
+                            trail.clone(),
                             &volumes.read(),
                             history,
                             path_menu.clone(),
@@ -2493,7 +2535,7 @@ impl Component for FinderWindow {
                         other_column_space,
                         (other_column_path, other_column_rows, &[]),
                         *show_hidden.read(),
-                        (&path, other_expanded, (0.0, 0.0)),
+                        (&path, other_expanded),
                         view.grouping(),
                         Callback::new(|_: Vec<usize>| Vec::new()),
                         Callback::new(move |(sources, folder)| files.drop_into(sources, folder)),
@@ -2519,7 +2561,7 @@ impl Component for FinderWindow {
                                 || {
                                     bars::path_bar(
                                         &folder,
-                                        None,
+                                        Vec::new(),
                                         &volumes.read(),
                                         other_history,
                                         pane_menu,
@@ -2695,10 +2737,10 @@ impl Component for FinderWindow {
                         ),
                         false => match (
                             preferences.read().show_posix_path_in_title,
-                            location.as_local(),
+                            titled.as_local(),
                         ) {
                             (true, Some(path)) => path.display().to_string(),
-                            _ => sidebar::location_name(&places, &location),
+                            _ => sidebar::location_name(&places, &titled),
                         },
                     },
                     history,
