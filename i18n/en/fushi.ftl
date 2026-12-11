@@ -693,6 +693,8 @@ quick-look-forward = Forward
 quick-look-play = Play
 quick-look-pause = Pause
 quick-look-index-sheet = Display Index Sheet
+quick-look-exit-full-screen = Exit Full Screen
+quick-look-close = Close
 info-title-several = Multiple Item Info
 items-count = { $count ->
     [one] 1 item

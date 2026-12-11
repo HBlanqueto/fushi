@@ -146,6 +146,19 @@ The live File menu item reads «Vista rápida» (Quick Look, ⌘Y) with 0, 1 and
 1. AXPress on the close button removes the panel. `ax wins` no longer lists it. `ql.sh` did this before each new open.
 2. Pressing Space again also closes the panel, per the Apple Mac User Guide (https://support.apple.com/guide/mac-help/view-and-edit-files-with-quick-look-mh14119/mac) **(not measured: no keyboard events allowed)**.
 
+## Full screen
+
+Measured 2026-12-11 on macOS 27.2: `imagen.png` in Quick Look, the panel's full-screen button pressed through Accessibility, the pointer moved by real events (allowed by the owner for this check). Captures: `fushi-lab/ql-2026-12-11/finder-ql-fullscreen.png` and `finder-ql-fs-*.png`.
+
+1. The panel leaves its window: a black window covers the whole display, the picture is scaled to fit the screen (a 104 pt icon fills its height), and the panel's bar is gone.
+2. Moving the pointer shows a glass capsule of controls centered at the screen's foot: its window is 191 × 64 pt with its bottom 72 pt above the screen's edge. It holds Share, a divider, Exit Full Screen (arrows pointing inward) and Close (a circled ×). It is not in the AX tree.
+3. The capsule goes 1 to 2 s after the pointer stops (visible 1 s after the last move, gone at 2 s), and comes back with the next move.
+4. Exit Full Screen returns to the panel at its size; Close closes Quick Look.
+
+## Light mode
+
+Measured the same day with the Mac in Light: the close and full-screen discs are #343434 with the glyph cut out (#9c9c9c in Dark), the text black; the panel's material is light. Captures: `finder-light-image.png`, `finder-light-generic.png`, `finder-light-blur-onscreen.png`.
+
 ## Open and close animation
 
 Measured 2026-12-11 on macOS 27.2, 1x display, with [probe/cap2.swift](probe/cap2.swift) (`f:<wid>`, Finder's windows only) on `imagen.png` (104 pt icon) in a lab window, triggered by Accessibility only: the item's context menu «Vista rápida» (an `AXPress` on the menu item) and the panel's close button. The Finder window lay under another app's window and drew at about 60 Hz; the panel floats above it.
@@ -158,7 +171,7 @@ Measured 2026-12-11 on macOS 27.2, 1x display, with [probe/cap2.swift](probe/cap
 
 - Light appearance: the system is in Dark mode.
 - Space to open and close, arrow keys to step items, ⌘Return for the index sheet, and Option for Rotate Right. These need keyboard events. Apple's guide covers them: https://support.apple.com/guide/mac-help/view-and-edit-files-with-quick-look-mh14119/mac.
-- Full screen mode and the slideshow (⌥⌘Y): not entered, so the full-screen controls were not measured.
+- The slideshow (⌥⌘Y): not entered, so its controls were not measured.
 - Whether the panel hides when Finder is inactive, as the Inspector does: testing it needs another app activated, which was not tried.
 - Why the panel did not follow one AX selection change in the lab window while open, yet followed other windows' selections. One trial only, so this is inconclusive.
 - Open/close animation: see above.

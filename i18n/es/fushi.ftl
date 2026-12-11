@@ -688,6 +688,8 @@ quick-look-forward = Adelante
 quick-look-play = Reproducir
 quick-look-pause = Pausa
 quick-look-index-sheet = Mostrar hoja de índice
+quick-look-exit-full-screen = Salir de pantalla completa
+quick-look-close = Cerrar
 info-title-several = Información de varios elementos
 items-count = { $count ->
     [one] 1 elemento

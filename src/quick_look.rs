@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use bk::WindowGlass;
 use bk::app::{COPY, OpenWindowAction, Publisher, use_dismiss_window, use_published};
@@ -12,7 +13,7 @@ use bk::platform::{Timers, WindowControls};
 use bk::prelude::*;
 use bk::traffic::WindowButton;
 use bk::views::table::Visibility;
-use torin::prelude::Gaps;
+use torin::prelude::{Gaps, Position};
 
 use crate::folder::{self, Item};
 use crate::localize::tr;
@@ -45,6 +46,9 @@ const THUMBNAIL: f32 = 800.0;
 const THUMBNAIL_PIXELS: u32 = 1024;
 // shortcut: the slideshow's pace was not measured in Finder (quick-look.md leaves full screen unentered).
 const SLIDE_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+// Finder's full-screen controls: 72 pt over the screen's foot, gone 1–2 s after the pointer stops (quick-look.md "Full screen").
+const HUD_BOTTOM: f32 = 72.0;
+const HUD_HIDES_AFTER: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// The value Fushi's Quick Look window opens with: one panel serves every window, as Finder's.
 #[derive(Clone, PartialEq)]
@@ -200,6 +204,24 @@ impl Component for QuickLookPanel {
                 }
             }
         });
+        let hud_shown = use_state(|| true);
+        let hud_serial = use_hook(|| Rc::new(Cell::new(0u64)));
+        let reveal_hud = {
+            let (timers, serial) = (Timers::get(), hud_serial.clone());
+            move || {
+                let mut hud = hud_shown;
+                hud.set_if_modified(true);
+                let shown = serial.get() + 1;
+                serial.set(shown);
+                let serial = serial.clone();
+                timers.after(HUD_HIDES_AFTER, move || {
+                    if serial.get() == shown {
+                        let mut hud_shown = hud_shown;
+                        hud_shown.set(false);
+                    }
+                });
+            }
+        };
         let ticker = use_hook(move || {
             Timers::get().every(SLIDE_EVERY, move || {
                 if !*playing.peek() {
@@ -333,25 +355,10 @@ impl Component for QuickLookPanel {
         });
         // Finder's Share sits left of the open button, for every item (quick-look.md "Title bar").
         let bar = match &item {
-            Some(item) => {
-                let paths = vec![item.path.clone()];
-                bar.toolbar(bar_item(
-                    ToolbarItemPlacement::PrimaryAction,
-                    MenuButton::system_image(
-                        tr!("share"),
-                        Symbol::SquareAndArrowUp,
-                        toolbar::share_items(std::slice::from_ref(item)),
-                    )
-                    .on_activate(Callback::new(move |id: String| {
-                        if id == toolbar::SHARE_MAIL {
-                            let mut sharing = sharing;
-                            sharing.set(Some(paths.clone()));
-                        } else if id == COPY.id {
-                            Pasteboard::general().copy(&paths);
-                        }
-                    })),
-                ))
-            }
+            Some(item) => bar.toolbar(bar_item(
+                ToolbarItemPlacement::PrimaryAction,
+                share_button(item, sharing),
+            )),
             None => bar,
         };
         let bar = match (open_label.read().clone(), &item) {
@@ -364,11 +371,52 @@ impl Component for QuickLookPanel {
             }
             _ => bar,
         };
+        // Finder's full screen: black, the picture as large as the screen fits it, and a capsule of controls that
+        // shows while the pointer moves (quick-look.md "Full screen").
+        let controls = WindowControls::get();
+        let full = controls.status.read().fullscreen && !in_sheet;
+        let full_screen = item.as_ref().filter(|_| full).map(|item| {
+            let screen = *Platform::get().current_window().root_size.read();
+            let shown = full_screen_picture(item, (screen.width, screen.height))
+                .or_else(|| preview.clone())
+                .map(|picture| picture.into_element());
+            let hud = rect()
+                .position(Position::new_absolute().left(0.0).bottom(HUD_BOTTOM))
+                .width(Size::fill())
+                .direction(Direction::Horizontal)
+                .main_align(Alignment::Center)
+                .child(
+                    ToolGroup::new()
+                        .child(share_button(item, sharing))
+                        .child(
+                            IconButton::new(Symbol::Contract, tr!("quick-look-exit-full-screen"))
+                                .on_press(move |_| controls.toggle_fullscreen()),
+                        )
+                        .child(
+                            IconButton::new(Symbol::XMarkCircle, tr!("quick-look-close")).on_press(
+                                {
+                                    let dismiss = dismiss.clone();
+                                    move |_| dismiss.dismiss()
+                                },
+                            ),
+                        ),
+                );
+            rect()
+                .expanded()
+                .center()
+                .background(Color::BLACK)
+                .on_global_pointer_move(move |_| reveal_hud())
+                .maybe_child(shown)
+                .maybe_child(hud_shown.read().then_some(hud))
+        });
         // The bar fills the window, so the panel takes its width from the preview.
         // Finder's panel is one material over what lies behind it, solid under Reduce Transparency.
         WindowGlass::new(
             VStack::new()
-                .width(Size::px(width))
+                .width(match full_screen.is_some() {
+                    true => Size::fill(),
+                    false => Size::px(width),
+                })
                 .a11y_focusable(true)
                 .a11y_auto_focus(true)
                 .on_global_key_down(move |event: Event<KeyboardEventData>| {
@@ -408,10 +456,42 @@ impl Component for QuickLookPanel {
                     Key::Character(typed) if typed == " " => dismiss.dismiss(),
                     _ => {}
                 })
-                .child(bar)
-                .maybe_child(preview),
+                .maybe(full_screen.is_none(), |stack| {
+                    stack.child(bar).maybe_child(preview)
+                })
+                .maybe_child(full_screen),
         )
     }
+}
+
+// A picture scaled to fit the screen, as Finder's full screen shows it, larger than its pixels when it is small.
+fn full_screen_picture(item: &Item, (width, height): (f32, f32)) -> Option<Element> {
+    let bytes = fs::read(&item.path).ok()?;
+    let (pixels_wide, pixels_high) = bk::symbol::pixel_size(&bytes)?;
+    let scale = (width / pixels_wide as f32).min(height / pixels_high as f32);
+    Some(
+        Image::data(bytes)
+            .frame(pixels_wide as f32 * scale, pixels_high as f32 * scale)
+            .into_element(),
+    )
+}
+
+// Finder's Share: Mail through the Email portal and Copy, as the toolbar's (toolbar-buttons.md §4).
+fn share_button(item: &Item, sharing: State<Option<Vec<PathBuf>>>) -> MenuButton {
+    let paths = vec![item.path.clone()];
+    MenuButton::system_image(
+        tr!("share"),
+        Symbol::SquareAndArrowUp,
+        toolbar::share_items(std::slice::from_ref(item)),
+    )
+    .on_activate(Callback::new(move |id: String| {
+        if id == toolbar::SHARE_MAIL {
+            let mut sharing = sharing;
+            sharing.set(Some(paths.clone()));
+        } else if id == COPY.id {
+            Pasteboard::general().copy(&paths);
+        }
+    }))
 }
 
 // Quick Look's bar draws its items without the toolbar's glass (quick-look.md "Title bar").
