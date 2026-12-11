@@ -214,6 +214,16 @@ impl Component for FinderWindow {
         // Finder shows a hidden path bar while ⌥ is held (Apple's «Path bar»).
         let option_held = use_state(|| false);
         let status_bar_shown = use_app_storage("show_status_bar", false);
+        // Finder's status bar grows or shrinks the window by its height, top edge fixed (micro-animations.md §9).
+        let status_bar_was = use_hook(|| Rc::new(Cell::new(*status_bar_shown.peek())));
+        if status_bar_was.get() != *status_bar_shown.read() {
+            status_bar_was.set(*status_bar_shown.peek());
+            let height = match *status_bar_shown.peek() {
+                true => bars::STATUS_BAR_HEIGHT,
+                false => -bars::STATUS_BAR_HEIGHT,
+            };
+            bk::platform::WindowControls::get().grow_height(height);
+        }
         let toolbar_shown = use_app_storage("show_toolbar", true);
         // Finder's new windows take the sidebar width last set.
         let sidebar_width = use_app_storage("sidebar_width", 229.0f32);

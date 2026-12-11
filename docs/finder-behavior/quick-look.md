@@ -148,12 +148,11 @@ The live File menu item reads «Vista rápida» (Quick Look, ⌘Y) with 0, 1 and
 
 ## Open and close animation
 
-**(not measured, from general knowledge; [animations.md](animations.md) does not cover it.)**
+Measured 2026-12-11 on macOS 27.2, 1x display, with [probe/cap2.swift](probe/cap2.swift) (`f:<wid>`, Finder's windows only) on `imagen.png` (104 pt icon) in a lab window, triggered by Accessibility only: the item's context menu «Vista rápida» (an `AXPress` on the menu item) and the panel's close button. The Finder window lay under another app's window and drew at about 60 Hz; the panel floats above it.
 
-1. On open, the panel zooms out of the selected item's icon in the Finder window to its final frame, fading in as it grows.
-2. On close, it shrinks back into the icon.
-3. When the icon is not visible, the panel fades in and out in place.
-4. Each phase is short, about a quarter of a second.
+1. **Open.** The panel appears about 550 ms after the press (the preview loads first) at the icon's place and grows to its frame (370 × 300 here) in about 240 ms. Its height from the icon's 104 pt fits cubic-bezier(0.08, 0.89, 0.33, 0.97) over 239 ms (rms 0.9 pt): t50 at 18 ms, t90 at 93 ms, settled at 180 ms. The content is drawn at full opacity from the first frame: a zoom, not a fade.
+2. **Close.** About 20 ms after the press the panel shrinks back into the icon in about 200 ms: its height fits cubic-bezier(0.32, 0, 0.60, 1) over 197 ms (rms 0.9 pt), its top edge (0.35, 0.07, 0.53, 1) over 199 ms; t50 at 108 ms. It ends on the icon's picture.
+3. **Icon not visible:** not measured.
 
 ## What could not be measured
 

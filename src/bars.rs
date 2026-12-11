@@ -409,6 +409,9 @@ pub fn path_menu(current: &Location) -> Vec<MenuItem> {
         .collect()
 }
 
+/// Finder's status bar, in points: the window grows by it when the bar shows.
+pub const STATUS_BAR_HEIGHT: f32 = 28.0;
+
 pub fn status_bar(
     space: Option<u64>,
     count: usize,
@@ -438,7 +441,7 @@ pub fn status_bar(
     };
     rect()
         .width(Size::fill())
-        .height(Size::px(28.0))
+        .height(Size::px(STATUS_BAR_HEIGHT))
         .center()
         .child(
             rect()
