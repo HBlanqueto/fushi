@@ -1330,11 +1330,16 @@ fn item_menu(chosen: &[&Item], place: MenuPlace, open_with: Vec<MenuItem>) -> Ve
     let package = only.is_some_and(|item| platform::is_package(&item.path));
     let folder = only.is_some_and(|item| item.is_dir) && !package;
     let alias = only.is_some_and(|item| item.path.is_symlink());
-    let zipped = only.is_some_and(|item| {
-        item.path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
-    });
+    let extension_is = |wanted: &str| {
+        only.is_some_and(|item| {
+            item.path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case(wanted))
+        })
+    };
+    let zipped = extension_is("zip");
+    // A launcher is Linux's app; Finder offers no Open With for an app.
+    let launcher = extension_is("desktop");
     let mut menu = Vec::new();
     if only.is_some_and(|item| crate::resume::is_kept(&item.path)) {
         menu.extend([RESUME_COPY.item(true), MenuItem::Separator]);
@@ -1350,6 +1355,7 @@ fn item_menu(chosen: &[&Item], place: MenuPlace, open_with: Vec<MenuItem>) -> Ve
         ]),
         _ if package => menu.extend([OPEN.item(true), SHOW_PACKAGE_CONTENTS.item(true)]),
         _ if alias => menu.extend([OPEN.item(true), SHOW_ORIGINAL.item(true)]),
+        _ if launcher => menu.push(OPEN.item(true)),
         _ => {
             menu.push(OPEN.item(true));
             if !open_with.is_empty() {

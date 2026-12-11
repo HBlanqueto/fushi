@@ -146,7 +146,7 @@ Source: `MSHOT_TREE=Etiquetas mshot fx-menus @AXTextField=nota.txt`, screenshot 
 
 | Part | AX | Frame | Text |
 |---|---|---|---|
-| Row | AXMenuItem "Etiquetas" | full menu width × 49 | |
+| Row | AXMenuItem "Etiquetas" | 263 × 49: the group plus 11 on each side; it sets the menu's width, 263 in [context-menus-list-row-nota.png](../reference/finder-behavior/context-menus-list-row-nota.png) | |
 | Color dots | AXRadioGroup with 7 AXRadioButtons | group at x+11, y−1, 241×48; dots 24×22 each, first at x+14, y+1, step 24 | Red, Orange, Yellow, Green, Blue, Purple, Gray. Description "etiqueta Agregar “Rojo”" (TG5 "Agregar “^0”" / Add “^0”; colors TG_COLOR_6, 7, 5, 2, 4, 3, 1). A hidden eighth radio "Agregar “”" has a 0×0 frame. |
 | Tag icon | AXImage "etiqueta" | 18×18 at x+15, y+29 | |
 | Tags… | AXButton "Etiquetas…" | 70×18 at x+39, y+28 | «Etiquetas…» (Tags…, N160) |
