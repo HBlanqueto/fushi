@@ -186,6 +186,7 @@ show-inspector = Show Inspector
 hide-inspector = Hide Inspector
 get-summary-info = Get Summary Info
 duplicate-exactly = Duplicate Exactly
+slideshow-plain = Slideshow
 slideshow = Slideshow “{ $name }”
 slideshow-items = Slideshow { $count } Items
 delete-immediately = Delete Immediately…
@@ -692,7 +693,6 @@ quick-look-forward = Forward
 quick-look-play = Play
 quick-look-pause = Pause
 quick-look-index-sheet = Display Index Sheet
-quick-look-full-screen = Full Screen
 info-title-several = Multiple Item Info
 items-count = { $count ->
     [one] 1 item

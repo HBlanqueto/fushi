@@ -188,6 +188,7 @@ fn main() -> Result<(), RunError> {
                 window
                     .size((594, 328))
                     .window_style(WindowStyle::HiddenTitleBar)
+                    .standard_window_buttons_hidden(true)
                     .window_resizability(WindowResizability::ContentSize)
             }),
         )

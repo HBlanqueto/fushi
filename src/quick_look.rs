@@ -4,11 +4,14 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use bk::WindowGlass;
 use bk::app::{COPY, OpenWindowAction, Publisher, use_dismiss_window, use_published};
 use bk::buttons::MenuButton;
 use bk::pasteboard::Pasteboard;
 use bk::platform::{Timers, WindowControls};
 use bk::prelude::*;
+use bk::traffic::WindowButton;
+use bk::views::table::Visibility;
 use torin::prelude::Gaps;
 
 use crate::folder::{self, Item};
@@ -24,7 +27,15 @@ const ICON: f32 = 256.0;
 const INSET: f32 = 5.0;
 const TEXT: (f32, f32) = (806.0, 806.0);
 const GENERIC: (f32, f32) = (584.0, 285.0);
+// The generic layout's icon at (15, 10) in the content, its text 22 pt to the right and centered on it.
+const GENERIC_PADDING: Gaps = Gaps::new(10.0, 0.0, 19.0, 15.0);
+const GENERIC_GAP: f32 = 22.0;
+// Finder's text sits 10 pt above the icon's middle.
+const GENERIC_TEXT_RAISE: Gaps = Gaps::new(0.0, 0.0, 20.0, 0.0);
 const TEXT_BYTES: u64 = 256 * 1024;
+// The close and full-screen buttons' gap, and the content's corner: the window's 20 pt less the inset (quick-look.md).
+const BUTTON_GAP: f32 = 6.0;
+const CONTENT_RADIUS: f32 = 15.0;
 const PICTURE_MIN_WIDTH: f32 = 360.0;
 // shortcut: a picture stops at 1024 pt and a thumbnail shows in an 800 pt square, where Finder fits the screen;
 // upgrade once BK reports the screen's visible frame.
@@ -150,8 +161,10 @@ impl Component for QuickLookPanel {
             PLAY.with(|play| *play.borrow_mut() = None);
         });
         let dismiss = use_dismiss_window();
-        // QuickLook's thumbnails arrive off the UI thread.
-        icons::use_icon_updates();
+        // QuickLook's thumbnails arrive off the UI thread, and a rotated picture restyles its icon.
+        let _ = icons::use_icon_updates().read();
+        // Holding Option turns Finder's Rotate Left into Rotate Right.
+        let mut option_held = use_state(|| false);
         // Finder previews the item selected last first (Apple's Mac User Guide, Quick Look); with several, the
         // arrows and Back/Forward step through them, and the index sheet shows them all.
         let (at, sheet, zoom) = (
@@ -172,9 +185,8 @@ impl Component for QuickLookPanel {
             let mut zoom = zoom;
             zoom.set(1.0);
         });
-        let controls = WindowControls::get();
         let playing = use_state(|| false);
-        let fullscreen = controls.clone();
+        let fullscreen = WindowControls::get();
         use_side_effect(move || {
             let _ = play.read();
             if FULL_SCREEN.replace(false) {
@@ -218,17 +230,36 @@ impl Component for QuickLookPanel {
                 at.set(next as usize);
             }
         };
-        // Finder's 38 pt bar.
+        let (width, preview, titled) = match *sheet.read() {
+            true => index_sheet(&items.read(), index, at, sheet),
+            false => item.as_ref().map_or((0.0, None, false), |item| {
+                let (width, preview, titled) = preview(item, *zoom.read());
+                (width, Some(preview), titled)
+            }),
+        };
+        // Finder's 38 pt bar; the generic icon layout shows no title (quick-look.md "Title bar").
         let bar = Titlebar::new()
             .toolbar_style(WindowToolbarStyle::UnifiedCompact)
+            .toolbar_background_visibility(Visibility::Hidden)
             .title(
                 item.as_ref()
+                    .filter(|_| titled)
                     .map_or_else(String::new, |item| item.display.clone()),
             );
-        // Back/Forward and the index sheet join the bar for several items; full screen is always there.
+        // Finder's panel has no traffic lights: close and full screen are grey circles; the index sheet drops full screen
+        // (quick-look.md "Title bar").
+        let in_sheet = *sheet.read();
+        let bar = bar.toolbar(bar_item(
+            ToolbarItemPlacement::Navigation,
+            HStack::new()
+                .spacing(BUTTON_GAP)
+                .child(WindowButton::close())
+                .maybe_child((!in_sheet).then(WindowButton::full_screen)),
+        ));
+        // Back/Forward and the index sheet join the bar for several items.
         let bar = match count > 1 {
             true => bar
-                .toolbar(ToolbarItem::new(
+                .toolbar(bar_item(
                     ToolbarItemPlacement::Navigation,
                     ToolGroup::new()
                         .child(
@@ -242,7 +273,7 @@ impl Component for QuickLookPanel {
                                 .on_press(move |_| go(1)),
                         ),
                 ))
-                .toolbar(ToolbarItem::new(
+                .toolbar(bar_item(
                     ToolbarItemPlacement::Navigation,
                     match *playing.read() {
                         true => IconButton::new(Symbol::Pause, tr!("quick-look-pause")),
@@ -258,7 +289,7 @@ impl Component for QuickLookPanel {
                         playing.toggle();
                     }),
                 ))
-                .toolbar(ToolbarItem::new(
+                .toolbar(bar_item(
                     ToolbarItemPlacement::PrimaryAction,
                     IconButton::new(Symbol::SquareGrid, tr!("quick-look-index-sheet")).on_press(
                         move |_| {
@@ -270,15 +301,28 @@ impl Component for QuickLookPanel {
             false => bar,
         };
         // In the index sheet Finder's bar keeps only Back/Forward and the sheet's button (quick-look.md).
-        let in_sheet = *sheet.read();
         let item = item.filter(|_| !in_sheet);
-        let bar = match in_sheet {
-            true => bar,
-            false => bar.toolbar(ToolbarItem::new(
-                ToolbarItemPlacement::PrimaryAction,
-                IconButton::new(Symbol::Expand, tr!("quick-look-full-screen"))
-                    .on_press(move |_| controls.toggle_fullscreen()),
-            )),
+        // Finder's Rotate Left turns the file itself, between the index sheet and Share.
+        let rotatable = item
+            .as_ref()
+            .filter(|item| !item.is_dir && crate::rotate::rotatable(&item.path));
+        let bar = match rotatable {
+            Some(item) => {
+                let (path, clockwise) = (item.path.clone(), *option_held.read());
+                let (symbol, label) = match clockwise {
+                    true => (Symbol::RotateRight, tr!("rotate-right")),
+                    false => (Symbol::RotateLeft, tr!("rotate-left")),
+                };
+                bar.toolbar(bar_item(
+                    ToolbarItemPlacement::PrimaryAction,
+                    IconButton::new(symbol, label).on_press(move |_| {
+                        if crate::rotate::rotate(&path, clockwise).is_ok() {
+                            icons::restyle(std::slice::from_ref(&path));
+                        }
+                    }),
+                ))
+            }
+            None => bar,
         };
         // Mail starts from an effect: the menu's callback may run outside the window's tasks.
         let sharing = use_state(|| None::<Vec<PathBuf>>);
@@ -291,7 +335,7 @@ impl Component for QuickLookPanel {
         let bar = match &item {
             Some(item) => {
                 let paths = vec![item.path.clone()];
-                bar.toolbar(ToolbarItem::new(
+                bar.toolbar(bar_item(
                     ToolbarItemPlacement::PrimaryAction,
                     MenuButton::system_image(
                         tr!("share"),
@@ -313,53 +357,66 @@ impl Component for QuickLookPanel {
         let bar = match (open_label.read().clone(), &item) {
             (Some(label), Some(item)) => {
                 let path = item.path.clone();
-                bar.toolbar(ToolbarItem::new(
+                bar.toolbar(bar_item(
                     ToolbarItemPlacement::PrimaryAction,
                     Button::new(label).on_press(move |_| platform::open(&path)),
                 ))
             }
             _ => bar,
         };
-        let (width, preview) = match *sheet.read() {
-            true => index_sheet(&items.read(), index, at, sheet),
-            false => item.map_or((0.0, None), |item| {
-                let (width, preview) = preview(&item, *zoom.read());
-                (width, Some(preview))
-            }),
-        };
         // The bar fills the window, so the panel takes its width from the preview.
-        VStack::new()
-            .width(Size::px(width))
-            .a11y_focusable(true)
-            .a11y_auto_focus(true)
-            .on_key_down(move |event: Event<KeyboardEventData>| match &event.key {
-                Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp) if count > 1 => go(-1),
-                Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) if count > 1 => go(1),
-                Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp) => step(-1),
-                Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) => step(1),
-                // ⌘+ and ⌘− zoom a picture, as Finder's (the kit reads Command as Control).
-                Key::Character(typed)
-                    if event.modifiers.contains(Modifiers::CONTROL)
-                        && (typed == "+" || typed == "=") =>
-                {
-                    let mut zoom = zoom;
-                    let next = (*zoom.peek() * ZOOM_STEP).min(ZOOM_MAX);
-                    zoom.set(next);
-                }
-                Key::Character(typed)
-                    if event.modifiers.contains(Modifiers::CONTROL) && typed == "-" =>
-                {
-                    let mut zoom = zoom;
-                    let next = (*zoom.peek() / ZOOM_STEP).max(1.0);
-                    zoom.set(next);
-                }
-                Key::Named(NamedKey::Escape) => dismiss.dismiss(),
-                Key::Character(typed) if typed == " " => dismiss.dismiss(),
-                _ => {}
-            })
-            .child(bar)
-            .maybe_child(preview)
+        // Finder's panel is one material over what lies behind it, solid under Reduce Transparency.
+        WindowGlass::new(
+            VStack::new()
+                .width(Size::px(width))
+                .a11y_focusable(true)
+                .a11y_auto_focus(true)
+                .on_global_key_down(move |event: Event<KeyboardEventData>| {
+                    option_held.set_if_modified(
+                        event.modifiers.contains(Modifiers::ALT)
+                            || event.key == Key::Named(NamedKey::Alt),
+                    )
+                })
+                .on_global_key_up(move |event: Event<KeyboardEventData>| {
+                    option_held.set_if_modified(
+                        event.modifiers.contains(Modifiers::ALT)
+                            && event.key != Key::Named(NamedKey::Alt),
+                    )
+                })
+                .on_key_down(move |event: Event<KeyboardEventData>| match &event.key {
+                    Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp) if count > 1 => go(-1),
+                    Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) if count > 1 => go(1),
+                    Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp) => step(-1),
+                    Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) => step(1),
+                    // ⌘+ and ⌘− zoom a picture, as Finder's (the kit reads Command as Control).
+                    Key::Character(typed)
+                        if event.modifiers.contains(Modifiers::CONTROL)
+                            && (typed == "+" || typed == "=") =>
+                    {
+                        let mut zoom = zoom;
+                        let next = (*zoom.peek() * ZOOM_STEP).min(ZOOM_MAX);
+                        zoom.set(next);
+                    }
+                    Key::Character(typed)
+                        if event.modifiers.contains(Modifiers::CONTROL) && typed == "-" =>
+                    {
+                        let mut zoom = zoom;
+                        let next = (*zoom.peek() / ZOOM_STEP).max(1.0);
+                        zoom.set(next);
+                    }
+                    Key::Named(NamedKey::Escape) => dismiss.dismiss(),
+                    Key::Character(typed) if typed == " " => dismiss.dismiss(),
+                    _ => {}
+                })
+                .child(bar)
+                .maybe_child(preview),
+        )
     }
+}
+
+// Quick Look's bar draws its items without the toolbar's glass (quick-look.md "Title bar").
+fn bar_item<V: IntoElement + 'static>(placement: ToolbarItemPlacement, view: V) -> ToolbarItem {
+    ToolbarItem::new(placement, view).shared_background_visibility(Visibility::Hidden)
 }
 
 // Finder's open button: «Abrir con» the default app, «Abrir» an app itself, none for a folder.
@@ -379,7 +436,8 @@ fn open_label(path: &Path) -> Option<String> {
         .map(|app| tr!("quick-look-open-with", app = app.name))
 }
 
-fn preview(item: &Item, zoom: f32) -> (f32, Element) {
+// The panel's width, the preview, and whether the bar titles it: Finder's generic icon layout has no title.
+fn preview(item: &Item, zoom: f32) -> (f32, Element, bool) {
     let extension = item
         .path
         .extension()
@@ -400,10 +458,10 @@ fn preview(item: &Item, zoom: f32) -> (f32, Element) {
         let zoomed = ScrollView::new()
             .expanded()
             .child(Image::data(bytes).frame(width * zoom, height * zoom));
-        return framed(zoomed, width.max(PICTURE_MIN_WIDTH), height);
+        return titled(framed(zoomed, width.max(PICTURE_MIN_WIDTH), height));
     }
     if let Some(text) = text(&item.path).filter(|_| !item.is_dir) {
-        return framed(
+        return titled(framed(
             ScrollView::new().expanded().child(
                 Text::new(text)
                     .font(Font { size: 11, ..MONO })
@@ -411,16 +469,27 @@ fn preview(item: &Item, zoom: f32) -> (f32, Element) {
             ),
             TEXT.0,
             TEXT.1,
-        );
+        ));
     }
     // A PDF's page, a movie's frame: what the platform's thumbnailer drew, as large as the panel shows it.
     match platform::thumbnail(&item.path, THUMBNAIL_PIXELS).filter(|_| !item.is_dir) {
-        Some(png) => framed(Image::data(png).size(THUMBNAIL), THUMBNAIL, THUMBNAIL),
-        None => framed(generic(item), GENERIC.0, GENERIC.1),
+        Some(png) => titled(framed(
+            Image::data(png).size(THUMBNAIL),
+            THUMBNAIL,
+            THUMBNAIL,
+        )),
+        None => {
+            let (width, element) = framed(generic(item), GENERIC.0, GENERIC.1);
+            (width, element, false)
+        }
     }
 }
 
-// The content under the bar, `width` × `height` points inside Finder's 5 pt inset, and the panel's width.
+fn titled((width, element): (f32, Element)) -> (f32, Element, bool) {
+    (width, element, true)
+}
+
+// The content under the bar, `width` × `height` points inside Finder's inset and rounded as the window, and the panel's width.
 fn framed(content: impl IntoElement, width: f32, height: f32) -> (f32, Element) {
     let element = rect()
         .padding(Gaps::new(0.0, INSET, INSET, INSET))
@@ -428,6 +497,8 @@ fn framed(content: impl IntoElement, width: f32, height: f32) -> (f32, Element) 
             rect()
                 .width(Size::px(width))
                 .height(Size::px(height))
+                .corner_radius(CONTENT_RADIUS)
+                .overflow(Overflow::Clip)
                 .center()
                 .child(content),
         )
@@ -448,7 +519,7 @@ fn index_sheet(
     current: usize,
     at: State<usize>,
     sheet: State<bool>,
-) -> (f32, Option<Element>) {
+) -> (f32, Option<Element>, bool) {
     let rows = items.chunks(SHEET_COLUMNS).enumerate().map(|(row, chunk)| {
         HStack::new()
             .spacing(SPACE_2)
@@ -492,7 +563,7 @@ fn index_sheet(
         width,
         THUMBNAIL,
     );
-    (width, Some(grid))
+    (width, Some(grid), true)
 }
 
 /// A file read as UTF-8 text, as far as `TEXT_BYTES`; `None` for anything else.
@@ -519,6 +590,7 @@ fn generic(item: &Item) -> impl IntoElement {
     } else {
         format::byte_count(item.size)
     };
+    let kind = (!item.is_dir).then(|| platform::kind(&item.path, false));
     let image = match icons::icon(&item.path, ICON) {
         Some(png) => Image::data(png),
         None => Image::system(if item.is_dir {
@@ -530,26 +602,27 @@ fn generic(item: &Item) -> impl IntoElement {
     .size(ICON);
     HStack::new()
         .expanded()
-        .padding(SPACE_3)
-        .spacing(SPACE_3)
+        .padding(GENERIC_PADDING)
+        .spacing(GENERIC_GAP)
+        .main_align(Alignment::Start)
         .child(image)
         .child(
             VStack::new()
                 .cross_align(Alignment::Start)
                 .spacing(SPACE_1)
+                .padding(GENERIC_TEXT_RAISE)
                 .child(Text::new(item.display.clone()).font(Font {
                     weight: HEADLINE.weight,
                     ..TITLE
                 }))
-                .child(Text::new(details).foreground_style(ShapeStyle::Role(Role::SecondaryLabel)))
-                .maybe_child((!item.is_dir).then(|| {
-                    Text::new(platform::kind(&item.path, false))
-                        .foreground_style(ShapeStyle::Role(Role::SecondaryLabel))
+                .maybe_child(kind.map(|kind| {
+                    Text::new(kind).foreground_style(ShapeStyle::Role(Role::SecondaryLabel))
                 }))
+                .child(Text::new(details).foreground_style(ShapeStyle::Role(Role::SecondaryLabel)))
                 .maybe_child(item.modified.map(|modified| {
                     Text::new(tr!(
                         "quick-look-modified",
-                        date = format::date_absolute(modified)
+                        date = format::date_absolute_seconds(modified)
                     ))
                     .foreground_style(ShapeStyle::Role(Role::SecondaryLabel))
                 })),

@@ -264,7 +264,7 @@ pub const GET_SUMMARY_INFO: Action = Action::new("get-summary-info", || tr!("get
 pub const DUPLICATE_EXACTLY: Action = Action::new("duplicate-exactly", || tr!("duplicate-exactly"))
     .shortcut(keys(OPTION_SHIFT_COMMAND, 'd'));
 pub const SLIDESHOW: Action =
-    Action::new("slideshow", || tr!("slideshow")).shortcut(keys(OPTION_COMMAND, 'y'));
+    Action::new("slideshow", || tr!("slideshow-plain")).shortcut(keys(OPTION_COMMAND, 'y'));
 pub const DELETE_IMMEDIATELY: Action =
     Action::new("delete-immediately", || tr!("delete-immediately"))
         .shortcut(platform::DELETE_IMMEDIATELY_SHORTCUT);

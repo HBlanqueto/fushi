@@ -1219,10 +1219,40 @@ pub async fn open_with_other(path: PathBuf, _window: bk::platform::WindowControl
     bk::portal::open_file(path, true).await;
 }
 
-// shortcut: a chunked copy keeps no extended attributes on Linux, as fs::copy keeps none there either; copy the
-// user.* ones (tags, comments) with listxattr and setxattr when copies must keep them.
-pub fn copy_attributes(_from: &Path, _to: &Path) -> io::Result<()> {
-    Ok(())
+/// Copies the `user.*` extended attributes (tags, comment, origin), which `fs::copy` leaves behind on Linux; a
+/// file system without them (FAT, some network shares) copies without them.
+pub fn copy_attributes(from: &Path, to: &Path) -> io::Result<()> {
+    match copy_user_attributes(from, to) {
+        Err(error) if error.raw_os_error() == Some(libc::ENOTSUP) => Ok(()),
+        copied => copied,
+    }
+}
+
+fn copy_user_attributes(from: &Path, to: &Path) -> io::Result<()> {
+    let source = std::ffi::CString::new(from.as_os_str().as_bytes())?;
+    // SAFETY: `source` is NUL-terminated; a null buffer of size 0 asks only for the list's size.
+    let size = unsafe { libc::listxattr(source.as_ptr(), std::ptr::null_mut(), 0) };
+    let mut names = vec![0u8; usize::try_from(size).map_err(|_| io::Error::last_os_error())?];
+    // SAFETY: `names` holds `names.len()` writable bytes for the call to fill.
+    let read = unsafe { libc::listxattr(source.as_ptr(), names.as_mut_ptr().cast(), names.len()) };
+    names.truncate(usize::try_from(read).map_err(|_| io::Error::last_os_error())?);
+    let user: Vec<_> = names
+        .split(|&byte| byte == 0)
+        .filter_map(|name| std::str::from_utf8(name).ok())
+        .filter(|name| name.starts_with("user."))
+        .filter_map(|name| Some((name, attribute(from, name)?)))
+        .collect();
+    if user.is_empty() {
+        return Ok(());
+    }
+    // The kernel asks write access for user.* attributes, so a read-only copy opens up while they land.
+    let permissions = fs::metadata(to)?.permissions();
+    fs::set_permissions(to, fs::Permissions::from_mode(permissions.mode() | 0o200))?;
+    let copied = user
+        .iter()
+        .try_for_each(|(name, value)| set_attribute(to, name, value));
+    fs::set_permissions(to, permissions)?;
+    copied
 }
 
 /// GTK's bookmarks file, which holds the sidebar's user favorites (docs/linux-integration.md §1).
@@ -1298,8 +1328,12 @@ pub fn metadata_date(_path: &Path, _key: &str) -> Option<SystemTime> {
     None
 }
 
-pub fn metadata_text(_path: &Path, _key: &str) -> Option<String> {
-    None
+/// Where From reads the download's `user.xdg.origin.url` (Common Extended Attributes), as browsers write it.
+pub fn metadata_text(path: &Path, key: &str) -> Option<String> {
+    (key == "kMDItemWhereFroms")
+        .then(|| attribute(path, "user.xdg.origin.url"))
+        .flatten()
+        .and_then(|url| String::from_utf8(url).ok())
 }
 
 /// Finder's Last Opened: when an app last used `path`, as GTK records it in `recently-used.xbel`; none

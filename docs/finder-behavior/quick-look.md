@@ -49,6 +49,7 @@ Shared method, probe tool and lab folder: [README.md](README.md#method).
 | Title bar | 38 pt tall (content top) | AX dumps |
 | Corner radius | About 20 pt | alpha scan of [quick-look-folder.png](../reference/finder-behavior/quick-look-folder.png) |
 | Colors (Dark) | Content rgb(32, 32, 32); title bar rgb(31, 31, 31) | pixel reads of [quick-look-folder.png](../reference/finder-behavior/quick-look-folder.png) |
+| Background | One behind-window material over the whole panel, bar included, with no line under the bar. Over a dark window it reads rgb(41, 43, 45); colors behind it show through darkened | screen captures of `qlmanage -p` and of Finder's panel, 2026-12-11, Reduce Transparency off |
 
 The window capture (`screencapture -l`) has no backdrop. It cannot show whether the background is translucent.
 
@@ -74,6 +75,8 @@ Source: AX dumps; strings from `QuickLook.framework` `Localizable.loctable`.
 3. The right-hand buttons are 34 × 26, 6 pt apart. Left to right they are index sheet, markup, rotate, share, open. The open button ends 7 pt from the right edge. Source: AX frames.
 4. Buttons per type: text file has share and open; image has markup, rotate, share, open; PDF has markup, share, open; app has share and «Abrir Calculadora»; folder has share only.
 5. The generic icon layout (folder, app, unreadable PDF) shows no title in the title bar.
+6. The close and full-screen buttons are 14 pt discs of rgb(156, 156, 156) with the glyph cut out. Pixel reads of [quick-look-folder.png](../reference/finder-behavior/quick-look-folder.png).
+7. The right-hand buttons have no glass: plain icons, and the open button is a gray capsule. See [quick-look-text.png](../reference/finder-behavior/quick-look-text.png).
 
 ![Several items: arrows, title, index sheet, markup, share, open](../reference/finder-behavior/quick-look-multi-titlebar.png)
 
@@ -101,8 +104,9 @@ Generic icon layout (`QLAXImageAndText`, see [quick-look-folder.png](../referenc
 2. A text block starts at x = 298. The name is bold, cap height 15 px (about 21 pt). Below it are gray secondary lines, about 13 pt.
 3. Lines for the folder: «Fotos», «2 bytes, 1 elemento», «Última modificación 27 nov 2026, 1:44:58 pm».
 4. Lines for the app: «Calculadora», «Versión 1.0», «474 bytes», «Última modificación …».
-5. Lines for an empty folder: «0 KB, ningún elemento».
-6. The date includes seconds. The folder count does not include the folder itself; compare [get-info.md](get-info.md).
+5. Lines for a file: the name, its kind, its size, and the date: «Datos.bin», «Archivo MacBinary», «3 KB», «Última modificación 11 dic 2026, 7:49:27 am» (`qlmanage -p`, 2026-12-11).
+6. Lines for an empty folder: «0 KB, ningún elemento».
+7. The date includes seconds. The folder count does not include the folder itself; compare [get-info.md](get-info.md).
 
 ![Text file](../reference/finder-behavior/quick-look-text.png)
 ![Image](../reference/finder-behavior/quick-look-image.png)
@@ -157,6 +161,5 @@ The live File menu item reads «Vista rápida» (Quick Look, ⌘Y) with 0, 1 and
 - Space to open and close, arrow keys to step items, ⌘Return for the index sheet, and Option for Rotate Right. These need keyboard events. Apple's guide covers them: https://support.apple.com/guide/mac-help/view-and-edit-files-with-quick-look-mh14119/mac.
 - Full screen mode and the slideshow (⌥⌘Y): not entered, so the full-screen controls were not measured.
 - Whether the panel hides when Finder is inactive, as the Inspector does: testing it needs another app activated, which was not tried.
-- Background translucency: window captures do not include the backdrop.
 - Why the panel did not follow one AX selection change in the lab window while open, yet followed other windows' selections. One trial only, so this is inconclusive.
 - Open/close animation: see above.

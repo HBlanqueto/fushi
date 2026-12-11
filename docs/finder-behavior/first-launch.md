@@ -53,7 +53,7 @@ macOS 27.2.1 (26B131), es-419. Fushi `59d6ce5`.
 
 | Value | Finder's default | Source | Certainty |
 |---|---|---|---|
-| New Finder windows show | Not recovered. `NewWindowTarget` is registered in code; Apple's "Change Finder settings" page states no default. | binary strings; Apple mchlp2803 | unknown |
+| New Finder windows show | Recents. `NewWindowTarget` is registered in code; Apple's "Change Finder settings" page states no default, community guides say a new Mac opens Recents ([How-To Geek](https://www.howtogeek.com/716661/how-to-hide-or-disable-the-recents-folder-on-the-mac/)) | binary strings; Apple mchlp2803; community | low |
 | View | Icon view, `FXPreferredViewStyle` = `icnv` | macos-defaults.com `fxpreferredviewstyle` (to Sonoma) | low |
 | Icon size | 64 pt | [icon-view.md](icon-view.md): FinderKit's `FK_StandardViewSettings` and `FK_DefaultIconViewSettings` | medium |
 | Grid spacing, text size, label position, item info, icon preview | 54, 12 pt, bottom, off, on | [icon-view.md](icon-view.md): the owner's panel with «Usar como predeterminado» disabled, so equal to his defaults; not read from the factory keys | low |
@@ -87,7 +87,7 @@ The sidebar's lists are SharedFileList lists in `com.apple.sidebarlists`, seeded
 | Tab | Setting | Finder's default | Source | Certainty |
 |---|---|---|---|---|
 | General | Desktop: hard disks, external disks, CDs/DVDs, connected servers | off, on, on, off | macos-defaults.com (Monterey, Big Sur) | low |
-| General | New Finder windows show | not recovered | — | unknown |
+| General | New Finder windows show | Recents | community (above) | low |
 | General | Open folders in tabs instead of new windows (`FinderSpawnTab`) | not recovered | — | unknown |
 | Sidebar | Favorites | Recents, AirDrop, Applications, Desktop, Documents, Downloads on; Movies, Music, Pictures, home off | the templates above | high for the lists |
 | Advanced | Show all filename extensions (`AppleShowAllExtensions`, global) | off | macos-defaults.com (to Sonoma); Apple mchlp2304: "Filename extensions are usually hidden" | medium |
@@ -106,7 +106,7 @@ Fushi's values are read from its code: `src/main.rs` (window), `src/window.rs` (
 |---|---|---|---|
 | Window content size | 920 × 436 pt | 920 × 436 pt | high |
 | Window position | not known | centered (BK `window.center()`), later windows cascade from the front one | unknown |
-| First folder | not known | home (`new_windows_show` 1 → the pop-up's third choice, Home) | unknown |
+| First folder | Recents | Recents (`new_windows_show` 4 → the pop-up's sixth choice; a saved choice keeps its key) | low |
 | View | icons | icons | low |
 | Icon size | 64 pt | 64 pt (ctdesign `collection.icon`) | medium |
 | Grid spacing, text, label, item info, icon preview | 54, 12, bottom, off, on | 54, 12, bottom, off, on | low |

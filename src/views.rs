@@ -34,10 +34,10 @@ use crate::menus::{
     COMPRESS_PASSWORD, COPY_PATHNAME, CUSTOMIZE_FOLDER, DELETE_IMMEDIATELY, DUPLICATE,
     DUPLICATE_EXACTLY, EDIT_TAGS, EMPTY_TRASH, GET_INFO, MAKE_ALIAS, MOVE_TO_TRASH, NEW_FOLDER,
     NEW_FOLDER_WITH_SELECTION, OPEN, OPEN_IN_NEW_TAB, OPEN_IN_NEW_WINDOW, OPEN_WITH, PASTE_EXACTLY,
-    QUICK_LOOK, RENAME, RESUME_COPY, SHOW_INSPECTOR, SHOW_ORIGINAL, SHOW_PACKAGE_CONTENTS,
-    SLIDESHOW, SNAP_TO_GRID, SORT_BY_CREATED, SORT_BY_KIND, SORT_BY_MODIFIED, SORT_BY_NAME,
-    SORT_BY_NONE, SORT_BY_SIZE, SORT_BY_TAGS, USE_GROUPS, alternate, bare, labeled, sort_items,
-    tag_dots, view_options_item,
+    QUICK_LOOK, RENAME, RESUME_COPY, SHARE, SHOW_INSPECTOR, SHOW_ORIGINAL, SHOW_PACKAGE_CONTENTS,
+    SHOW_PREVIEW_OPTIONS, SLIDESHOW, SNAP_TO_GRID, SORT_BY_CREATED, SORT_BY_KIND, SORT_BY_MODIFIED,
+    SORT_BY_NAME, SORT_BY_NONE, SORT_BY_SIZE, SORT_BY_TAGS, USE_GROUPS, alternate, bare, labeled,
+    sort_items, tag_dots, view_options_item,
 };
 use crate::ops::Rename;
 use crate::view_options::{self, ListColumns, Options};
@@ -553,6 +553,7 @@ fn quick_actions(items: &[Item], on_action: Callback<String, ()>, rotates_right:
         pasteable: 0,
         sort: None,
         snaps: false,
+        preview: true,
     };
     // Finder's band, left to right: Rotate Left (⌥ Rotate Right) for pictures it can turn, then More…
     // (column-view.md "Quick Actions by file type"); Markup and Create PDF are Apple's own.
@@ -1256,13 +1257,14 @@ impl Abilities {
 }
 
 /// What the context menus read from the window: the place's abilities, how many items the clipboard
-/// holds to paste, and the shown view's Sort By and Snap to Grid.
+/// holds to paste, the shown view's Sort By and Snap to Grid, and whether the preview shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MenuPlace {
     pub abilities: Abilities,
     pub pasteable: usize,
     pub sort: Option<SortOrder>,
     pub snaps: bool,
+    pub preview: bool,
 }
 
 // Finder's item menu for `chosen`, with Open With when apps are known.
@@ -1388,7 +1390,14 @@ fn item_menu(chosen: &[&Item], place: MenuPlace, open_with: Vec<MenuItem>) -> Ve
         DUPLICATE.item(write),
         alternate(DUPLICATE_EXACTLY, write),
         MAKE_ALIAS.item(write),
-        QUICK_LOOK.item(true),
+        // Finder names the item in Quick Look only for an archive (context-menus.md "Dynamic titles").
+        match zipped {
+            true => labeled(
+                QUICK_LOOK.item(true),
+                tr!("quick-look-item", name = name.as_str()),
+            ),
+            false => QUICK_LOOK.item(true),
+        },
     ]);
     if one {
         let title = tr!("slideshow", name = name.as_str());
@@ -1400,9 +1409,9 @@ fn item_menu(chosen: &[&Item], place: MenuPlace, open_with: Vec<MenuItem>) -> Ve
         COPY.item(true),
         labeled(alternate(COPY_PATHNAME, true), pathname),
         MenuItem::Separator,
-        // Share sends through Apple's services, which Linux lacks; Finder's entry stays, off.
-        MenuItem::action("share", tr!("share-item"))
-            .with_enabled(false)
+        // Share… opens the toolbar's share menu, as File ▸ Share… does.
+        SHARE
+            .item(!restore)
             .with_icon(MenuIcon::System(Symbol::SquareAndArrowUp)),
         MenuItem::Separator,
         tag_dots(tags),
@@ -1413,6 +1422,11 @@ fn item_menu(chosen: &[&Item], place: MenuPlace, open_with: Vec<MenuItem>) -> Ve
                 .with_icon(MenuIcon::System(Symbol::Tag)),
         },
         MenuItem::Separator,
+    ]);
+    if place.preview {
+        menu.extend([SHOW_PREVIEW_OPTIONS.item(true), MenuItem::Separator]);
+    }
+    menu.extend([
         MenuItem::submenu(tr!("quick-actions"), quick_action_items(chosen, customize))
             .with_icon(MenuIcon::System(Symbol::Gear))
             .with_enabled(write),
@@ -1480,6 +1494,9 @@ fn background_menu(
         ]);
     }
     menu.push(view_options_item());
+    if place.preview {
+        menu.push(SHOW_PREVIEW_OPTIONS.item(true));
+    }
     bare(menu)
 }
 
@@ -3024,6 +3041,7 @@ mod tests {
             pasteable: 0,
             sort: None,
             snaps: false,
+            preview: false,
         }
     }
 
@@ -3060,6 +3078,24 @@ mod tests {
         for id in edits.into_iter().chain([crate::menus::TAG_DOTS[0]]) {
             assert_eq!(enabled(&menu, id), Some(false), "{id}");
         }
+    }
+
+    #[test]
+    fn the_preview_adds_its_options_and_share_is_off_in_the_trash() {
+        let file = item("nota.txt", false, 1, 1);
+        let shown = MenuPlace {
+            preview: true,
+            ..place(Abilities::FOLDER)
+        };
+        let menu = item_menu(&[&file], shown, Vec::new());
+        assert_eq!(enabled(&menu, SHOW_PREVIEW_OPTIONS.id), Some(true));
+        assert_eq!(enabled(&menu, SHARE.id), Some(true));
+        let background = background_menu((ViewMode::List, false, false), true, shown);
+        assert_eq!(enabled(&background, SHOW_PREVIEW_OPTIONS.id), Some(true));
+        let hidden = item_menu(&[&file], place(Abilities::FOLDER), Vec::new());
+        assert_eq!(enabled(&hidden, SHOW_PREVIEW_OPTIONS.id), None);
+        let trashed = item_menu(&[&file], place(Abilities::TRASH), Vec::new());
+        assert_eq!(enabled(&trashed, SHARE.id), Some(false));
     }
 
     #[test]

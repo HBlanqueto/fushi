@@ -128,10 +128,13 @@ pub fn copy_tree(from: &Path, to: &Path, keep_going: &dyn Fn(u64) -> bool) -> io
                 }
             })?;
         }
-        fs::set_permissions(to, metadata.permissions())
+        // On macOS the attributes carry Locked, after which the folder's mode can no longer change.
+        fs::set_permissions(to, metadata.permissions())?;
+        platform::copy_attributes(from, to)
     } else if metadata.is_file() {
         OpenOptions::new().write(true).create_new(true).open(to)?;
         let counted = copy_file(from, to, metadata.len(), keep_going)?;
+        platform::copy_attributes(from, to)?;
         let times = fs::FileTimes::new()
             .set_accessed(metadata.accessed()?)
             .set_modified(metadata.modified()?);
@@ -168,7 +171,6 @@ fn copy_file(
         let target = OpenOptions::new().write(true).truncate(true).open(to)?;
         let copied = copy_chunks(&mut fs::File::open(from)?, target, keep_going)?;
         fs::set_permissions(to, source.permissions())?;
-        platform::copy_attributes(from, to)?;
         return Ok(copied);
     }
     // On one disk fs::copy may clone the file at once (APFS, Btrfs), so its size is watched instead.
@@ -659,6 +661,38 @@ mod tests {
         redo.revert().unwrap();
         assert_eq!(crate::tags::tags(&file), after);
         fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_copy_keeps_the_tags_of_its_folder_and_of_a_read_only_file() {
+        let dir = scratch("copy-tags");
+        let (folder, file) = (dir.join("a"), dir.join("a/f"));
+        fs::create_dir(&folder).unwrap();
+        fs::write(&file, "x").unwrap();
+        let tags = vec!["Rojo".to_owned()];
+        for path in [&folder, &file] {
+            crate::tags::set_tags(path, &tags).unwrap();
+        }
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+        copy_item_counted(&folder, &dir.join("b"), &|_| true).unwrap();
+        assert_eq!(crate::tags::tags(&dir.join("b")), tags);
+        assert_eq!(crate::tags::tags(&dir.join("b/f")), tags);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_locked_folder_copies_and_its_copy_stays_removable() {
+        let dir = scratch("copy-locked");
+        let folder = dir.join("a");
+        fs::create_dir(&folder).unwrap();
+        let lockable = platform::set_locked(&folder, true).is_ok();
+        copy_item_counted(&folder, &dir.join("b"), &|_| true).unwrap();
+        if lockable {
+            assert_eq!(platform::locked(&dir.join("b")), Some(true));
+            platform::set_locked(&folder, false).unwrap();
+            platform::set_locked(&dir.join("b"), false).unwrap();
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

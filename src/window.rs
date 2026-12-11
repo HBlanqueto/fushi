@@ -26,7 +26,7 @@ use bk::views::navigation::History;
 use bk::views::split::SidebarLayout;
 use bk::views::split_panes::SplitPanes;
 use bk::views::table::SortOrder;
-use torin::prelude::{Area, CursorPoint, Gaps};
+use torin::prelude::{Area, CursorPoint, Gaps, Position};
 
 use crate::batch_rename;
 use crate::clipboard;
@@ -89,6 +89,24 @@ pub struct Open {
 /// A Finder window: on `Open`'s folder, or on the start's folder or the New Window setting's place.
 #[derive(PartialEq)]
 pub struct FinderWindow(pub Option<Open>);
+
+// The mockup marks the active pane with an accent line under the toolbar; a line, not a bar, so a revealed full-screen bar covers it.
+#[derive(PartialEq)]
+struct ActivePaneLine;
+
+impl Component for ActivePaneLine {
+    fn render(&self) -> impl IntoElement {
+        rect()
+            .position(
+                Position::new_absolute()
+                    .top(use_safe_area_insets().top)
+                    .left(0.0),
+            )
+            .width(Size::fill())
+            .height(Size::px(2.0))
+            .background_style(ShapeStyle::Accent)
+    }
+}
 
 impl Component for FinderWindow {
     fn render(&self) -> impl IntoElement {
@@ -2263,27 +2281,6 @@ impl Component for FinderWindow {
                     _ => {}
                 },
             );
-        let sidebar = sidebar::sidebar(
-            &places,
-            &preferences.read(),
-            place,
-            &volumes.read(),
-            &user_favorites.read(),
-            Callback::new(move |volume| files.eject_asking(volume)),
-            drop_on.clone(),
-            {
-                let (places, open_window) = (places.clone(), place_opener.clone());
-                Callback::new(move |(id, location): (String, Location)| {
-                    if id == OPEN_IN_NEW_TAB.id {
-                        open_folder(&open_window, location, true);
-                    } else if id == REMOVE_FROM_SIDEBAR.id
-                        && let Err(error) = sidebar::remove(&places, &preferences.peek(), &location)
-                    {
-                        files.notice(tr!("operation-failed"), error.to_string());
-                    }
-                })
-            },
-        );
         let path_menu = {
             let open_window = place_opener.clone();
             Callback::new(move |(id, location): (String, Location)| {
@@ -2314,6 +2311,38 @@ impl Component for FinderWindow {
                 }
             })
         };
+        let sidebar = sidebar::sidebar(
+            &places,
+            &preferences.read(),
+            place,
+            &volumes.read(),
+            &user_favorites.read(),
+            Callback::new(move |volume| files.eject_asking(volume)),
+            drop_on.clone(),
+            {
+                let places = places.clone();
+                let (path_menu, on_action) = (path_menu.clone(), on_action.clone());
+                Callback::new(move |(id, location): (String, Location)| {
+                    if id == REMOVE_FROM_SIDEBAR.id {
+                        if let Err(error) = sidebar::remove(&places, &preferences.peek(), &location)
+                        {
+                            files.notice(tr!("operation-failed"), error.to_string());
+                        }
+                    } else if id == EJECT.id {
+                        let volume = location
+                            .as_local()
+                            .and_then(|path| crate::live::volume_at(&volumes.peek(), path));
+                        if let Some(volume) = volume {
+                            files.eject_asking(volume);
+                        }
+                    } else if id == EMPTY_TRASH.id {
+                        on_action.call(id);
+                    } else {
+                        path_menu.call((id, location));
+                    }
+                })
+            },
+        );
 
         // The item menu's Open With lists the clicked item's apps at once; the menu's ids index the same list.
         let open_with_menu = Callback::new(move |targets: Vec<usize>| {
@@ -2368,6 +2397,7 @@ impl Component for FinderWindow {
             pasteable: if pasteable_here { pasteable } else { 0 },
             sort: shown_sort,
             snaps: *snaps_to_grid.read(),
+            preview: preview_on(),
         };
         let content = views::content(
             *mode.read(),
@@ -2499,18 +2529,11 @@ impl Component for FinderWindow {
                     PaneId::A => PaneId::B,
                     PaneId::B => PaneId::A,
                 };
-                // The mockup marks the active pane with an accent line under the toolbar.
                 let live = rect()
                     .width(Size::fill())
                     .height(Size::fill())
                     .child(live_pane)
-                    .safe_area_bar(
-                        VerticalEdge::Top,
-                        rect()
-                            .width(Size::fill())
-                            .height(Size::px(2.0))
-                            .background_style(ShapeStyle::Accent),
-                    )
+                    .child(ActivePaneLine)
                     .into_element();
                 let folder = other_history.read().current().clone();
                 let path = folder.as_local().map(Path::to_path_buf).unwrap_or_default();
@@ -2545,6 +2568,7 @@ impl Component for FinderWindow {
                             pasteable: 0,
                             sort: None,
                             snaps: false,
+                            preview: false,
                         },
                         Callback::new(|_: Area| ()),
                         view.options.with_columns(preferences.read().column_view),

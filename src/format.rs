@@ -37,37 +37,40 @@ fn local(when: SystemTime) -> Option<CivilDateTime> {
 /// Finder's Date Modified at its default column width: "Today at 9:30 AM", "Yesterday at …",
 /// else "Mar 1, 2025 at 12:00 PM" (NSDateFormatter, medium date, short time, relative).
 pub fn date_modified(when: SystemTime) -> String {
-    date_text(when, true, false)
+    date_text(when, true, false, false)
 }
 
 /// The same formatter's short level, «27/11/26, 10:55 am», which Finder writes where the medium one
 /// does not fit (docs/finder-behavior/preview-pane.md; list-view.md "Width-adaptive format").
 pub fn date_short(when: SystemTime) -> String {
-    date_text(when, true, true)
+    date_text(when, true, true, false)
 }
 
 /// The same date always written out, as Get Info's General rows (docs/finder-behavior/get-info.md).
 pub fn date_absolute(when: SystemTime) -> String {
-    date_text(when, false, false)
+    date_text(when, false, false, false)
 }
 
-fn date_text(when: SystemTime, relative: bool, short: bool) -> String {
-    let (Some(at), Some(now)) = (local(when), local(SystemTime::now())) else {
+/// The same with seconds, «11 dic 2026, 7:42:03 am», as Quick Look's generic layout (docs/finder-behavior/quick-look.md).
+pub fn date_absolute_seconds(when: SystemTime) -> String {
+    date_text(when, false, false, true)
+}
+
+fn date_text(when: SystemTime, relative: bool, short: bool, seconds: bool) -> String {
+    let (Some(at), Some(now), Some(fields)) =
+        (local(when), local(SystemTime::now()), local_tm(when))
+    else {
         return String::new();
+    };
+    let minute = match seconds {
+        true => format!("{:02}:{:02}", at.minute, fields.tm_sec),
+        false => format!("{:02}", at.minute),
     };
     let (hour, afternoon) = twelve_hour(at.hour);
     let time = if afternoon {
-        tr!(
-            "time-pm",
-            hour = hour.to_string(),
-            minute = format!("{:02}", at.minute)
-        )
+        tr!("time-pm", hour = hour.to_string(), minute = minute.clone())
     } else {
-        tr!(
-            "time-am",
-            hour = hour.to_string(),
-            minute = format!("{:02}", at.minute)
-        )
+        tr!("time-am", hour = hour.to_string(), minute = minute.clone())
     };
     if relative && at.date == now.date {
         tr!("today-at", time = time)

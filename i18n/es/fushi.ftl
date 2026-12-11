@@ -186,6 +186,7 @@ show-inspector = Mostrar inspector
 hide-inspector = Ocultar inspector
 get-summary-info = Obtener resumen de información
 duplicate-exactly = Duplicar exactamente
+slideshow-plain = Presentación de diapositivas
 slideshow = Presentación de diapositivas “{ $name }”
 slideshow-items = Presentación de diapositivas de { $count } elementos
 delete-immediately = Eliminar permanentemente…
@@ -687,7 +688,6 @@ quick-look-forward = Adelante
 quick-look-play = Reproducir
 quick-look-pause = Pausa
 quick-look-index-sheet = Mostrar hoja de índice
-quick-look-full-screen = Pantalla completa
 info-title-several = Información de varios elementos
 items-count = { $count ->
     [one] 1 elemento

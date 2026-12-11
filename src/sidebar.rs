@@ -13,7 +13,10 @@ use torin::prelude::Gaps;
 use crate::ID;
 use crate::localize::tr;
 use crate::location::Location;
-use crate::menus::{OPEN_IN_NEW_TAB, REMOVE_FROM_SIDEBAR, bare};
+use crate::menus::{
+    EJECT, EMPTY_TRASH, GET_INFO, OPEN_IN_NEW_TAB, REMOVE_FROM_SIDEBAR, SHOW_IN_ENCLOSING_FOLDER,
+    bare, labeled,
+};
 use crate::places::{Place, PlaceKind};
 use crate::platform::{self, bookmarks};
 use crate::settings::{Preferences, TagSidebar};
@@ -85,7 +88,8 @@ pub fn sidebar(
             .filter_map(|&kind| places.iter().find(|place| place.kind == kind).cloned())
             .collect()
     };
-    let menu = |row: SidebarItem, location: Location, removable: bool| {
+    let trash_folder = place_of(places, PlaceKind::Trash);
+    let menu_of = |row: SidebarItem, location: Location, removable: bool, kind: RowKind| {
         // A folder, a volume, the Trash or a tag takes a drop, as Finder's sidebar; Recents and the computer do not.
         let takes_drop = match &location {
             Location::Local(path) => !crate::live::on_silent_volume(path) && path.is_dir(),
@@ -101,7 +105,14 @@ pub fn sidebar(
             }
             false => row,
         };
-        with_menu(row, location, removable, on_menu.clone())
+        let kind = match trash_folder.is_some() && location.as_local() == trash_folder.as_deref() {
+            true => RowKind::Trash,
+            false => kind,
+        };
+        with_menu(row, location, removable, kind, on_menu.clone())
+    };
+    let menu = |row: SidebarItem, location: Location, removable: bool| {
+        menu_of(row, location, removable, RowKind::Place)
     };
     let applications = (platform::LISTS_APPLICATIONS && preferences.shows(PlaceKind::Applications))
         .then(|| {
@@ -199,7 +210,8 @@ pub fn sidebar(
         };
         // shortcut: Settings ▸ Sidebar hides volumes by kind, so one volume cannot be removed; enable it when the
         // settings keep hidden volumes by id.
-        let row = menu(row, location, false);
+        let eject = volume.ejectable.then(|| volume.name.clone());
+        let row = menu_of(row, location, false, RowKind::Volume(eject));
         match volume.ejectable {
             true => row.on_eject(move |_| on_eject.call(volume.clone())),
             false => row,
@@ -300,19 +312,45 @@ pub fn sidebar(
         }))
 }
 
+/// What a sidebar row's menu adds to Finder's measured one: a volume's Eject, the Trash's Empty Trash.
+enum RowKind {
+    Place,
+    /// The volume's name when it ejects.
+    Volume(Option<String>),
+    Trash,
+}
+
 // Finder's menu of a sidebar row (docs/finder-behavior/context-menus.md, "Sidebar item"), without the Dock's item.
+// A folder's Show in Enclosing Folder and Get Info, a volume's Eject and the Trash's Empty Trash are not measured.
 fn with_menu(
     row: SidebarItem,
     location: Location,
     removable: bool,
+    kind: RowKind,
     on_menu: Callback<(String, Location), ()>,
 ) -> SidebarItem {
-    let menu = bare(vec![
-        OPEN_IN_NEW_TAB.item(true),
-        MenuItem::Separator,
-        REMOVE_FROM_SIDEBAR.item(removable),
-    ]);
-    row.context_menu(menu, move |id: String| on_menu.call((id, location.clone())))
+    let path = location.as_local();
+    let mut menu = vec![OPEN_IN_NEW_TAB.item(true)];
+    match (&kind, path) {
+        (RowKind::Place, Some(path)) => {
+            menu.push(SHOW_IN_ENCLOSING_FOLDER.item(path.parent().is_some()))
+        }
+        (RowKind::Volume(Some(name)), _) => menu.push(labeled(
+            EJECT.item(true),
+            tr!("eject-volume", name = name.as_str()),
+        )),
+        _ => {}
+    }
+    menu.extend([MenuItem::Separator, REMOVE_FROM_SIDEBAR.item(removable)]);
+    if let RowKind::Trash = kind {
+        menu.extend([MenuItem::Separator, EMPTY_TRASH.item(true)]);
+    }
+    if path.is_some() {
+        menu.extend([MenuItem::Separator, GET_INFO.item(true)]);
+    }
+    row.context_menu(bare(menu), move |id: String| {
+        on_menu.call((id, location.clone()))
+    })
 }
 
 /// Remove from Sidebar: unticks the row's box in Settings ▸ Sidebar, or never shows its tag there.
