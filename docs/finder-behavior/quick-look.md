@@ -97,6 +97,7 @@ Source: `ax wins` and AX dumps.
 1. 1339 pt is the height limit here. The panel at y = 65 ends at 1404: 35 pt below the menu bar and 36 pt above the screen bottom.
 2. The image panel is wider than the image, so 360 pt looks like a minimum content width.
 3. The PDF thumbnail buttons are titled «Page 1» and «Page 2» in English, not localized. Source: AX dump of `navigation view`.
+4. The panel opens at these sizes; the user can then resize it by its edges and the preview follows (owner's report, 2026-12-11; not measured). Fushi (`src/quick_look.rs`) opens it at its preview's size with BK's `WindowControls::set_content_size`, refits it when the item changes, and lets the preview fill a resized panel: a picture or a thumbnail scales to fit it, text reflows. Finder's minimum size, and whether it scales a picture above its pixels, are not measured.
 
 Generic icon layout (`QLAXImageAndText`, see [quick-look-folder.png](../reference/finder-behavior/quick-look-folder.png)):
 
@@ -104,7 +105,7 @@ Generic icon layout (`QLAXImageAndText`, see [quick-look-folder.png](../referenc
 2. A text block starts at x = 298. The name is bold, cap height 15 px (about 21 pt). Below it are gray secondary lines, about 13 pt.
 3. Lines for the folder: «Fotos», «2 bytes, 1 elemento», «Última modificación 27 nov 2026, 1:44:58 pm».
 4. Lines for the app: «Calculadora», «Versión 1.0», «474 bytes», «Última modificación …».
-5. Lines for a file: the name, its kind, its size, and the date: «Datos.bin», «Archivo MacBinary», «3 KB», «Última modificación 11 dic 2026, 7:49:27 am» (`qlmanage -p`, 2026-12-11).
+5. Lines for a file: the name, its size and the date, with no kind line: «comprimido.zip», «171 bytes», «Última modificación 11 dic 2026, 11:18:27 am». An earlier `qlmanage -p` showed a kind line («Archivo MacBinary»); Finder's own panel on macOS 27.2 shows none for any file (zip, bin, yaml, desktop, pdf; see «Kinds»). Fushi follows the panel.
 6. Lines for an empty folder: «0 KB, ningún elemento».
 7. The date includes seconds. The folder count does not include the folder itself; compare [get-info.md](get-info.md).
 
@@ -112,6 +113,33 @@ Generic icon layout (`QLAXImageAndText`, see [quick-look-folder.png](../referenc
 ![Image](../reference/finder-behavior/quick-look-image.png)
 ![Two-page PDF with thumbnails](../reference/finder-behavior/quick-look-pdf.png)
 ![Generic layout for a folder](../reference/finder-behavior/quick-look-folder.png)
+
+## Kinds
+
+Measured 2026-12-11 on macOS 27.2 (Dark) with the system Quick Look, one file of each type from the lab folder. Captures: `fushi-lab/ql-2026-12-11/formats/` (`panel-<file>.png` the panel window, `fs-<file>-<wid>.png` the full-screen windows).
+
+| File | Finder's panel | Finder's full screen | Fushi |
+|---|---|---|---|
+| .txt, .md (raw, not rendered), .json, .xml, .log, .py, .sh, empty .txt | Text view, 816 × 849: dark (#1e1e1e) background, monospaced 11 pt on 13 pt lines from the top left, small inset, no page or border. «Abrir con Editor de Texto» or «Abrir con Xcode» by type | The same text view fills the screen, dark, the text at the same size from the top left, a scroller at the right | The same |
+| .rtf | Text view, 816 × 849, rich text rendered | Dark text view filling the screen | The text view with the plain text: control words and the font, color and style tables stripped (`rtf_text`). Bold, fonts and colors are lost |
+| .csv | An HTML table on a white sheet with rounded corners: cells with 1 px #dddddd borders, about 5 px padding, Verdana or Arial 10 px, no wrapping. The panel fits the table: 370 × 223 for 3 × 3 | Not captured | The same sheet (`table`); the panel's size comes from an average glyph width; the table scrolls down only. Full screen fills the screen with the sheet |
+| .yaml | Generic layout, 583 × 328, with a text-document icon | — | Generic layout |
+| .html | The page rendered on white, 1058 × 811 | The page fills the screen, white, with the capsule | Generic layout, or the platform's thumbnail if one exists: Fushi has no HTML renderer |
+| .svg | Rendered, 1058 × 811 | — | A picture: BK's `symbol::pixel_size` reads the SVG's own size, and it scales to fit as a picture |
+| .gif, .tiff, .heic | Pictures, 370 × 299 for a 104 px image | — | A picture when Skia decodes it (GIF, its first frame only; no animation). TIFF and HEIC show the platform's thumbnail as a picture, else the generic layout |
+| .pdf | Generic layout for the lab's tiny PDF; a real PDF shows its pages (see «Size per item type») | Generic | The platform's thumbnail of the first page as a picture, else the generic layout. No page column, no scrolling through pages |
+| .desktop, unknown types | Generic layout. An unknown type gets a blank document icon with «?» | Black screen, the generic layout larger: a 512 pt icon (its art 328 × 436) whose left edge is about 325 pt from the screen's left on a 2560 pt screen, centered vertically, the lines at the panel's size 44 pt right of it, white at 85 % and 55 % | The same. A launcher shows its app's icon, as Finder shows an app; an unknown type shows the icon theme's |
+| folder, .zip, binary | Generic layout | Generic, as above | The same |
+
+Fushi picks the kind from the file's type, not from its bytes (`kind_of` in `src/quick_look.rs`):
+
+1. Linux gives the file's MIME type and its ancestors from shared-mime-info ([Shared MIME-info Database](https://specifications.freedesktop.org/shared-mime-info-spec/latest/), `sub-class-of`; `platform::content_types`). macOS maps the uniform types it conforms to onto the few MIME types this list needs.
+2. Any `image/*` is a picture (SVG included).
+3. `text/csv` is a table.
+4. `application/x-desktop`, `application/yaml` (alias `application/x-yaml`) and `text/html` are generic, though they are text: Finder treats a launcher as an app and shows YAML generic; Fushi cannot render HTML.
+5. `application/rtf` is rich text.
+6. Anything else that is a `text/plain` is text; the panel reads its first 256 KiB as UTF-8, replacing bad bytes.
+7. The rest is generic. A picture Skia cannot decode, and a generic file, try the platform's thumbnail first.
 
 ## Placement
 
@@ -154,10 +182,7 @@ Measured 2026-12-11 on macOS 27.2: `imagen.png` in Quick Look, the panel's full-
 2. Moving the pointer shows a glass capsule of controls centered at the screen's foot: its window is 191 × 64 pt with its bottom 72 pt above the screen's edge. It holds Share, a divider, Exit Full Screen (arrows pointing inward) and Close (a circled ×). It is not in the AX tree.
 3. The capsule goes 1 to 2 s after the pointer stops (visible 1 s after the last move, gone at 2 s), and comes back with the next move.
 4. Exit Full Screen returns to the panel at its size; Close closes Quick Look.
-5. **Other kinds: not measured.** Only a picture was entered. Fushi (`src/quick_look.rs`, `full_screen_preview`) fits each kind on the black screen in the panel's order:
-   - a picture, and the platform's thumbnail (a PDF's page), scaled to fit the screen, up when it is smaller;
-   - text as a square page as tall as the screen (as wide on a portrait one), on the panel's background, its 11 pt type grown with the page past the panel's 806 pt;
-   - the generic layout at the panel's size (584 × 285), centered, on the panel's background.
+5. Other kinds: see «Kinds». Fushi (`src/quick_look.rs`, `full_screen_preview`) fits a picture, and the platform's thumbnail (a PDF's page), on the black screen, up when it is smaller; text and a table fill the screen with their panel views; the generic layout grows as Finder's.
 6. **Several items and the slideshow: not measured.** The bar is gone in full screen, so Fushi puts Back, Forward and Play/Pause first in the capsule. The index sheet stays a panel-only view.
 
 ## Light mode
@@ -177,7 +202,7 @@ Measured 2026-12-11 on macOS 27.2, 1x display, with [probe/cap2.swift](probe/cap
 - Light appearance: the system is in Dark mode.
 - Space to open and close, arrow keys to step items, ⌘Return for the index sheet, and Option for Rotate Right. These need keyboard events. Apple's guide covers them: https://support.apple.com/guide/mac-help/view-and-edit-files-with-quick-look-mh14119/mac.
 - The slideshow (⌥⌘Y): not entered, so its controls were not measured.
-- Full screen of anything but a picture, with several items, or in Light: see «Full screen».
+- Full screen of a table, a YAML file or an SVG, with several items, or in Light: see «Full screen» and «Kinds».
 - Whether the panel hides when Finder is inactive, as the Inspector does: testing it needs another app activated, which was not tried.
 - Why the panel did not follow one AX selection change in the lab window while open, yet followed other windows' selections. One trial only, so this is inconclusive.
 - Open/close animation: see above.

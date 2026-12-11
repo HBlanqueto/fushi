@@ -183,13 +183,12 @@ fn main() -> Result<(), RunError> {
                 localize::tr!("quick-look"),
                 |_: quick_look::QuickLook| quick_look::QuickLookPanel,
             )
-            // docs/finder-behavior/quick-look.md: the panel draws Finder's bar and fits each preview.
+            // docs/finder-behavior/quick-look.md: the panel draws Finder's bar, fits each preview and resizes.
             .options(|window| {
                 window
                     .size((594, 328))
                     .window_style(WindowStyle::HiddenTitleBar)
                     .standard_window_buttons_hidden(true)
-                    .window_resizability(WindowResizability::ContentSize)
             }),
         )
         .commands(menus::commands())

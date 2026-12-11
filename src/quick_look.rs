@@ -11,9 +11,10 @@ use bk::buttons::MenuButton;
 use bk::pasteboard::Pasteboard;
 use bk::platform::{Timers, WindowControls};
 use bk::prelude::*;
+use bk::styles::Rgba;
 use bk::traffic::WindowButton;
 use bk::views::table::Visibility;
-use torin::prelude::{Gaps, Position};
+use torin::prelude::{Content, Gaps, Position};
 
 use crate::folder::{self, Item};
 use crate::localize::tr;
@@ -38,6 +39,19 @@ const TEXT_BYTES: u64 = 256 * 1024;
 const BUTTON_GAP: f32 = 6.0;
 const CONTENT_RADIUS: f32 = 15.0;
 const PICTURE_MIN_WIDTH: f32 = 360.0;
+// Finder's full-screen generic layout: a 512 pt icon an eighth of the screen from its left, the panel's lines 44 pt to its
+// right in Dark's label inks over black (quick-look.md "Full screen").
+const FULL_SCREEN_ICON: f32 = 512.0;
+const FULL_SCREEN_INK: Rgba = Rgba::rgba8(255, 255, 255, 0.85);
+const FULL_SCREEN_SECONDARY_INK: Rgba = Rgba::rgba8(255, 255, 255, 0.55);
+// Finder draws a CSV file as an HTML table: a white sheet, 1 px #dddddd cell borders, 5 px padding (quick-look.md "Kinds").
+const SHEET: Rgba = Rgba::rgb8(255, 255, 255);
+const SHEET_INK: Rgba = Rgba::rgb8(0, 0, 0);
+const CELL_BORDER: Rgba = Rgba::rgb8(0xdd, 0xdd, 0xdd);
+const CELL_PADDING: f32 = 5.0;
+// shortcut: the panel sizes a table from an average glyph width, not its laid-out width; measure it if wide tables misfit.
+const CELL_GLYPH: f32 = 6.5;
+const TABLE_MIN: (f32, f32) = (360.0, 180.0);
 // shortcut: a picture stops at 1024 pt and a thumbnail shows in an 800 pt square, where Finder fits the screen;
 // upgrade once BK reports the screen's visible frame.
 const PICTURE_MAX: f32 = 1024.0;
@@ -244,6 +258,7 @@ impl Component for QuickLookPanel {
         use_drop(move || ticker.invalidate());
         let shown = items.read().get(index).cloned();
         let item = shown.as_deref().and_then(folder::item);
+        let shown = item.as_ref().map(preview_of);
         let open_label = use_memo(move || {
             let items = items.read();
             items
@@ -257,12 +272,21 @@ impl Component for QuickLookPanel {
                 at.set(next as usize);
             }
         };
-        let (width, preview, titled) = match *sheet.read() {
+        // The panel opens at the size its preview wants and refits when that changes; the user may resize it between.
+        let (space, bar_height) = (use_state(|| (0.0f32, 0.0f32)), use_state(|| 0.0f32));
+        let area = {
+            let (width, height) = *space.read();
+            (width - 2.0 * INSET, height - INSET)
+        };
+        let (wanted, preview, titled) = match *sheet.read() {
             true => index_sheet(&items.read(), index, at, sheet),
-            false => item.as_ref().map_or((0.0, None, false), |item| {
-                let (width, preview, titled) = preview(item, *zoom.read());
-                (width, Some(preview), titled)
-            }),
+            false => item.as_ref().zip(shown.as_ref()).map_or(
+                ((0.0, 0.0), None, false),
+                |(item, shown)| {
+                    let (wanted, preview, titled) = preview(item, shown, *zoom.read(), area);
+                    (wanted, Some(preview), titled)
+                },
+            ),
         };
         // Finder's 38 pt bar; the generic icon layout shows no title (quick-look.md "Title bar").
         let bar = Titlebar::new()
@@ -371,7 +395,8 @@ impl Component for QuickLookPanel {
         // Finder's full screen: black, the item as large as the screen fits it, and a capsule of controls that
         // shows while the pointer moves (quick-look.md "Full screen").
         let controls = WindowControls::get();
-        let full = controls.status.read().fullscreen && !in_sheet;
+        let full_screen_shown = controls.status.read().fullscreen;
+        let full = full_screen_shown && !in_sheet;
         let full_screen = item.as_ref().filter(|_| full).map(|item| {
             let screen = *Platform::get().current_window().root_size.read();
             let shown = full_screen_preview(item, (screen.width, screen.height));
@@ -410,14 +435,22 @@ impl Component for QuickLookPanel {
                 .child(shown)
                 .maybe_child(hud_shown.read().then_some(hud))
         });
-        // The bar fills the window, so the panel takes its width from the preview.
+        let fitted = use_hook(|| Rc::new(Cell::new((0, 0))));
+        let wanted = (
+            wanted.0.ceil() as u32,
+            (wanted.1 + *bar_height.read()).ceil() as u32,
+        );
+        if *bar_height.read() > 0.0
+            && wanted.0 > 0
+            && !full_screen_shown
+            && fitted.replace(wanted) != wanted
+        {
+            WindowControls::get().set_content_size(wanted);
+        }
         // Finder's panel is one material over what lies behind it, solid under Reduce Transparency.
         WindowGlass::new(
             VStack::new()
-                .width(match full_screen.is_some() {
-                    true => Size::fill(),
-                    false => Size::px(width),
-                })
+                .expanded()
                 .a11y_focusable(true)
                 .a11y_auto_focus(true)
                 .on_global_key_down(move |event: Event<KeyboardEventData>| {
@@ -458,65 +491,65 @@ impl Component for QuickLookPanel {
                     _ => {}
                 })
                 .maybe(full_screen.is_none(), |stack| {
-                    stack.child(bar).maybe_child(preview)
+                    stack
+                        .child(
+                            rect()
+                                .width(Size::fill())
+                                .on_sized(move |event: Event<SizedEventData>| {
+                                    let mut bar_height = bar_height;
+                                    bar_height.set_if_modified(event.area.height());
+                                })
+                                .child(bar),
+                        )
+                        .maybe_child(preview.map(|preview| {
+                            rect()
+                                .expanded()
+                                .on_sized(move |event: Event<SizedEventData>| {
+                                    let mut space = space;
+                                    space
+                                        .set_if_modified((event.area.width(), event.area.height()));
+                                })
+                                .child(preview)
+                        }))
                 })
                 .maybe_child(full_screen),
         )
     }
 }
 
-// Full screen fits every kind to the screen: a picture or the platform's thumbnail, the text as a page as tall as the
-// screen, the generic layout as the panel shows it (quick-look.md "Full screen").
+// Full screen: a picture fits the black screen, text and a table fill it as their panel views, the generic layout grows
+// (quick-look.md "Full screen").
 fn full_screen_preview(item: &Item, screen: (f32, f32)) -> Element {
-    let file = (!item.is_dir).then_some(&item.path);
-    if let Some(picture) = file
-        .and_then(|path| fs::read(path).ok())
-        .and_then(|bytes| fitted_picture(bytes, screen))
-    {
-        return picture;
-    }
-    if let Some(text) = file.and_then(|path| text(path)) {
-        let side = screen.0.min(screen.1);
-        let grow = (side / TEXT.1).max(1.0);
-        let font = Font { size: 11, ..MONO }.scaled(grow);
-        return page(
-            ScrollView::new()
-                .expanded()
-                .child(Text::new(text).font(font).padding(SPACE_1 * grow)),
-            side,
-            side,
-        );
-    }
-    if let Some(picture) = file
-        .and_then(|path| platform::thumbnail(path, THUMBNAIL_PIXELS))
-        .and_then(|png| fitted_picture(png, screen))
-    {
-        return picture;
-    }
-    page(generic(item), GENERIC.0, GENERIC.1)
-}
-
-// A picture scaled to fit the screen, larger than its pixels when it is small.
-fn fitted_picture(bytes: Vec<u8>, (width, height): (f32, f32)) -> Option<Element> {
-    let (pixels_wide, pixels_high) = bk::symbol::pixel_size(&bytes)?;
-    let scale = (width / pixels_wide as f32).min(height / pixels_high as f32);
-    Some(
-        Image::data(bytes)
-            .frame(pixels_wide as f32 * scale, pixels_high as f32 * scale)
+    match &preview_of(item) {
+        Preview::Picture(bytes, pixels) => {
+            let (width, height) = fitted_size(*pixels, screen);
+            Image::data(bytes.clone())
+                .frame(width, height)
+                .into_element()
+        }
+        Preview::Text(text) => text_view(text.clone()).into_element(),
+        Preview::Table(rows) => table(rows).into_element(),
+        Preview::Generic => HStack::new()
+            .expanded()
+            .main_align(Alignment::Start)
+            .cross_align(Alignment::Center)
+            .padding(Gaps::new(0.0, 0.0, 0.0, screen.0 / 8.0))
+            .spacing(2.0 * GENERIC_GAP)
+            .child(generic_icon(item, FULL_SCREEN_ICON))
+            .child(generic_lines(
+                item,
+                ShapeStyle::Color(FULL_SCREEN_INK),
+                ShapeStyle::Color(FULL_SCREEN_SECONDARY_INK),
+            ))
             .into_element(),
-    )
+    }
 }
 
-// The panel's content on black: its own background keeps the text readable in Light as in Dark.
-fn page(content: impl IntoElement, width: f32, height: f32) -> Element {
-    rect()
-        .width(Size::px(width))
-        .height(Size::px(height))
-        .corner_radius(CONTENT_RADIUS)
-        .overflow(Overflow::Clip)
-        .background_style(ShapeStyle::Role(Role::WindowBackground))
-        .child(content)
-        .into_element()
+fn fitted_size((pixels_wide, pixels_high): (u32, u32), (width, height): (f32, f32)) -> (f32, f32) {
+    let scale = (width / pixels_wide as f32)
+        .min(height / pixels_high as f32)
+        .max(0.0);
+    (pixels_wide as f32 * scale, pixels_high as f32 * scale)
 }
 
 // Finder's Back and Forward through several items, in the bar and in full screen's capsule.
@@ -576,74 +609,318 @@ fn open_label(path: &Path) -> Option<String> {
         .map(|app| tr!("quick-look-open-with", app = app.name))
 }
 
-// The panel's width, the preview, and whether the bar titles it: Finder's generic icon layout has no title.
-fn preview(item: &Item, zoom: f32) -> (f32, Element, bool) {
-    let extension = item
-        .path
-        .extension()
-        .map(|extension| extension.to_string_lossy().to_lowercase());
-    let image = matches!(
-        extension.as_deref(),
-        Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp")
-    );
-    if !item.is_dir
-        && image
-        && let Ok(bytes) = fs::read(&item.path)
-        && let Some((width, height)) = bk::symbol::pixel_size(&bytes)
-    {
-        // One pixel a point, as Finder shows a picture, scaled down to fit.
-        let scale = (PICTURE_MAX / width.max(height) as f32).min(1.0);
-        let (width, height) = (width as f32 * scale, height as f32 * scale);
-        // Zoom grows the picture inside the panel, which keeps its size, and scrolls it.
-        let zoomed = ScrollView::new()
-            .expanded()
-            .child(Image::data(bytes).frame(width * zoom, height * zoom));
-        return titled(framed(zoomed, width.max(PICTURE_MIN_WIDTH), height));
+// What Quick Look draws of a file, by the kind its type picks (quick-look.md "Kinds").
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Picture,
+    Table,
+    RichText,
+    Text,
+    Generic,
+}
+
+// Text types Finder shows with the generic layout: a launcher, as an app; YAML; HTML, which Fushi cannot render.
+const GENERIC_TEXT: [&str; 4] = [
+    "application/x-desktop",
+    "application/yaml",
+    "application/x-yaml",
+    "text/html",
+];
+
+/// The kind of a file whose MIME type and ancestors, nearest first, are `types`: text is a `text/plain`, not valid UTF-8.
+fn kind_of(types: &[String]) -> Kind {
+    let is = |mime: &str| types.iter().any(|known| known == mime);
+    if types.iter().any(|known| known.starts_with("image/")) {
+        Kind::Picture
+    } else if is("text/csv") {
+        Kind::Table
+    } else if GENERIC_TEXT.iter().any(|mime| is(mime)) {
+        Kind::Generic
+    } else if is("application/rtf") {
+        Kind::RichText
+    } else if is("text/plain") {
+        Kind::Text
+    } else {
+        Kind::Generic
     }
-    if let Some(text) = text(&item.path).filter(|_| !item.is_dir) {
-        return titled(framed(
-            ScrollView::new().expanded().child(
-                Text::new(text)
-                    .font(Font { size: 11, ..MONO })
-                    .padding(SPACE_1),
-            ),
-            TEXT.0,
-            TEXT.1,
-        ));
+}
+
+enum Preview {
+    Picture(Vec<u8>, (u32, u32)),
+    Text(String),
+    Table(Vec<Vec<String>>),
+    Generic,
+}
+
+// A picture Skia cannot decode, or a kind Fushi cannot draw, falls back to the platform's thumbnail (a PDF's page), then to
+// the generic layout.
+fn preview_of(item: &Item) -> Preview {
+    if item.is_dir {
+        return Preview::Generic;
     }
-    // A PDF's page, a movie's frame: what the platform's thumbnailer drew, as large as the panel shows it.
-    match platform::thumbnail(&item.path, THUMBNAIL_PIXELS).filter(|_| !item.is_dir) {
-        Some(png) => titled(framed(
-            Image::data(png).size(THUMBNAIL),
-            THUMBNAIL,
-            THUMBNAIL,
-        )),
-        None => {
-            let (width, element) = framed(generic(item), GENERIC.0, GENERIC.1);
-            (width, element, false)
+    let picture = |bytes: Vec<u8>| {
+        bk::symbol::pixel_size(&bytes).map(|pixels| Preview::Picture(bytes, pixels))
+    };
+    let read = || head(&item.path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let shown = match kind_of(&platform::content_types(&item.path)) {
+        Kind::Picture => fs::read(&item.path).ok().and_then(picture),
+        Kind::Table => read().map(|text| Preview::Table(csv_rows(&text))),
+        Kind::RichText => read().map(|rtf| Preview::Text(rtf_text(&rtf))),
+        Kind::Text => read().map(Preview::Text),
+        Kind::Generic => None,
+    };
+    shown
+        .or_else(|| platform::thumbnail(&item.path, THUMBNAIL_PIXELS).and_then(picture))
+        .unwrap_or(Preview::Generic)
+}
+
+// The size the preview wants under the bar, the preview filling `area`, and whether the bar titles it: Finder's generic
+// icon layout has no title.
+fn preview(
+    item: &Item,
+    shown: &Preview,
+    zoom: f32,
+    area: (f32, f32),
+) -> ((f32, f32), Element, bool) {
+    match shown {
+        Preview::Picture(bytes, pixels) => {
+            // The panel opens at one pixel a point, as Finder shows a picture, scaled down to fit; the picture fits the panel.
+            let scale = (PICTURE_MAX / pixels.0.max(pixels.1) as f32).min(1.0);
+            let (width, height) = (pixels.0 as f32 * scale, pixels.1 as f32 * scale);
+            let (shown_width, shown_height) = fitted_size(*pixels, area);
+            // Zoom grows the picture inside the panel, which keeps its size, and scrolls it.
+            let (zoomed_width, zoomed_height) = (shown_width * zoom, shown_height * zoom);
+            let zoomed = ScrollView::new().expanded().child(
+                rect()
+                    .width(Size::px(zoomed_width.max(area.0)))
+                    .height(Size::px(zoomed_height.max(area.1)))
+                    .center()
+                    .child(Image::data(bytes.clone()).frame(zoomed_width, zoomed_height)),
+            );
+            titled(framed(zoomed, width.max(PICTURE_MIN_WIDTH), height))
+        }
+        Preview::Text(text) => titled(framed(text_view(text.clone()), TEXT.0, TEXT.1)),
+        Preview::Table(rows) => {
+            let (width, height) = table_size(rows);
+            titled(framed(table(rows), width, height))
+        }
+        Preview::Generic => {
+            let (wanted, element) = framed(generic(item), GENERIC.0, GENERIC.1);
+            (wanted, element, false)
         }
     }
 }
 
-fn titled((width, element): (f32, Element)) -> (f32, Element, bool) {
-    (width, element, true)
+// Finder's text view: Menlo 11 on 13 pt lines from the top left on the window's background, in the panel as in full
+// screen.
+fn text_view(text: String) -> impl IntoElement {
+    rect()
+        .expanded()
+        .background_style(ShapeStyle::Role(Role::WindowBackground))
+        .child(
+            ScrollView::new().expanded().child(
+                Text::new(text)
+                    .font(Font {
+                        size: 11,
+                        line_height: 13,
+                        line_pitch: 13,
+                        ..MONO
+                    })
+                    .padding(SPACE_1),
+            ),
+        )
 }
 
-// The content under the bar, `width` × `height` points inside Finder's inset and rounded as the window, and the panel's width.
-fn framed(content: impl IntoElement, width: f32, height: f32) -> (f32, Element) {
+// shortcut: a table scrolls only down; a wider one is clipped at the right until BK's ScrollView scrolls both ways.
+fn table(rows: &[Vec<String>]) -> impl IntoElement {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let column = |index: usize| {
+        rect()
+            .content(Content::fit())
+            .children(rows.iter().map(|row| {
+                rect()
+                    .width(Size::fill_minimum())
+                    .padding(CELL_PADDING)
+                    .border(
+                        Border::new()
+                            .width(1.0)
+                            .fill(color(CELL_BORDER))
+                            .alignment(BorderAlignment::Center),
+                    )
+                    .child(
+                        Text::new(row.get(index).cloned().unwrap_or_default())
+                            .font(CAPTION_2)
+                            .foreground_style(ShapeStyle::Color(SHEET_INK))
+                            .line_limit(1),
+                    )
+                    .into_element()
+            }))
+            .into_element()
+    };
+    rect().expanded().background(color(SHEET)).child(
+        ScrollView::new().expanded().child(
+            rect()
+                .padding(SPACE_2)
+                .direction(Direction::Horizontal)
+                .children((0..columns).map(column)),
+        ),
+    )
+}
+
+// The panel fits the table, never smaller than Finder's 360 × 180 pt for three rows.
+fn table_size(rows: &[Vec<String>]) -> (f32, f32) {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let cell = 2.0 * CELL_PADDING + 1.0;
+    let width: f32 = (0..columns)
+        .map(|index| {
+            let glyphs = rows
+                .iter()
+                .filter_map(|row| row.get(index))
+                .map(|value| value.chars().count())
+                .max()
+                .unwrap_or(0);
+            glyphs as f32 * CELL_GLYPH + cell
+        })
+        .sum();
+    let height = rows.len() as f32 * (CAPTION_2.line_height as f32 + cell);
+    (
+        (width + 2.0 * SPACE_2).clamp(TABLE_MIN.0, PICTURE_MAX),
+        (height + 2.0 * SPACE_2).clamp(TABLE_MIN.1, PICTURE_MAX),
+    )
+}
+
+/// RFC 4180 records: commas split fields; double quotes wrap commas, line breaks and doubled quotes.
+fn csv_rows(text: &str) -> Vec<Vec<String>> {
+    let (mut rows, mut row, mut field, mut quoted) = (Vec::new(), Vec::new(), String::new(), false);
+    let mut chars = text.chars().peekable();
+    while let Some(char) = chars.next() {
+        match (char, quoted) {
+            ('"', true) if chars.peek() == Some(&'"') => {
+                chars.next();
+                field.push('"');
+            }
+            ('"', _) => quoted = !quoted,
+            (',', false) => row.push(std::mem::take(&mut field)),
+            ('\r', false) => {}
+            ('\n', false) => {
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+            }
+            (other, _) => field.push(other),
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    rows
+}
+
+// RTF 1.9.1's destinations that hold no document text: font, color and style tables, metadata, pictures.
+const RTF_SKIPPED: [&str; 5] = ["fonttbl", "colortbl", "stylesheet", "info", "pict"];
+
+/// The plain text of an RTF document: control words dropped, `\par` and `\line` as line breaks, `\'hh` and `\uN`
+/// as their characters, and the destinations of `RTF_SKIPPED` or marked `\*` skipped.
+fn rtf_text(rtf: &str) -> String {
+    let (mut text, mut depth, mut skipped_from, mut fallback) =
+        (String::new(), 0usize, None, 0usize);
+    let mut group_start = false;
+    let mut chars = rtf.chars().peekable();
+    while let Some(char) = chars.next() {
+        let starts = std::mem::take(&mut group_start);
+        match char {
+            '{' => {
+                depth += 1;
+                group_start = true;
+            }
+            '}' => {
+                if skipped_from == Some(depth) {
+                    skipped_from = None;
+                }
+                depth = depth.saturating_sub(1);
+            }
+            '\\' => {
+                let mut word = String::new();
+                while let Some(letter) = chars.next_if(char::is_ascii_alphabetic) {
+                    word.push(letter);
+                }
+                if word.is_empty() {
+                    let symbol = match chars.next() {
+                        Some('*') if starts => {
+                            skipped_from.get_or_insert(depth);
+                            None
+                        }
+                        Some('\'') => {
+                            let hex: String = chars.by_ref().take(2).collect();
+                            u8::from_str_radix(&hex, 16).ok().map(char::from)
+                        }
+                        Some('\n' | '\r') => Some('\n'),
+                        Some('~') => Some('\u{a0}'),
+                        other => other.filter(|symbol| "\\{}".contains(*symbol)),
+                    };
+                    if let Some(symbol) = symbol {
+                        push(&mut text, &mut fallback, skipped_from.is_some(), symbol);
+                    }
+                    continue;
+                }
+                let mut parameter = String::new();
+                while let Some(digit) = chars.next_if(|next| next.is_ascii_digit() || *next == '-')
+                {
+                    parameter.push(digit);
+                }
+                chars.next_if_eq(&' ');
+                if starts && RTF_SKIPPED.contains(&word.as_str()) {
+                    skipped_from.get_or_insert(depth);
+                }
+                let skipped = skipped_from.is_some();
+                match word.as_str() {
+                    "par" | "line" => push(&mut text, &mut fallback, skipped, '\n'),
+                    "tab" => push(&mut text, &mut fallback, skipped, '\t'),
+                    "u" => {
+                        let code = parameter.parse::<i32>().unwrap_or(0) as u16;
+                        let shown = char::from_u32(code.into()).unwrap_or('\u{fffd}');
+                        push(&mut text, &mut fallback, skipped, shown);
+                        fallback = 1;
+                    }
+                    _ => {}
+                }
+            }
+            '\n' | '\r' => {}
+            other => push(&mut text, &mut fallback, skipped_from.is_some(), other),
+        }
+    }
+    text
+}
+
+// `\uN` stands for one character and is followed by a fallback for readers without Unicode, which `fallback` drops.
+fn push(text: &mut String, fallback: &mut usize, skipped: bool, char: char) {
+    match () {
+        _ if skipped => {}
+        _ if *fallback > 0 => *fallback -= 1,
+        _ => text.push(char),
+    }
+}
+
+fn titled((wanted, element): ((f32, f32), Element)) -> ((f32, f32), Element, bool) {
+    (wanted, element, true)
+}
+
+// The content under the bar, filling it inside Finder's inset and rounded as the window, and the size it wants there:
+// `width` × `height` points of content.
+fn framed(content: impl IntoElement, width: f32, height: f32) -> ((f32, f32), Element) {
     let element = rect()
+        .expanded()
         .padding(Gaps::new(0.0, INSET, INSET, INSET))
         .child(
             rect()
-                .width(Size::px(width))
-                .height(Size::px(height))
+                .expanded()
                 .corner_radius(CONTENT_RADIUS)
                 .overflow(Overflow::Clip)
                 .center()
                 .child(content),
         )
         .into_element();
-    (width + 2.0 * INSET, element)
+    ((width + 2.0 * INSET, height + INSET), element)
 }
 
 const ZOOM_STEP: f32 = 1.25;
@@ -659,7 +936,7 @@ fn index_sheet(
     current: usize,
     at: State<usize>,
     sheet: State<bool>,
-) -> (f32, Option<Element>, bool) {
+) -> ((f32, f32), Option<Element>, bool) {
     let rows = items.chunks(SHEET_COLUMNS).enumerate().map(|(row, chunk)| {
         HStack::new()
             .spacing(SPACE_2)
@@ -696,37 +973,65 @@ fn index_sheet(
             .into_element()
     });
     let width = SHEET_COLUMNS as f32 * SHEET_CELL + SPACE_2;
-    let (width, grid) = framed(
+    let (wanted, grid) = framed(
         ScrollView::new()
             .expanded()
             .child(VStack::new().spacing(SPACE_2).children(rows)),
         width,
         THUMBNAIL,
     );
-    (width, Some(grid), true)
+    (wanted, Some(grid), true)
 }
 
-/// A file read as UTF-8 text, as far as `TEXT_BYTES`; `None` for anything else.
-pub fn text(path: &Path) -> Option<String> {
+fn head(path: &Path) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     fs::File::open(path)
         .ok()?
         .take(TEXT_BYTES)
         .read_to_end(&mut bytes)
         .ok()?;
-    let text = String::from_utf8(bytes).ok()?;
-    // shortcut: BK's Text draws nothing past an empty line (Linux, 2026-12-11), so each holds a space; drop the map
-    // once Text draws empty lines.
-    (!text.contains('\0')).then(|| {
-        text.split('\n')
-            .map(|line| if line.is_empty() { " " } else { line })
-            .collect::<Vec<_>>()
-            .join("\n")
-    })
+    Some(bytes)
+}
+
+/// A file read as UTF-8 text, as far as `TEXT_BYTES`; `None` for anything else.
+pub fn text(path: &Path) -> Option<String> {
+    String::from_utf8(head(path)?)
+        .ok()
+        .filter(|text| !text.contains('\0'))
 }
 
 // docs/finder-behavior/quick-look.md, "Generic icon layout": the icon, then the name and gray lines.
 fn generic(item: &Item) -> impl IntoElement {
+    HStack::new()
+        .expanded()
+        .padding(GENERIC_PADDING)
+        .spacing(GENERIC_GAP)
+        .main_align(Alignment::Start)
+        .child(generic_icon(item, ICON))
+        .child(
+            generic_lines(
+                item,
+                ShapeStyle::Role(Role::Label),
+                ShapeStyle::Role(Role::SecondaryLabel),
+            )
+            .padding(GENERIC_TEXT_RAISE),
+        )
+}
+
+fn generic_icon(item: &Item, size: f32) -> Image {
+    match icons::icon(&item.path, size) {
+        Some(png) => Image::data(png),
+        None => Image::system(if item.is_dir {
+            Symbol::Folder
+        } else {
+            Symbol::Document
+        }),
+    }
+    .size(size)
+}
+
+// The name, the size (a folder's with its count) and the date: Finder 27.2 shows no kind line.
+fn generic_lines(item: &Item, ink: ShapeStyle, secondary: ShapeStyle) -> VStack {
     let details = if item.is_dir {
         let count = folder::list(&item.path, false).map_or(0, |items| items.len());
         tr!(
@@ -737,41 +1042,91 @@ fn generic(item: &Item) -> impl IntoElement {
     } else {
         format::byte_count(item.size)
     };
-    let kind = (!item.is_dir).then(|| platform::kind(&item.path, false));
-    let image = match icons::icon(&item.path, ICON) {
-        Some(png) => Image::data(png),
-        None => Image::system(if item.is_dir {
-            Symbol::Folder
-        } else {
-            Symbol::Document
-        }),
-    }
-    .size(ICON);
-    HStack::new()
-        .expanded()
-        .padding(GENERIC_PADDING)
-        .spacing(GENERIC_GAP)
-        .main_align(Alignment::Start)
-        .child(image)
+    VStack::new()
+        .cross_align(Alignment::Start)
+        .spacing(SPACE_1)
         .child(
-            VStack::new()
-                .cross_align(Alignment::Start)
-                .spacing(SPACE_1)
-                .padding(GENERIC_TEXT_RAISE)
-                .child(Text::new(item.display.clone()).font(Font {
+            Text::new(item.display.clone())
+                .font(Font {
                     weight: HEADLINE.weight,
                     ..TITLE
-                }))
-                .maybe_child(kind.map(|kind| {
-                    Text::new(kind).foreground_style(ShapeStyle::Role(Role::SecondaryLabel))
-                }))
-                .child(Text::new(details).foreground_style(ShapeStyle::Role(Role::SecondaryLabel)))
-                .maybe_child(item.modified.map(|modified| {
-                    Text::new(tr!(
-                        "quick-look-modified",
-                        date = format::date_absolute_seconds(modified)
-                    ))
-                    .foreground_style(ShapeStyle::Role(Role::SecondaryLabel))
-                })),
+                })
+                .foreground_style(ink),
         )
+        .child(Text::new(details).foreground_style(secondary.clone()))
+        .maybe_child(item.modified.map(|modified| {
+            Text::new(tr!(
+                "quick-look-modified",
+                date = format::date_absolute_seconds(modified)
+            ))
+            .foreground_style(secondary)
+        }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn types(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    #[test]
+    fn kind_follows_the_mime_type_as_finder_shows_it() {
+        let text = ["text/plain", "application/octet-stream"];
+        assert_eq!(
+            kind_of(&types(&["text/markdown", text[0], text[1]])),
+            Kind::Text
+        );
+        assert_eq!(
+            kind_of(&types(&[
+                "application/json",
+                "application/javascript",
+                text[0]
+            ])),
+            Kind::Text
+        );
+        assert_eq!(
+            kind_of(&types(&["application/rtf", text[0]])),
+            Kind::RichText
+        );
+        assert_eq!(kind_of(&types(&["text/csv", text[0]])), Kind::Table);
+        assert_eq!(
+            kind_of(&types(&["image/svg+xml", "application/xml", text[0]])),
+            Kind::Picture
+        );
+        assert_eq!(
+            kind_of(&types(&["application/x-desktop", text[0]])),
+            Kind::Generic
+        );
+        assert_eq!(
+            kind_of(&types(&["application/yaml", text[0]])),
+            Kind::Generic
+        );
+        assert_eq!(kind_of(&types(&["text/html", text[0]])), Kind::Generic);
+        assert_eq!(
+            kind_of(&types(&["application/octet-stream"])),
+            Kind::Generic
+        );
+        assert_eq!(kind_of(&[]), Kind::Generic);
+    }
+
+    #[test]
+    fn csv_rows_follow_rfc_4180() {
+        assert_eq!(
+            csv_rows("a,b\r\n\"c,d\",\"say \"\"hi\"\"\"\n\"two\nlines\",\n"),
+            vec![
+                types(&["a", "b"]),
+                types(&["c,d", "say \"hi\""]),
+                types(&["two\nlines", ""]),
+            ]
+        );
+        assert_eq!(csv_rows("last,row"), vec![types(&["last", "row"])]);
+    }
+
+    #[test]
+    fn rtf_text_keeps_the_text_and_drops_the_markup() {
+        let rtf = "{\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;}{\\colortbl;\\red255;}{\\*\\expandedcolortbl;;}\n\\f0\\fs24 \\cf0 hola\\\n\\'e1rbol \\{x\\}\\par caf\\u233?\\tab fin}";
+        assert_eq!(rtf_text(rtf), "hola\n\u{e1}rbol {x}\ncaf\u{e9}\tfin");
+    }
 }

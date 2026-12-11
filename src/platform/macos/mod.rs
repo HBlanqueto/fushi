@@ -151,6 +151,37 @@ fn thumbnail_minimum(path: &Path) -> f64 {
         .map_or(THUMBNAIL_MINIMUM, |(_, minimum)| *minimum)
 }
 
+// shortcut: a uniform type has no one MIME type, so only the types Quick Look tells apart are named; enough while macOS
+// is a test platform.
+const QUICK_LOOK_TYPES: [(&str, &str); 7] = [
+    ("public.svg-image", "image/svg+xml"),
+    ("public.image", "image/*"),
+    ("public.comma-separated-values-text", "text/csv"),
+    ("public.rtf", "application/rtf"),
+    ("public.html", "text/html"),
+    ("public.yaml", "application/yaml"),
+    ("public.text", "text/plain"),
+];
+
+/// The MIME types of the uniform types `path` conforms to, as far as `QUICK_LOOK_TYPES` names them.
+#[allow(deprecated)]
+pub fn content_types(path: &Path) -> Vec<String> {
+    let workspace = NSWorkspace::sharedWorkspace();
+    let Some(kind) = path
+        .to_str()
+        .and_then(|path| workspace.typeOfFile_error(&NSString::from_str(path)).ok())
+    else {
+        return Vec::new();
+    };
+    QUICK_LOOK_TYPES
+        .iter()
+        .filter(|(conformed, _)| {
+            workspace.type_conformsToType(&kind, &NSString::from_str(conformed))
+        })
+        .map(|(_, mime)| mime.to_string())
+        .collect()
+}
+
 // `image` drawn `size` pixels square, fitted inside with its proportions kept, or `filled` and cropped.
 fn square_png(image: &NSImage, size: u32, filled: bool) -> Option<Vec<u8>> {
     png(image, (size, size), filled)

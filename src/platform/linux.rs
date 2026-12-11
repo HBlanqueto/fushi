@@ -120,6 +120,11 @@ fn mime_type(path: &Path) -> String {
     found
 }
 
+/// `path`'s MIME type, then the types it is a kind of, nearest first (shared-mime-info's `sub-class-of`).
+pub fn content_types(path: &Path) -> Vec<String> {
+    MIME.lineage(&mime_type(path))
+}
+
 fn config_home(home: &Path) -> PathBuf {
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
