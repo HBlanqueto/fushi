@@ -517,7 +517,12 @@ fn share_header(items: &[Item]) -> Option<MenuItem> {
     let header = match items {
         [] => return None,
         [item] => {
-            let name = match item.is_dir {
+            // A launcher shows its app's name, as Finder shows an app's.
+            let launcher = item
+                .path
+                .extension()
+                .is_some_and(|extension| extension == "desktop");
+            let name = match item.is_dir || launcher {
                 true => item.display.clone(),
                 false => item.path.file_stem().map_or_else(
                     || item.display.clone(),
