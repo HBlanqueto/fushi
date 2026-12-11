@@ -206,6 +206,11 @@ impl Component for QuickLookPanel {
         });
         let hud_shown = use_state(|| true);
         let hud_serial = use_hook(|| Rc::new(Cell::new(0u64)));
+        // A hide still pending when the panel closes would write `hud_shown` after it is dropped, which panics.
+        use_drop({
+            let serial = hud_serial.clone();
+            move || serial.set(serial.get() + 1)
+        });
         let reveal_hud = {
             let (timers, serial) = (Timers::get(), hud_serial.clone());
             move || {
@@ -278,38 +283,30 @@ impl Component for QuickLookPanel {
                 .child(WindowButton::close())
                 .maybe_child((!in_sheet).then(WindowButton::full_screen)),
         ));
+        let play = move || {
+            match *playing.read() {
+                true => IconButton::new(Symbol::Pause, tr!("quick-look-pause")),
+                false => IconButton::new(Symbol::Play, tr!("quick-look-play")),
+            }
+            .on_press(move |_| {
+                let (mut at, mut playing) = (at, playing);
+                // Play on the last item starts over from the first.
+                if !*playing.peek() && index + 1 >= count {
+                    at.set(0);
+                }
+                playing.toggle();
+            })
+        };
         // Back/Forward and the index sheet join the bar for several items.
         let bar = match count > 1 {
             true => bar
                 .toolbar(bar_item(
                     ToolbarItemPlacement::Navigation,
-                    ToolGroup::new()
-                        .child(
-                            IconButton::new(Symbol::ChevronLeft, tr!("quick-look-back"))
-                                .disabled(index == 0 || *sheet.read())
-                                .on_press(move |_| go(-1)),
-                        )
-                        .child(
-                            IconButton::new(Symbol::ChevronRight, tr!("quick-look-forward"))
-                                .disabled(index + 1 >= count || *sheet.read())
-                                .on_press(move |_| go(1)),
-                        ),
+                    ToolGroup::new().children(arrows(index, count, *sheet.read(), go)),
                 ))
                 .toolbar(bar_item(
                     ToolbarItemPlacement::Navigation,
-                    match *playing.read() {
-                        true => IconButton::new(Symbol::Pause, tr!("quick-look-pause")),
-                        false => IconButton::new(Symbol::Play, tr!("quick-look-play")),
-                    }
-                    .disabled(*sheet.read())
-                    .on_press(move |_| {
-                        let (mut at, mut playing) = (at, playing);
-                        // Play on the last item starts over from the first.
-                        if !*playing.peek() && index + 1 >= count {
-                            at.set(0);
-                        }
-                        playing.toggle();
-                    }),
+                    play().disabled(*sheet.read()),
                 ))
                 .toolbar(bar_item(
                     ToolbarItemPlacement::PrimaryAction,
@@ -371,15 +368,13 @@ impl Component for QuickLookPanel {
             }
             _ => bar,
         };
-        // Finder's full screen: black, the picture as large as the screen fits it, and a capsule of controls that
+        // Finder's full screen: black, the item as large as the screen fits it, and a capsule of controls that
         // shows while the pointer moves (quick-look.md "Full screen").
         let controls = WindowControls::get();
         let full = controls.status.read().fullscreen && !in_sheet;
         let full_screen = item.as_ref().filter(|_| full).map(|item| {
             let screen = *Platform::get().current_window().root_size.read();
-            let shown = full_screen_picture(item, (screen.width, screen.height))
-                .or_else(|| preview.clone())
-                .map(|picture| picture.into_element());
+            let shown = full_screen_preview(item, (screen.width, screen.height));
             let hud = rect()
                 .position(Position::new_absolute().left(0.0).bottom(HUD_BOTTOM))
                 .width(Size::fill())
@@ -387,6 +382,12 @@ impl Component for QuickLookPanel {
                 .main_align(Alignment::Center)
                 .child(
                     ToolGroup::new()
+                        // The bar is gone, so the capsule steps through and plays several items.
+                        .maybe(count > 1, |group| {
+                            group
+                                .children(arrows(index, count, false, go))
+                                .child(play())
+                        })
                         .child(share_button(item, sharing))
                         .child(
                             IconButton::new(Symbol::Contract, tr!("quick-look-exit-full-screen"))
@@ -406,7 +407,7 @@ impl Component for QuickLookPanel {
                 .center()
                 .background(Color::BLACK)
                 .on_global_pointer_move(move |_| reveal_hud())
-                .maybe_child(shown)
+                .child(shown)
                 .maybe_child(hud_shown.read().then_some(hud))
         });
         // The bar fills the window, so the panel takes its width from the preview.
@@ -464,9 +465,39 @@ impl Component for QuickLookPanel {
     }
 }
 
-// A picture scaled to fit the screen, as Finder's full screen shows it, larger than its pixels when it is small.
-fn full_screen_picture(item: &Item, (width, height): (f32, f32)) -> Option<Element> {
-    let bytes = fs::read(&item.path).ok()?;
+// Full screen fits every kind to the screen: a picture or the platform's thumbnail, the text as a page as tall as the
+// screen, the generic layout as the panel shows it (quick-look.md "Full screen").
+fn full_screen_preview(item: &Item, screen: (f32, f32)) -> Element {
+    let file = (!item.is_dir).then_some(&item.path);
+    if let Some(picture) = file
+        .and_then(|path| fs::read(path).ok())
+        .and_then(|bytes| fitted_picture(bytes, screen))
+    {
+        return picture;
+    }
+    if let Some(text) = file.and_then(|path| text(path)) {
+        let side = screen.0.min(screen.1);
+        let grow = (side / TEXT.1).max(1.0);
+        let font = Font { size: 11, ..MONO }.scaled(grow);
+        return page(
+            ScrollView::new()
+                .expanded()
+                .child(Text::new(text).font(font).padding(SPACE_1 * grow)),
+            side,
+            side,
+        );
+    }
+    if let Some(picture) = file
+        .and_then(|path| platform::thumbnail(path, THUMBNAIL_PIXELS))
+        .and_then(|png| fitted_picture(png, screen))
+    {
+        return picture;
+    }
+    page(generic(item), GENERIC.0, GENERIC.1)
+}
+
+// A picture scaled to fit the screen, larger than its pixels when it is small.
+fn fitted_picture(bytes: Vec<u8>, (width, height): (f32, f32)) -> Option<Element> {
     let (pixels_wide, pixels_high) = bk::symbol::pixel_size(&bytes)?;
     let scale = (width / pixels_wide as f32).min(height / pixels_high as f32);
     Some(
@@ -474,6 +505,35 @@ fn full_screen_picture(item: &Item, (width, height): (f32, f32)) -> Option<Eleme
             .frame(pixels_wide as f32 * scale, pixels_high as f32 * scale)
             .into_element(),
     )
+}
+
+// The panel's content on black: its own background keeps the text readable in Light as in Dark.
+fn page(content: impl IntoElement, width: f32, height: f32) -> Element {
+    rect()
+        .width(Size::px(width))
+        .height(Size::px(height))
+        .corner_radius(CONTENT_RADIUS)
+        .overflow(Overflow::Clip)
+        .background_style(ShapeStyle::Role(Role::WindowBackground))
+        .child(content)
+        .into_element()
+}
+
+// Finder's Back and Forward through several items, in the bar and in full screen's capsule.
+fn arrows(
+    index: usize,
+    count: usize,
+    disabled: bool,
+    go: impl Fn(isize) + Copy + 'static,
+) -> [IconButton; 2] {
+    [
+        IconButton::new(Symbol::ChevronLeft, tr!("quick-look-back"))
+            .disabled(disabled || index == 0)
+            .on_press(move |_| go(-1)),
+        IconButton::new(Symbol::ChevronRight, tr!("quick-look-forward"))
+            .disabled(disabled || index + 1 >= count)
+            .on_press(move |_| go(1)),
+    ]
 }
 
 // Finder's Share: Mail through the Email portal and Copy, as the toolbar's (toolbar-buttons.md §4).
@@ -655,7 +715,14 @@ pub fn text(path: &Path) -> Option<String> {
         .read_to_end(&mut bytes)
         .ok()?;
     let text = String::from_utf8(bytes).ok()?;
-    (!text.contains('\0')).then_some(text)
+    // shortcut: BK's Text draws nothing past an empty line (Linux, 2026-12-11), so each holds a space; drop the map
+    // once Text draws empty lines.
+    (!text.contains('\0')).then(|| {
+        text.split('\n')
+            .map(|line| if line.is_empty() { " " } else { line })
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
 }
 
 // docs/finder-behavior/quick-look.md, "Generic icon layout": the icon, then the name and gray lines.

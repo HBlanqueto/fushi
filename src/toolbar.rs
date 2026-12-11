@@ -94,6 +94,26 @@ pub fn toolbar(
         .toolbar_removing(ToolbarDefaultItemKind::SidebarToggle)
         // Finder's browser toolbar: its context menu changes the display mode, kept across launches.
         .toolbar_id("browser")
+        // Finder's palette order (docs/finder-behavior/feature-catalogue.md B3), without Burn, AirDrop, iCloud and Keka.
+        .toolbar_allowed_items(&[
+            "back-forward",
+            "path",
+            "group",
+            "view",
+            "action",
+            EJECT.id,
+            ToolbarSpacer::SPACE,
+            ToolbarSpacer::FLEXIBLE_SPACE,
+            NEW_FOLDER.id,
+            MOVE_TO_TRASH.id,
+            CONNECT_TO_SERVER.id,
+            GET_INFO.id,
+            "search",
+            QUICK_LOOK.id,
+            "share",
+            "edit-tags",
+            TOGGLE_PREVIEW.id,
+        ])
         // Finder's Back/Forward leaves last for the «»» menu, as a disabled "Back/Forward" row.
         .toolbar(
             ToolbarItem::new(
@@ -151,6 +171,7 @@ pub fn toolbar(
                 on_action.clone(),
             ),
         )
+        .toolbar(ToolbarSpacer::fixed())
         .toolbar(
             ToolbarItem::new(
                 ToolbarItemPlacement::PrimaryAction,
@@ -172,6 +193,7 @@ pub fn toolbar(
                 on_action.clone(),
             ),
         )
+        .toolbar(ToolbarSpacer::fixed())
         // Finder's Share, Edit Tags and Action are three items in one capsule, and overflow one at a time.
         .toolbar(
             ToolbarItem::new(
@@ -244,7 +266,7 @@ pub fn toolbar(
         .toolbar(palette_item(
             NEW_FOLDER,
             tr!("toolbar-help-new-folder"),
-            Symbol::Folder,
+            Symbol::FolderBadgePlus,
             tr!("new-folder"),
             true,
             &on_action,
@@ -269,7 +291,7 @@ pub fn toolbar(
         .toolbar(palette_item(
             GET_INFO,
             tr!("toolbar-help-info"),
-            Symbol::InfoCircle,
+            Symbol::Info,
             tr!("get-info"),
             has_selection,
             &on_action,
@@ -285,11 +307,15 @@ pub fn toolbar(
         .toolbar(
             ToolbarItem::new(
                 ToolbarItemPlacement::PrimaryAction,
-                MenuButton::system_image(tr!("toolbar-path"), Symbol::Folder, path_items.clone())
-                    .menu_indicator(Visibility::Visible)
-                    .on_activate(move |path: String| {
-                        history.write().push(Location::Local(PathBuf::from(path)))
-                    }),
+                MenuButton::system_image(
+                    tr!("toolbar-path"),
+                    Symbol::ListBulletIndent,
+                    path_items.clone(),
+                )
+                .menu_indicator(Visibility::Visible)
+                .on_activate(move |path: String| {
+                    history.write().push(Location::Local(PathBuf::from(path)))
+                }),
             )
             .id("path")
             .help(tr!("toolbar-help-path"))
@@ -318,6 +344,7 @@ pub fn toolbar(
             true,
             &on_action,
         ))
+        .toolbar(ToolbarSpacer::fixed())
         .toolbar(
             ToolbarItem::new(
                 ToolbarItemPlacement::PrimaryAction,

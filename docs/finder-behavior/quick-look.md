@@ -154,6 +154,11 @@ Measured 2026-12-11 on macOS 27.2: `imagen.png` in Quick Look, the panel's full-
 2. Moving the pointer shows a glass capsule of controls centered at the screen's foot: its window is 191 × 64 pt with its bottom 72 pt above the screen's edge. It holds Share, a divider, Exit Full Screen (arrows pointing inward) and Close (a circled ×). It is not in the AX tree.
 3. The capsule goes 1 to 2 s after the pointer stops (visible 1 s after the last move, gone at 2 s), and comes back with the next move.
 4. Exit Full Screen returns to the panel at its size; Close closes Quick Look.
+5. **Other kinds: not measured.** Only a picture was entered. Fushi (`src/quick_look.rs`, `full_screen_preview`) fits each kind on the black screen in the panel's order:
+   - a picture, and the platform's thumbnail (a PDF's page), scaled to fit the screen, up when it is smaller;
+   - text as a square page as tall as the screen (as wide on a portrait one), on the panel's background, its 11 pt type grown with the page past the panel's 806 pt;
+   - the generic layout at the panel's size (584 × 285), centered, on the panel's background.
+6. **Several items and the slideshow: not measured.** The bar is gone in full screen, so Fushi puts Back, Forward and Play/Pause first in the capsule. The index sheet stays a panel-only view.
 
 ## Light mode
 
@@ -172,6 +177,7 @@ Measured 2026-12-11 on macOS 27.2, 1x display, with [probe/cap2.swift](probe/cap
 - Light appearance: the system is in Dark mode.
 - Space to open and close, arrow keys to step items, ⌘Return for the index sheet, and Option for Rotate Right. These need keyboard events. Apple's guide covers them: https://support.apple.com/guide/mac-help/view-and-edit-files-with-quick-look-mh14119/mac.
 - The slideshow (⌥⌘Y): not entered, so its controls were not measured.
+- Full screen of anything but a picture, with several items, or in Light: see «Full screen».
 - Whether the panel hides when Finder is inactive, as the Inspector does: testing it needs another app activated, which was not tried.
 - Why the panel did not follow one AX selection change in the lab window while open, yet followed other windows' selections. One trial only, so this is inconclusive.
 - Open/close animation: see above.

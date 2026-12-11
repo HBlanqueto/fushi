@@ -86,7 +86,10 @@ Their behavior comes from their help strings and the menu command each one runs;
 | Preview | Shows or hides the preview pane (`PTGL`) | View ▸ Show Preview |
 | Path | Shows where the folder is (`PATH`) | A pull-down of the folder and its parents, as the title's menu |
 | Quick Look | Shows the items in Quick Look (`QUIK`) | Quick Look, of the folder while nothing is selected |
-| AirDrop, Burn | Apple services | Left out |
+| AirDrop, Burn, iCloud | Apple services | Left out |
+| Keka | A third-party app's item | Left out |
+
+Fushi's palette lists them in Finder's order and draws Finder's glyphs: Path `list.bullet.indent` with ▾, New Folder `folder.badge.plus`, Connect `display`, Get Info a plain `info` (BK `Symbol::ListBulletIndent`, `FolderBadgePlus`, `Display`, `Info`), from the Customize Toolbar capture in [feature-catalogue.md B3](feature-catalogue.md#b3-toolbar).
 
 ## 9. Secondary click on the bar
 
