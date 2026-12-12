@@ -424,6 +424,11 @@ pub const BROWSES_NETWORK: bool = false;
 /// Finder owns the desktop on macOS; Fushi runs on top of it and never draws one (docs/desktop.md).
 pub const OWNS_DESKTOP: bool = false;
 
+/// An app's Icon Composer document: none, as a Mac app's bundle icon draws itself (`icon`).
+pub fn app_icon_document(_path: &Path) -> Option<PathBuf> {
+    None
+}
+
 /// /Applications is a folder on macOS, so Fushi lists no apps of its own.
 pub const LISTS_APPLICATIONS: bool = false;
 

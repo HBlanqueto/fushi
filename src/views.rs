@@ -875,6 +875,17 @@ fn view_image(item: &Item, size: f32, previews: bool) -> Image {
 // An item's picture in a view that lists a folder: loaded only once drawn, so a folder of thousands of items builds
 // one for each and loads only those its view shows.
 fn listed_image(item: &Item, size: f32, previews: bool) -> Image {
+    // A launcher's icon is an app icon: its Icon Composer document, else its theme icon, in the icon style (BK).
+    let launcher = item
+        .path
+        .extension()
+        .is_some_and(|extension| extension == "desktop");
+    if let Some(document) = launcher
+        .then(|| platform::app_icon_document(&item.path))
+        .flatten()
+    {
+        return Image::contents_of_file(document).size(size).app_icon();
+    }
     let path = item.path.clone();
     let shown = (size.to_bits(), previews, icons::generation());
     let key = (
@@ -882,10 +893,14 @@ fn listed_image(item: &Item, size: f32, previews: bool) -> Image {
         shown,
         progress::incoming(&item.path).map(f32::to_bits),
     );
-    Image::deferred(key, fallback_symbol(item), move || {
+    let image = Image::deferred(key, fallback_symbol(item), move || {
         view_bytes(&path, size, previews)
     })
-    .size(size)
+    .size(size);
+    match launcher {
+        true => image.app_icon(),
+        false => image,
+    }
 }
 
 fn view_bytes(path: &Path, size: f32, previews: bool) -> Option<Bytes> {

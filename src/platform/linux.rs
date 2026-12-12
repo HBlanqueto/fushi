@@ -674,6 +674,32 @@ pub fn icon(path: &Path, size: u32, previews: bool) -> Option<Vec<u8>> {
     }
 }
 
+/// A launcher's Icon Composer document, `icons/hicolor/scalable/apps/<Icon>.icon` in the data dirs, which BK draws in
+/// the icon style as the Dock does; looked up once per launcher.
+pub fn app_icon_document(path: &Path) -> Option<PathBuf> {
+    static FOUND: Mutex<Vec<(PathBuf, Option<PathBuf>)>> = Mutex::new(Vec::new());
+    if path
+        .extension()
+        .is_none_or(|extension| extension != "desktop")
+    {
+        return None;
+    }
+    if let Some((_, found)) = lock(&FOUND).iter().find(|(known, _)| known == path) {
+        return found.clone();
+    }
+    let name = DesktopEntry::parse(String::new(), path.to_path_buf(), &read_text(path)?, &[])?
+        .icon
+        .filter(|icon| !icon.contains('/'));
+    let found = name.and_then(|name| {
+        std::iter::once(data_home(&home()))
+            .chain(data_dirs())
+            .map(|dir| dir.join(format!("icons/hicolor/scalable/apps/{name}.icon")))
+            .find(|document| document.join("icon.json").is_file())
+    });
+    lock(&FOUND).push((path.to_path_buf(), found.clone()));
+    found
+}
+
 fn unbadged(path: &Path, size: u32, previews: bool) -> Option<Vec<u8>> {
     let launcher = path
         .extension()
