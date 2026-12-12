@@ -1,6 +1,8 @@
 //! Mounts from `/proc/self/mountinfo` (proc_pid_mountinfo(5)) and GLib's rule for which ones a file manager shows
 //! (`g_unix_mount_entry_guess_should_display` in gio/gunixmounts.c).
 
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -13,26 +15,28 @@ pub struct Mount {
 }
 
 /// The mounts of a mountinfo file: `id parent major:minor root path options [optional...] - type source super`.
-pub fn mountinfo(contents: &str) -> Vec<Mount> {
+/// Paths keep their bytes, which need not be UTF-8 (a stick labelled in Latin-1).
+pub fn mountinfo(contents: &[u8]) -> Vec<Mount> {
+    let path = |field: &[u8]| PathBuf::from(OsString::from_vec(unescape(field)));
+    let text = |field: &[u8]| String::from_utf8_lossy(&unescape(field)).into_owned();
     contents
-        .lines()
+        .split(|&byte| byte == b'\n')
         .filter_map(|line| {
-            let (left, right) = line.split_once(" - ")?;
-            let left: Vec<&str> = left.split(' ').collect();
-            let mut right = right.split(' ');
+            let fields: Vec<&[u8]> = line.split(|&byte| byte == b' ').collect();
+            // The kernel escapes spaces, so the lone `-` after the optional fields is the separator.
+            let dash = 6 + fields.get(6..)?.iter().position(|field| *field == b"-")?;
             Some(Mount {
-                root: PathBuf::from(unescape(left.get(3)?)),
-                path: PathBuf::from(unescape(left.get(4)?)),
-                fs_type: unescape(right.next()?),
-                source: unescape(right.next()?),
+                root: path(fields.get(3)?),
+                path: path(fields.get(4)?),
+                fs_type: text(fields.get(dash + 1)?),
+                source: text(fields.get(dash + 2)?),
             })
         })
         .collect()
 }
 
 /// Undoes the kernel's `\040`-style octal escapes of space, tab, newline and backslash.
-fn unescape(field: &str) -> String {
-    let bytes = field.as_bytes();
+fn unescape(bytes: &[u8]) -> Vec<u8> {
     let mut text = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
@@ -53,7 +57,7 @@ fn unescape(field: &str) -> String {
             }
         }
     }
-    String::from_utf8_lossy(&text).into_owned()
+    text
 }
 
 const INTERNAL_TYPES: &[&str] = &[
@@ -215,7 +219,7 @@ mod tests {
 
     #[test]
     fn mountinfo_reads_paths_types_and_sources_with_octal_escapes() {
-        let mounts = mountinfo(MOUNTINFO);
+        let mounts = mountinfo(MOUNTINFO.as_bytes());
         assert_eq!(mounts.len(), 10);
         assert_eq!(mounts[2].path, Path::new("/run/media/ana/My Stick"));
         assert_eq!(
@@ -223,12 +227,18 @@ mod tests {
             ("vfat", "/dev/sdb1")
         );
         assert_eq!(mounts[6].root, Path::new("/srv"));
+        // A Latin-1 label keeps its bytes: «Música» as 0xFA.
+        let latin = mountinfo(b"40 30 8:17 / /media/M\xfasica rw shared:9 - vfat /dev/sdb1 rw\n");
+        assert_eq!(
+            latin[0].path.as_os_str().as_encoded_bytes(),
+            b"/media/M\xfasica"
+        );
     }
 
     #[test]
     fn user_visible_follows_glibs_rule() {
         let visible = |is_root: bool, accessible: fn(&Path) -> bool| -> Vec<String> {
-            mountinfo(MOUNTINFO)
+            mountinfo(MOUNTINFO.as_bytes())
                 .iter()
                 .filter(|mount| {
                     user_visible(
@@ -252,7 +262,7 @@ mod tests {
             visible(false, |path| !path.starts_with("/media/disk")),
             ["/run/media/ana/My Stick", "/home/ana/remote"]
         );
-        let boot = &mountinfo("40 30 8:1 / /boot rw - ext4 /dev/sda1 rw\n")[0];
+        let boot = &mountinfo(b"40 30 8:1 / /boot rw - ext4 /dev/sda1 rw\n")[0];
         assert!(!user_visible(
             boot,
             Path::new("/"),

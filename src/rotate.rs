@@ -106,6 +106,8 @@ fn orientation_at(bytes: &[u8], tiff: usize) -> Option<(usize, bool)> {
     (0..u16_at(ifd)? as usize)
         .map(|entry| ifd + 2 + entry * 12)
         .find(|&entry| u16_at(entry) == Some(ORIENTATION))
+        // A truncated Exif may end before the tag's value.
+        .filter(|&entry| bytes.len() >= entry + 10)
         .map(|entry| (entry + 8, little))
 }
 
@@ -168,5 +170,7 @@ mod tests {
         let turned = jpeg_turned(&little, false).unwrap();
         assert_eq!((turned.len(), orientation(&turned)), (little.len(), 6));
         assert_eq!(jpeg_turned(b"not a jpeg", true), None);
+        // A TIFF cut right after the tag's id has no value to turn.
+        assert_eq!(orientation_at(b"II\x2a\0\x08\0\0\0\x01\0\x12\x01", 0), None);
     }
 }

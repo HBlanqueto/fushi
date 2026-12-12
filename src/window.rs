@@ -4630,8 +4630,8 @@ impl Files {
             count: changes.len(),
             changes,
         });
-        let mut revision = self.revision;
-        *revision.write() += 1;
+        // A listing sorted or grouped by tags reorders; the selection follows its items, not their rows.
+        self.refresh(paths);
     }
 
     fn toggle_tag(self, paths: &[PathBuf], name: &str) -> bool {
@@ -4665,8 +4665,7 @@ impl Files {
             }
         };
         icons::restyle(paths);
-        let mut revision = self.revision;
-        *revision.write() += 1;
+        self.refresh(paths.to_vec());
         added
     }
 

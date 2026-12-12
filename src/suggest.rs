@@ -58,7 +58,8 @@ pub fn title(text: &str, extension: &str) -> Option<String> {
     let html = matches!(extension, ".html" | ".htm" | ".xhtml");
     let raw = match html {
         true => {
-            let lower = text.to_lowercase();
+            // ASCII-only lowering keeps the byte offsets of `text`.
+            let lower = text.to_ascii_lowercase();
             let start = lower.find("<title>")? + "<title>".len();
             let end = start + lower[start..].find("</title>")?;
             text.get(start..end)?.to_owned()
@@ -150,6 +151,9 @@ mod tests {
     fn an_html_title_names_the_page_and_a_long_line_stops_at_a_word() {
         let page = "<html><head><TITLE>Informe anual</TITLE></head>";
         assert_eq!(title(page, ".html").as_deref(), Some("Informe anual"));
+        // «İ» grows when lowercased; the title must still be found where it is.
+        let turkish = "<p>İİİİ</p><title>Gezi</title>";
+        assert_eq!(title(turkish, ".html").as_deref(), Some("Gezi"));
         let long = "palabra ".repeat(20);
         let cut = title(&long, ".txt").unwrap();
         assert!(cut.chars().count() <= TITLE_CHARACTERS && cut.ends_with("palabra"));

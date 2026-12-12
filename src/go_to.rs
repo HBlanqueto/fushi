@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 
 use bk::app::Shortcut;
 use bk::prelude::*;
@@ -11,15 +11,29 @@ use crate::platform;
 
 const ROWS_SHOWN: usize = 10;
 
-/// The path Go to Folder means by `typed`: `~` is the home folder, and a relative path starts in `current`.
+/// The path Go to Folder means by `typed`: `~` is the home folder, and a relative path starts in `current`, or at
+/// home where the window shows no folder (Recents, a search); `.` and `..` are taken by name, as Finder's.
 pub fn resolve(typed: &str, home: &Path, current: &Path) -> PathBuf {
     let typed = typed.trim();
-    match typed.strip_prefix('~') {
+    let base = match current.is_absolute() {
+        true => current,
+        false => home,
+    };
+    let joined = match typed.strip_prefix('~') {
         Some("") => home.to_path_buf(),
         Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
-        _ if typed.starts_with('/') => PathBuf::from(typed),
-        _ => current.join(typed),
-    }
+        _ => base.join(typed),
+    };
+    joined.components().fold(PathBuf::new(), |mut path, part| {
+        match part {
+            path::Component::ParentDir => {
+                path.pop();
+            }
+            path::Component::CurDir => {}
+            part => path.push(part),
+        }
+        path
+    })
 }
 
 /// The folders that complete `typed`: inside the folder before its last "/", those whose name starts with what follows,
@@ -27,10 +41,7 @@ pub fn resolve(typed: &str, home: &Path, current: &Path) -> PathBuf {
 pub fn completions(typed: &str, home: &Path, current: &Path) -> Vec<PathBuf> {
     let cut = typed.rfind('/').map_or(0, |slash| slash + 1);
     let (folder, prefix) = typed.split_at(cut);
-    let base = match folder {
-        "" => current.to_path_buf(),
-        folder => resolve(folder, home, current),
-    };
+    let base = resolve(folder, home, current);
     let wanted = prefix.to_lowercase();
     let mut found: Vec<PathBuf> = fs::read_dir(base)
         .into_iter()
@@ -69,7 +80,11 @@ pub fn complete(typed: &str, completions: &[PathBuf]) -> Option<String> {
         .take_while(|&end| names.iter().all(|name| name.get(..end) == first.get(..end)))
         .last()
         .map_or("", |end| &first[..end]);
-    Some(format!("{folder}{shared}"))
+    // Names that differ only in case share less than was typed («Documents», «docs» for «do»): keep the typing.
+    match shared.chars().count() < typed[folder.len()..].chars().count() {
+        true => Some(typed.to_owned()),
+        false => Some(format!("{folder}{shared}")),
+    }
 }
 
 /// Finder's Go to Folder panel: the path field, then the folders that complete it, or the recent ones while it is empty.
@@ -168,6 +183,11 @@ mod tests {
         );
         assert_eq!(resolve("/etc", home, current), Path::new("/etc"));
         assert_eq!(resolve("logs", home, current), current.join("logs"));
+        assert_eq!(resolve("../x/./y", home, current), Path::new("/srv/x/y"));
+        assert_eq!(resolve("/usr/lib/..", home, current), Path::new("/usr"));
+        assert_eq!(resolve("/..", home, current), Path::new("/"));
+        // Recents and searches have no folder of their own.
+        assert_eq!(resolve("logs", home, Path::new("")), home.join("logs"));
     }
 
     #[test]
@@ -190,6 +210,9 @@ mod tests {
             complete(&format!("{}/doc", dir.display()), &doc).unwrap(),
             format!("{}/Documentos/", dir.display())
         );
+        let clash = [dir.join("Documents"), dir.join("docs")];
+        let typed = format!("{}/do", dir.display());
+        assert_eq!(complete(&typed, &clash).unwrap(), typed);
         assert!(
             completions(&format!("{}/", dir.display()), &dir, &dir)
                 .iter()

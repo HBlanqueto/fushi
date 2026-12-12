@@ -414,8 +414,17 @@ pub fn use_favorites() -> State<Vec<PathBuf>> {
 }
 
 fn read_favorites() -> Vec<PathBuf> {
-    fs::read_to_string(platform::bookmarks_file())
-        .map_or_else(|_| Vec::new(), |text| bookmarks::parse(&text))
+    read_bookmarks().map_or_else(|_| Vec::new(), |text| bookmarks::parse(&text))
+}
+
+/// The bookmarks file, lossily for a label in another encoding; only a missing file reads as empty, so a failed read
+/// never lets `set_favorites` rewrite it without the user's other bookmarks.
+fn read_bookmarks() -> io::Result<String> {
+    match fs::read(platform::bookmarks_file()) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Add to Sidebar: appends the items the favorites do not hold yet.
@@ -463,7 +472,7 @@ fn placed(favorites: Vec<PathBuf>, at: usize, paths: &[PathBuf]) -> Vec<PathBuf>
 
 fn set_favorites(favorites: Vec<PathBuf>) -> io::Result<()> {
     let file = platform::bookmarks_file();
-    let contents = fs::read_to_string(&file).unwrap_or_default();
+    let contents = read_bookmarks()?;
     // A temporary file renamed over the old one, so GTK never reads half of it.
     let temporary = file.with_extension("fushi");
     fs::create_dir_all(file.parent().ok_or(io::ErrorKind::InvalidInput)?)?;

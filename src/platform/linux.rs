@@ -1405,8 +1405,7 @@ pub fn volumes() -> Vec<Volume> {
     let shown = |mount: &mounts::Mount| {
         mounts::user_visible(mount, &home, &user, is_root, accessible, block)
     };
-    let mounts =
-        mounts::mountinfo(&read_text(Path::new("/proc/self/mountinfo")).unwrap_or_default());
+    let mounts = mounts::mountinfo(&fs::read("/proc/self/mountinfo").unwrap_or_default());
     let visible = |path: &Path| {
         mounts
             .iter()
