@@ -6,8 +6,12 @@ cargo build
 app=target/Fushi.app
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/debug/fushi "$app/Contents/MacOS/Fushi"
-# Fushi.icns: iconutil over PNGs of data/icons/hicolor/scalable/apps/org.malaysia.Fushi.svg inset to macOS's 824/1024 grid
-cp src/platform/macos/Fushi.icns "$app/Contents/Resources/Fushi.icns"
+# data/icons/Fushi.icon holds the layers of org.malaysia.Fushi.svg; actool makes the Liquid Glass Assets.car and a Fushi.icns fallback
+# actool exits 0 on errors, so the check is the Assets.car it writes
+rm -f "$app/Contents/Resources/Assets.car"
+xcrun actool data/icons/Fushi.icon --compile "$app/Contents/Resources" --app-icon Fushi --platform macosx \
+    --minimum-deployment-target 26.0 --output-partial-info-plist target/fushi-icon.plist >/dev/null
+test -s "$app/Contents/Resources/Assets.car" || { echo "actool did not compile data/icons/Fushi.icon" >&2; exit 1; }
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -16,6 +20,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleIdentifier</key><string>org.malaysia.Fushi</string>
 <key>CFBundleName</key><string>Fushi</string>
 <key>CFBundleIconFile</key><string>Fushi</string>
+<key>CFBundleIconName</key><string>Fushi</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleLocalizations</key><array><string>en</string><string>es-419</string><string>es</string></array>
 <key>NSHighResolutionCapable</key><true/>

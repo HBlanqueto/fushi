@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><defs><clipPath id="off-card"><path clip-rule="evenodd" d="M0 0H1024V1024H0Z M528 64 L710.6 64 C862 64 960 182.1 960 313.4 L960 710.6 C960 841.9 862 960 710.6 960 L636 960 Q560 960 560 884 L560 344 Q560 290 506 290 Q452 290 452 236 L452 140 Q452 64 528 64Z"/></clipPath></defs><g clip-path="url(#off-card)">
+    <rect x="310.5" y="369" width="39" height="102.6" rx="19.5" fill="#141417"/><line x1="276" y1="342" x2="384" y2="342" stroke="#141417" stroke-width="37" stroke-linecap="round"/>
+    <path d="M290 690 L590 690 A408 408 0 0 0 857.6 590" stroke="#141417" stroke-width="37" stroke-linecap="round" fill="none"/>
+
+</g></svg>
