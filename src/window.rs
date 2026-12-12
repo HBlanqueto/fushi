@@ -49,6 +49,7 @@ use crate::quick_look;
 use crate::search;
 use crate::settings::Preferences;
 use crate::split::{self, Focus, PaneId, Split};
+use crate::suggest;
 use crate::tags;
 use crate::view_options::{self, ViewOptions};
 use crate::views::ViewMode;
@@ -467,10 +468,20 @@ impl Component for FinderWindow {
             if desktop {
                 let preferences = preferences.read();
                 let shown = volumes.read();
+                let root = Path::new("/");
+                // Finder's startup disk is a hard disk; without UDisks2 no mount lists the root, so it comes first.
+                let startup = (preferences.desktop_hard_disks
+                    && !shown
+                        .iter()
+                        .any(|volume| volume.path.as_deref() == Some(root)))
+                .then(|| place_item(&platform::display_name(root), "/"));
                 let disks = shown
                     .iter()
                     .filter(|volume| preferences.shows_on_desktop(volume));
-                items.splice(0..0, disks.filter_map(volume_item));
+                items.splice(
+                    0..0,
+                    startup.into_iter().chain(disks.filter_map(volume_item)),
+                );
             }
             items
         });
@@ -843,6 +854,7 @@ impl Component for FinderWindow {
             }),
             renaming: use_state(|| None),
             rename_text: use_state(String::new),
+            rename_suggestions: use_state(Vec::new),
             fixing: use_state(|| None),
             prompt: use_state(|| Prompt::Notice(String::new(), String::new())),
             alert_shown: use_state(|| false),
@@ -3779,6 +3791,7 @@ struct Files {
     reveal: State<Option<Reveal>>,
     renaming: State<Option<PathBuf>>,
     rename_text: State<String>,
+    rename_suggestions: State<Vec<String>>,
     /// A broken link whose new original Fix Alias… is choosing.
     fixing: State<Option<PathBuf>>,
     prompt: State<Prompt>,
@@ -4967,10 +4980,26 @@ impl Files {
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
         // A hidden extension stays out of the field, as Finder's, and comes back on commit.
-        self.rename_text.set(match platform::hides_extension(path) {
+        let hidden = platform::hides_extension(path);
+        let unextended = |name: String| match hidden {
             true => ops::split_extension(&name, false).0.to_owned(),
             false => name,
-        });
+        };
+        let suggestions = match bk::app::load_defaults::<Preferences>(ID).suggest_file_names {
+            true => {
+                let siblings: Vec<String> = self
+                    .items
+                    .peek()
+                    .iter()
+                    .filter_map(|item| Some(item.path.file_name()?.to_string_lossy().into_owned()))
+                    .collect();
+                suggest::names(path, path.is_dir(), &siblings)
+            }
+            false => Vec::new(),
+        };
+        self.rename_suggestions
+            .set(suggestions.into_iter().map(unextended).collect());
+        self.rename_text.set(unextended(name));
         self.renaming.set(Some(path.to_path_buf()));
     }
 
@@ -5000,6 +5029,7 @@ impl Files {
                 true => self.rename_text.peek().chars().count(),
                 false => ops::stem_len(&items[index].name, items[index].is_dir),
             },
+            suggestions: self.rename_suggestions.read().clone(),
             commit: Callback::new(move |()| self.commit_rename()),
             cancel: Callback::new(move |()| {
                 let mut renaming = self.renaming;

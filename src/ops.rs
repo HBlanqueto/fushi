@@ -12,6 +12,8 @@ pub struct Rename {
     pub index: usize,
     pub name: State<String>,
     pub stem: usize,
+    /// Settings ▸ General «Suggest file names»: what the field's drop-down offers.
+    pub suggestions: Vec<String>,
     pub commit: Callback<(), ()>,
     pub cancel: Callback<(), ()>,
 }

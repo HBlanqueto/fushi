@@ -157,6 +157,8 @@ pub struct Preferences {
     pub path_bar_root_at_home: bool,
     pub search_scope: usize,
     pub open_folders_in_tabs: bool,
+    /// Settings ▸ General «Suggest file names» (macOS 27), on in a new account.
+    pub suggest_file_names: bool,
     pub split_view: bool,
     /// Settings ▸ Visualización: the view of every folder that has none of its own.
     pub view_defaults: FolderView,
@@ -217,6 +219,7 @@ impl Default for Preferences {
             path_bar_root_at_home: false,
             search_scope: THIS_COMPUTER,
             open_folders_in_tabs: true,
+            suggest_file_names: true,
             split_view: false,
             tint_folders: true,
             column_view: ColumnView::default(),
@@ -585,8 +588,7 @@ impl Component for General {
         }
         .item(tr!("other-folder"))
         .width(Size::px(284.0));
-        // iCloud Desktop & Documents sync and Suggest file names have no Linux side, so they are left out and the next
-        // setting moves up.
+        // iCloud Desktop & Documents sync has no Linux side, so it is left out and the next setting moves up.
         pane(377.0, 16.0, 16.0)
             .child(row(24.0, 30.0, heading(tr!("show-on-desktop"))))
             .child(row(
@@ -627,9 +629,9 @@ impl Component for General {
             ))
             .child(row(24.5, 30.0, heading(tr!("new-windows-show"))))
             .child(row(52.8, 48.0, popup))
-            // The last setting: its two lines, then the pane's bottom margin (Split View lives in Visualización).
+            // Finder's rows sit 51 pt apart here; Split View lives in Visualización.
             .child(row(
-                32.0,
+                51.0,
                 30.0,
                 wrapped(
                     checkbox(
@@ -642,6 +644,17 @@ impl Component for General {
                     true,
                 ),
             ))
+            // The last setting, its label then its explanation, both 48 pt in, as Finder's (measured on macOS 27.2.1).
+            .child(row(
+                18.0,
+                30.0,
+                checkbox(
+                    tr!("suggest-file-names"),
+                    "suggest_file_names",
+                    defaults.suggest_file_names,
+                ),
+            ))
+            .child(row(39.0, 48.0, hint(tr!("suggest-file-names-hint"), 266.0)))
     }
 }
 

@@ -177,8 +177,9 @@ pub fn content(
         })
     };
     let editor = rename.map(|rename| {
-        let editor =
-            FieldEditor::new(rename.name, rename.commit, rename.cancel).selection(0..rename.stem);
+        let editor = FieldEditor::new(rename.name, rename.commit, rename.cancel)
+            .selection(0..rename.stem)
+            .text_input_suggestions(rename.suggestions);
         (rename.index, editor)
     });
     match mode {

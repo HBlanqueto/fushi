@@ -30,6 +30,7 @@ mod sidebar;
 #[cfg(test)]
 mod smoke;
 mod split;
+mod suggest;
 mod tags;
 mod toolbar;
 mod view_options;
