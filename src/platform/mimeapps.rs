@@ -77,6 +77,36 @@ pub fn list_names(current_desktop: &str) -> Vec<String> {
         .collect()
 }
 
+/// `contents` with `id` the default of `mime`: also first of its Added Associations (a default counts only when
+/// the app is associated; GLib does the same) and out of its Removed ones, the other apps kept.
+pub fn with_default(contents: &str, mime: &str, id: &str) -> String {
+    let list = parse(contents, false);
+    let others = |groups: &Groups| -> Vec<String> {
+        let ids = groups.iter().filter(|(key, _)| key == mime);
+        ids.flat_map(|(_, ids)| ids.clone())
+            .filter(|other| other != id)
+            .collect()
+    };
+    let join = |ids: &[String]| ids.iter().map(|id| format!("{id};")).collect::<String>();
+    let added = [vec![id.to_owned()], others(&list.added)].concat();
+    let mut text = xdg::set_key(contents, "Added Associations", mime, Some(&join(&added)));
+    if (list.removed.iter()).any(|(key, ids)| key == mime && ids.iter().any(|other| other == id)) {
+        let rest = join(&others(&list.removed));
+        let value = (!rest.is_empty()).then_some(rest.as_str());
+        text = xdg::set_key(&text, "Removed Associations", mime, value);
+    }
+    xdg::set_key(&text, "Default Applications", mime, Some(&format!("{id};")))
+}
+
+/// A desktop-specific `contents` without `mime`'s default, which would otherwise beat the user's `mimeapps.list`
+/// (it is read first); None when it sets none.
+pub fn without_default(contents: &str, mime: &str) -> Option<String> {
+    let sets = parse(contents, true).defaults;
+    sets.iter()
+        .any(|(key, _)| key == mime)
+        .then(|| xdg::set_key(contents, "Default Applications", mime, None))
+}
+
 fn ids<'a>(
     groups: &'a Groups,
     mime: &'a str,
@@ -301,5 +331,30 @@ mod tests {
             true,
         );
         assert!(desktop.added.is_empty() && desktop.defaults.len() == 1);
+    }
+
+    #[test]
+    fn a_new_default_is_also_the_first_association_and_leaves_the_desktop_files_without_one() {
+        let user = "[Default Applications]\ntext/plain=old.desktop;\nimage/png=a.desktop;\n\
+                    [Added Associations]\ntext/plain=b.desktop;vim.desktop;\n\
+                    [Removed Associations]\ntext/plain=vim.desktop;c.desktop;\n";
+        let changed = with_default(user, "text/plain", "vim.desktop");
+        assert_eq!(
+            changed,
+            "[Default Applications]\ntext/plain=vim.desktop;\nimage/png=a.desktop;\n\
+             [Added Associations]\ntext/plain=vim.desktop;b.desktop;\n\
+             [Removed Associations]\ntext/plain=c.desktop;\n"
+        );
+        assert_eq!(with_default(&changed, "text/plain", "vim.desktop"), changed);
+        assert_eq!(
+            with_default("", "text/html", "x.desktop"),
+            "[Added Associations]\ntext/html=x.desktop;\n[Default Applications]\ntext/html=x.desktop;\n"
+        );
+        let desktop = "[Default Applications]\ntext/plain=gedit.desktop;\nimage/png=a.desktop;\n";
+        assert_eq!(
+            without_default(desktop, "text/plain").as_deref(),
+            Some("[Default Applications]\nimage/png=a.desktop;\n")
+        );
+        assert_eq!(without_default(desktop, "text/html"), None);
     }
 }

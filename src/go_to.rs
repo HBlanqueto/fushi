@@ -22,6 +22,14 @@ pub fn resolve(typed: &str, home: &Path, current: &Path) -> PathBuf {
     let joined = match typed.strip_prefix('~') {
         Some("") => home.to_path_buf(),
         Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        // `~ana/Docs`: another user's home, as Finder's tilde expansion; an unknown user is a plain name.
+        Some(rest) => {
+            let (user, after) = rest.split_once('/').unwrap_or((rest, ""));
+            match home_of(user) {
+                Some(their_home) => their_home.join(after),
+                None => base.join(typed),
+            }
+        }
         _ => base.join(typed),
     };
     joined.components().fold(PathBuf::new(), |mut path, part| {
@@ -34,6 +42,29 @@ pub fn resolve(typed: &str, home: &Path, current: &Path) -> PathBuf {
         }
         path
     })
+}
+
+/// The home folder of the account `user` (POSIX `getpwnam_r`).
+fn home_of(user: &str) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(user).ok()?;
+    let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut buffer = vec![0 as libc::c_char; 4096];
+    let mut found = std::ptr::null_mut();
+    // SAFETY: the buffers outlive the call; `found` is null or points at `entry`, whose strings live in `buffer`.
+    unsafe {
+        let code = libc::getpwnam_r(
+            name.as_ptr(),
+            entry.as_mut_ptr(),
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            &mut found,
+        );
+        (code == 0 && !found.is_null()).then(|| {
+            let dir = std::ffi::CStr::from_ptr((*found).pw_dir);
+            PathBuf::from(std::ffi::OsStr::from_bytes(dir.to_bytes()))
+        })
+    }
 }
 
 /// The folders that complete `typed`: inside the folder before its last "/", those whose name starts with what follows,
@@ -188,6 +219,13 @@ mod tests {
         assert_eq!(resolve("/..", home, current), Path::new("/"));
         // Recents and searches have no folder of their own.
         assert_eq!(resolve("logs", home, Path::new("")), home.join("logs"));
+        // `~user`: root's home is /root on Linux, /var/root on macOS.
+        let root = resolve("~root/x", home, current);
+        assert!(root.is_absolute() && root.ends_with("root/x"));
+        assert_eq!(
+            resolve("~no-such-user-fushi", home, current),
+            current.join("~no-such-user-fushi")
+        );
     }
 
     #[test]

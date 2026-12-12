@@ -1008,6 +1008,9 @@ pub struct FolderView {
     /// The column order its sorts were saved in: 0 before Finder's order, then `COLUMN_ORDER`.
     #[serde(default)]
     columns: u8,
+    /// View Options' «Abrir siempre en…», which only the user checks; a folder keeps its view without it.
+    #[serde(default)]
+    pub always_open: bool,
 }
 
 /// The view `folder` opens in: its own, or else that of the nearest folder above it that keeps one, when that
@@ -1048,6 +1051,7 @@ impl FolderView {
             snaps_to_grid,
             options: Options::default(),
             columns: COLUMN_ORDER,
+            always_open: false,
         }
     }
 

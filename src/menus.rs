@@ -80,6 +80,12 @@ pub const AS_GALLERY: Action =
 pub const USE_GROUPS: Action =
     Action::new("use-groups", || tr!("use-groups")).shortcut(keys(CONTROL_COMMAND, '0'));
 pub const SORT_BY: &str = "sort-by";
+/// View ▸ Group By, whose Kind and Tags are the toolbar Group menu's ids with Finder's ⌃⌘2 and ⌃⌘7.
+pub const GROUP_BY: &str = "group-by-menu";
+pub const GROUP_BY_KIND: Action =
+    Action::new("group-kind", || tr!("kind")).shortcut(keys(CONTROL_COMMAND, '2'));
+pub const GROUP_BY_TAGS: Action =
+    Action::new("group-tags", || tr!("tags")).shortcut(keys(CONTROL_COMMAND, '7'));
 pub const SORT_BY_NONE: Action =
     Action::new("sort-none", || tr!("none")).shortcut(keys(CONTROL_OPTION_COMMAND, '0'));
 pub const SNAP_TO_GRID: Action = Action::new("snap-to-grid", || tr!("snap-to-grid"));
@@ -451,6 +457,8 @@ pub fn commands() -> Commands {
                     .with_icon(System(Symbol::SquaresBelowRectangle)),
                 separator(),
                 USE_GROUPS.item(false),
+                MenuItem::submenu(tr!("group-by"), crate::toolbar::group_items(None, true))
+                    .with_id(GROUP_BY),
                 MenuItem::submenu(tr!("sort-by"), sort_items(true)).with_id(SORT_BY),
                 CLEAN_UP.item(false),
                 alternate(CLEAN_UP_SELECTION, false),

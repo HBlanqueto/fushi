@@ -189,7 +189,10 @@ pub fn toolbar(
             .id("group")
             .help(tr!("toolbar-help-group"))
             .menu_form(
-                vec![MenuItem::submenu(tr!("group-by"), group_items(grouping))],
+                vec![MenuItem::submenu(
+                    tr!("group-by"),
+                    group_items(grouping, false),
+                )],
                 on_action.clone(),
             ),
         )
@@ -472,26 +475,32 @@ fn view_menu(mode: ViewMode, on_action: Callback<String, ()>) -> MenuButton {
 
 // Finder's Group menu (docs/finder-window.md, "Group menu"); Fushi does not group yet, so None stays checked.
 pub const GROUP_NONE: &str = "group-none";
-pub const GROUP_KIND: &str = "group-kind";
-pub const GROUP_TAGS: &str = "group-tags";
+pub const GROUP_KIND: &str = GROUP_BY_KIND.id;
+pub const GROUP_TAGS: &str = GROUP_BY_TAGS.id;
 
-fn group_items(grouping: Option<GroupBy>) -> Vec<MenuItem> {
+/// The Group By items; `keyed` (the menu bar's View ▸ Group By) shows Finder's shortcuts.
+pub fn group_items(grouping: Option<GroupBy>, keyed: bool) -> Vec<MenuItem> {
     let by = |id: &str, label: &'static str| MenuItem::action(id, label).with_enabled(false);
+    let group = |action: Action, by: GroupBy| {
+        let check = CheckState::Checkbox(grouping == Some(by));
+        match keyed {
+            true => action.item_with(true, check),
+            false => MenuItem::action(action.id, action.title()).with_check(check),
+        }
+    };
     vec![
         MenuItem::action(GROUP_NONE, tr!("none"))
             .with_check(CheckState::Checkbox(grouping.is_none())),
         MenuItem::Separator,
         by("group-name", tr!("name")),
-        MenuItem::action(GROUP_KIND, tr!("kind"))
-            .with_check(CheckState::Checkbox(grouping == Some(GroupBy::Kind))),
+        group(GROUP_BY_KIND, GroupBy::Kind),
         by("group-application", tr!("application")),
         by("group-last-opened", tr!("date-last-opened")),
         by("group-added", tr!("date-added")),
         by("group-modified", tr!("date-modified")),
         by("group-created", tr!("date-created")),
         by("group-size", tr!("size")),
-        MenuItem::action(GROUP_TAGS, tr!("tags"))
-            .with_check(CheckState::Checkbox(grouping == Some(GroupBy::Tags))),
+        group(GROUP_BY_TAGS, GroupBy::Tags),
     ]
 }
 
@@ -504,7 +513,7 @@ fn group_menu(
     MenuButton::system_image(
         tr!("group"),
         Symbol::SquareGrid3x1BelowLineGrid1x2,
-        group_items(grouping),
+        group_items(grouping, false),
     )
     .menu_indicator(Visibility::Visible)
     .alternate_items(bare(sort_items(mode == ViewMode::Icons)))

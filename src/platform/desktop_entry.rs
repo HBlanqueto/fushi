@@ -29,6 +29,10 @@ pub struct DesktopEntry {
     pub hidden: bool,
     /// `NoDisplay=true`: the app opens files but stays out of menus and of Applications.
     pub no_display: bool,
+    /// `OnlyShowIn`: the desktops (`$XDG_CURRENT_DESKTOP` names) whose menus show the app; empty for all.
+    pub only_show_in: Vec<String>,
+    /// `NotShowIn`: the desktops whose menus hide the app.
+    pub not_show_in: Vec<String>,
 }
 
 impl DesktopEntry {
@@ -86,6 +90,14 @@ impl DesktopEntry {
             terminal_arg_dir: text("X-TerminalArgDir"),
             hidden: group.flag("Hidden"),
             no_display: group.flag("NoDisplay"),
+            only_show_in: group
+                .get("OnlyShowIn")
+                .map(|value| xdg::list(value, ';'))
+                .unwrap_or_default(),
+            not_show_in: group
+                .get("NotShowIn")
+                .map(|value| xdg::list(value, ';'))
+                .unwrap_or_default(),
             id,
             path,
         })
@@ -245,14 +257,25 @@ pub fn split(exec: &str) -> Option<Vec<String>> {
     }
 }
 
+/// Whether menus of the desktops `current` (the parts of `$XDG_CURRENT_DESKTOP`) show `entry`: `OnlyShowIn` needs
+/// one of them, `NotShowIn` none; with no current desktop `OnlyShowIn` hides and `NotShowIn` is moot.
+fn shown_in(entry: &DesktopEntry, current: &[String]) -> bool {
+    let among = |names: &[String]| names.iter().any(|name| current.contains(name));
+    (entry.only_show_in.is_empty() || among(&entry.only_show_in)) && !among(&entry.not_show_in)
+}
+
 /// The apps a launcher lists, by name: the first entry of each ID in `entries` (highest dir first), unless it is
-/// `Hidden` or `NoDisplay` (Desktop Entry spec, "Desktop File ID" and "Recognized desktop entry keys").
-pub fn listed<'a>(entries: impl IntoIterator<Item = &'a DesktopEntry>) -> Vec<&'a DesktopEntry> {
+/// `Hidden`, `NoDisplay` or not shown in the `current` desktops (Desktop Entry spec, "Desktop File ID" and
+/// "Recognized desktop entry keys").
+pub fn listed<'a>(
+    entries: impl IntoIterator<Item = &'a DesktopEntry>,
+    current: &[String],
+) -> Vec<&'a DesktopEntry> {
     let mut seen = std::collections::HashSet::new();
     let mut apps: Vec<&DesktopEntry> = entries
         .into_iter()
         .filter(|entry| seen.insert(entry.id.as_str()))
-        .filter(|entry| !entry.hidden && !entry.no_display)
+        .filter(|entry| !entry.hidden && !entry.no_display && shown_in(entry, current))
         .collect();
     apps.sort_by_cached_key(|entry| entry.name.to_lowercase());
     apps
@@ -347,11 +370,35 @@ mod tests {
             app("calc.desktop", "System Calculator", false, false),
             app("old.desktop", "Old", false, false),
         ];
-        let names: Vec<&str> = listed(&entries)
+        let names: Vec<&str> = listed(&entries, &[])
             .iter()
             .map(|entry| entry.name.as_str())
             .collect();
         assert_eq!(names, ["Calculator", "zed"]);
+    }
+
+    #[test]
+    fn only_show_in_needs_a_current_desktop_and_not_show_in_hides_on_one() {
+        let parsed = |keys: &str| {
+            let file = format!("[Desktop Entry]\nType=Application\nExec=x\n{keys}");
+            DesktopEntry::parse("a.desktop".into(), "/a".into(), &file, &[]).unwrap()
+        };
+        let only = parsed("OnlyShowIn=GNOME;KDE;\n");
+        let not = parsed("NotShowIn=KDE;\n");
+        assert_eq!(only.only_show_in, ["GNOME", "KDE"]);
+        let desktops = |names: &str| xdg::list(names, ':');
+        for (entry, current, shown) in [
+            (&only, "", false),
+            (&only, "KDE", true),
+            (&only, "X-Malaysia:GNOME", true),
+            (&only, "XFCE", false),
+            (&not, "", true),
+            (&not, "KDE", false),
+            (&not, "X-Malaysia:KDE", false),
+            (&not, "GNOME", true),
+        ] {
+            assert_eq!(shown_in(entry, &desktops(current)), shown, "{current}");
+        }
     }
 
     #[test]

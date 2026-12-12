@@ -1099,7 +1099,8 @@ pub const LISTS_APPLICATIONS: bool = true;
 
 pub fn installed_apps() -> Vec<PathBuf> {
     let levels = levels();
-    let apps = desktop_entry::listed(levels.iter().flat_map(|level| &level.entries));
+    let desktops = xdg::list(&env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(), ':');
+    let apps = desktop_entry::listed(levels.iter().flat_map(|level| &level.entries), &desktops);
     // A packaged app's entry is often a link into the package; the file itself carries no alias badge.
     apps.into_iter()
         .filter(|entry| usable(entry))
@@ -1229,20 +1230,28 @@ pub fn open_with(path: &Path, app: &App) -> io::Result<()> {
 /// has no per-file choice (docs/linux-integration.md §10).
 pub fn set_default_app(path: &Path, app: &App) -> io::Result<()> {
     let config = config_home(&home());
+    let mime = mime_type(path);
+    // The desktop-specific lists are read first, so one that names another default would keep winning.
+    let desktops = mimeapps::list_names(&env::var("XDG_CURRENT_DESKTOP").unwrap_or_default());
+    for name in desktops.iter().filter(|name| *name != "mimeapps.list") {
+        let file = config.join(name);
+        if let Some(text) =
+            read_text(&file).and_then(|text| mimeapps::without_default(&text, &mime))
+        {
+            replace_text(&file, &text)?;
+        }
+    }
     let file = config.join("mimeapps.list");
-    let contents = read_text(&file).unwrap_or_default();
-    let entry = format!("{};", app.id);
-    let changed = xdg::set_key(
-        &contents,
-        "Default Applications",
-        &mime_type(path),
-        Some(&entry),
-    );
-    // A temporary file renamed over the old one, so a reader never sees half the file.
-    let temporary = file.with_extension("list.fushi");
+    let changed = mimeapps::with_default(&read_text(&file).unwrap_or_default(), &mime, &app.id);
     fs::create_dir_all(&config)?;
-    fs::write(&temporary, changed)?;
-    fs::rename(&temporary, &file)
+    replace_text(&file, &changed)
+}
+
+/// A temporary file renamed over the old one, so a reader never sees half the file.
+fn replace_text(file: &Path, text: &str) -> io::Result<()> {
+    let temporary = file.with_extension("list.fushi");
+    fs::write(&temporary, text)?;
+    fs::rename(&temporary, file)
 }
 
 /// The desktop's app chooser for `path`, through the OpenURI portal, as Finder's Open With ▸ Other….
@@ -1486,6 +1495,11 @@ pub fn eject(volume: &Volume, force: bool, only: bool) -> io::Result<()> {
     })
 }
 
+type VolumesChanged = Arc<dyn Fn(Vec<Volume>) + Send + Sync>;
+
+/// The windows' `watch_volumes` callbacks the app's one UDisks2 follower calls, each while its watcher's thread lives.
+static DISK_LISTENERS: Mutex<Vec<(Weak<()>, VolumesChanged)>> = Mutex::new(Vec::new());
+
 /// Calls `changed` from its own threads with the volumes: at once, after each mount or unmount (`poll` on
 /// mountinfo, proc(5)) and after each disk UDisks2 adds or removes, until the `Watcher` drops. A disk UDisks2 says
 /// to mount on its own is mounted, as a desktop without GVfs must (docs/linux-integration.md, section 1).
@@ -1494,8 +1508,29 @@ pub fn watch_volumes(changed: impl Fn(Vec<Volume>) + Send + Sync + 'static) -> i
     let mut mountinfo = fs::File::open("/proc/self/mountinfo")?;
     let (stopped, stop) = io::pipe()?;
     let alive = Arc::new(());
-    let (disks, weak) = (changed.clone(), Arc::downgrade(&alive));
-    std::thread::spawn(move || udisks::follow(&weak, || disks(volumes())));
+    lock(&DISK_LISTENERS).push((Arc::downgrade(&alive), changed.clone()));
+    // One follower for the app: each window would otherwise mount a new disk again and keep a bus connection.
+    static FOLLOWING: std::sync::Once = std::sync::Once::new();
+    FOLLOWING.call_once(|| {
+        std::thread::spawn(|| {
+            udisks::follow(|| {
+                let listeners: Vec<_> = {
+                    let mut listeners = lock(&DISK_LISTENERS);
+                    listeners.retain(|(alive, _)| alive.strong_count() > 0);
+                    listeners
+                        .iter()
+                        .map(|(_, changed)| changed.clone())
+                        .collect()
+                };
+                if !listeners.is_empty() {
+                    let volumes = volumes();
+                    listeners
+                        .iter()
+                        .for_each(|changed| changed(volumes.clone()));
+                }
+            })
+        });
+    });
     std::thread::spawn(move || {
         let _alive = alive;
         changed(volumes());
@@ -1784,15 +1819,24 @@ pub fn connect(
     let (Some(mut stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else {
         return Err(io::Error::other("gio mount has no pipes"));
     };
-    let mut output = String::new();
+    // On its own thread, so a chatty stderr never fills its pipe while this one waits on stdout.
+    let stderr = child.stderr.take().map(|mut stderr| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes);
+            bytes
+        })
+    });
+    // Bytes, decoded whole: a multibyte character may span two reads.
+    let mut output = Vec::new();
     let mut chunk = [0; 1024];
     loop {
         let read = stdout.read(&mut chunk)?;
         if read == 0 {
             break;
         }
-        output.push_str(&String::from_utf8_lossy(&chunk[..read]));
-        let Some(asked) = gvfs::waiting_for(&output) else {
+        output.extend_from_slice(&chunk[..read]);
+        let Some(asked) = gvfs::waiting_for(&String::from_utf8_lossy(&output)) else {
             continue;
         };
         output.clear();
@@ -1805,10 +1849,10 @@ pub fn connect(
             }
         }
     }
-    let mut errors = String::new();
-    if let Some(mut stderr) = child.stderr.take() {
-        let _ = stderr.read_to_string(&mut errors);
-    }
+    let errors = stderr
+        .and_then(|thread| thread.join().ok())
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default();
     let mounted = child.wait()?.success() || errors.contains("already mounted");
     // GVfs adds the folder once the mount is done; give the FUSE dir a moment to list it.
     for _ in 0..20 {

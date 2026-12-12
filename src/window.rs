@@ -721,11 +721,12 @@ impl Component for FinderWindow {
         };
         let view_changed = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
         use_side_effect(move || {
-            let view = live_view();
+            let mut view = live_view();
             if !view_changed.replace(true) {
                 return;
             }
             let folder = history.peek().current().clone();
+            view.always_open = always_opens(&folder_views.peek(), &folder);
             // Showing the defaults, or the view a folder above browses in, does not give a folder a view of its own.
             let stored = views::stored_view(&folder_views.peek(), &folder);
             let pane = split_view.peek().shown.then_some(focus.peek().active);
@@ -738,7 +739,7 @@ impl Component for FinderWindow {
         let asked = view_options::use_front(move || view_options::Shown {
             folder: history.read().current().display_name(),
             view: live_view(),
-            own: folder_views.read().contains_key(history.read().current()),
+            own: always_opens(&folder_views.read(), history.read().current()),
         });
         let applied = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(0u64)));
         use_side_effect(move || {
@@ -753,7 +754,8 @@ impl Component for FinderWindow {
             let view = match change {
                 view_options::Change::View(view) => view,
                 view_options::Change::Own(true) => {
-                    let view = live_view();
+                    let mut view = live_view();
+                    view.always_open = true;
                     folder_views.write().insert(folder, view);
                     return;
                 }
@@ -1191,6 +1193,14 @@ impl Component for FinderWindow {
         let rename_items = use_state(Vec::<PathBuf>::new);
         let go_to_text = use_state(String::new);
         let go_to_row = use_state(|| None::<usize>);
+        // Typing makes new completions, so the arrow-key row no longer points at what was chosen.
+        use_side_effect(move || {
+            go_to_text.read();
+            let mut row = go_to_row;
+            if row.peek().is_some() {
+                row.set(None);
+            }
+        });
         let go_to_recents = use_app_storage("go_to_folder", Vec::<PathBuf>::new());
         let connect_shown = use_state(|| false);
         let connect_address = use_state(String::new);
@@ -2256,6 +2266,7 @@ impl Component for FinderWindow {
         };
         let free = icons && shown_sort.is_none() && grouping.read().is_none();
         use_submenu_items(SORT_BY, sort_items(icons));
+        use_submenu_items(GROUP_BY, toolbar::group_items(*grouping.read(), true));
         use_menu_checked(SORT_BY_NONE.id, free && !*snaps_to_grid.read());
         use_menu_checked(SNAP_TO_GRID.id, free && *snaps_to_grid.read());
         let arrangeable = free && !items.read().is_empty();
@@ -3141,6 +3152,13 @@ pub fn extension_question(old: &str, new: &str) -> (String, String, String) {
     }
 }
 
+/// Whether the user checked «Abrir siempre en…» for `folder`, which a view kept on its own does not do.
+fn always_opens(folder_views: &BTreeMap<Location, views::FolderView>, folder: &Location) -> bool {
+    folder_views
+        .get(folder)
+        .is_some_and(|view| view.always_open)
+}
+
 /// What to select once the next listing lands: `paths`, unless the selection moved away from `kept`'s
 /// chosen rows of the listing before it, or there are no `paths`, as when the folder changed by itself; then the rows
 /// chosen now, found by path in the new listing.
@@ -3814,6 +3832,8 @@ enum Finished {
     Transfer(Transfer, io::Result<Option<(PathBuf, bool)>>),
     Step(Step, Option<(String, io::Error)>),
     Emptied(io::Result<()>),
+    /// An eject of the volume (`true`: Eject Only) that ended.
+    Ejected(platform::Volume, bool, io::Result<()>),
     /// The operation has run for `progress::SHOWN_AFTER`: Finder opens its progress window then.
     Slow,
     /// The progress window's answer to a transfer's name conflict (`None` is Stop) and its «Aplicar a todo».
@@ -3902,7 +3922,16 @@ impl Files {
 
     /// Ejects the volume's disk, or only the volume; a disk in use asks to force it, as Finder's alert does.
     fn eject(self, volume: platform::Volume, force: bool, only: bool) {
-        match platform::eject(&volume, force, only) {
+        let runner = self.runner.peek().clone();
+        // A dead network mount can hold umount or UDisks2 for good: the window never waits on it.
+        std::thread::spawn(move || {
+            let ejected = platform::eject(&volume, force, only);
+            runner.send(Finished::Ejected(volume, only, ejected));
+        });
+    }
+
+    fn ejected(self, volume: platform::Volume, only: bool, ejected: io::Result<()>) {
+        match ejected {
             // Finder leaves the folders of a volume it ejects; a GVfs share's folder sends no change of its own.
             Ok(()) => {
                 if volume
@@ -4140,6 +4169,7 @@ impl Files {
                 self.finish(step, error.filter(|(_, error)| failed(error)))
             }
             Finished::Emptied(emptied) => self.emptied(emptied),
+            Finished::Ejected(volume, only, ejected) => self.ejected(volume, only, ejected),
             Finished::Slow => {
                 if !panels::is_open(PROGRESS_ID) {
                     open_window.open_value(Progress);

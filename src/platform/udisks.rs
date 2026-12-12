@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
-use std::sync::Weak;
 use zbus::blocking::Connection;
 use zbus::blocking::fdo::ObjectManagerProxy;
 use zbus::fdo::ManagedObjects;
@@ -163,8 +162,8 @@ pub fn eject(id: &str, force: bool, only: bool) -> zbus::Result<()> {
 }
 
 /// Mounts each file system UDisks2 adds that asks to be (`HintAuto`, not `HintIgnore`), as a desktop without GVfs
-/// must, and calls `changed` after each object UDisks2 adds or removes, until `alive` is gone (checked at each signal).
-pub fn follow(alive: &Weak<()>, changed: impl Fn()) -> zbus::Result<()> {
+/// must, and calls `changed` after each object UDisks2 adds or removes. It runs for the app's life, once per app.
+pub fn follow(changed: impl Fn()) -> zbus::Result<()> {
     let connection = Connection::system()?;
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
@@ -172,9 +171,6 @@ pub fn follow(alive: &Weak<()>, changed: impl Fn()) -> zbus::Result<()> {
         .interface("org.freedesktop.DBus.ObjectManager")?
         .build();
     for message in zbus::blocking::MessageIterator::for_match_rule(rule, &connection, None)? {
-        if alive.upgrade().is_none() {
-            break;
-        }
         let added = message.as_ref().ok().filter(|message| {
             message
                 .header()

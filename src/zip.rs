@@ -415,7 +415,7 @@ fn read_data(file: &mut (impl Read + Seek), entry: &Entry) -> io::Result<Vec<u8>
     let skip = i64::from(u16_at(&header, 26)) + i64::from(u16_at(&header, 28));
     file.seek(SeekFrom::Current(skip))?;
     let packed = file.take(u64::from(entry.compressed));
-    let mut data = Vec::with_capacity(entry.size as usize);
+    let mut data = Vec::with_capacity((entry.size as usize).min(1 << 20));
     match entry.method {
         STORED => packed.take(u64::from(entry.size)).read_to_end(&mut data)?,
         DEFLATED => DeflateDecoder::new(packed)

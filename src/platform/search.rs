@@ -119,10 +119,19 @@ fn is_kind(mime: &str, kind: Kind) -> bool {
         "application/vnd.rar",
         "application/x-rar",
     ];
-    let office =
-        mime.contains("opendocument") || mime.contains("officedocument") || mime.contains("ms-");
+    let office = mime.contains("opendocument")
+        || mime.contains("officedocument")
+        || mime == "application/msword"
+        || (mime.starts_with("application/vnd.ms-") && mime != "application/vnd.ms-fontobject");
     match kind {
-        Kind::Application => mime == "application/x-desktop" || mime == "application/x-executable",
+        // A PIE executable (every modern binary) and a shared library carry their own types.
+        Kind::Application => [
+            "application/x-desktop",
+            "application/x-executable",
+            "application/x-pie-executable",
+            "application/x-sharedlib",
+        ]
+        .contains(&mime),
         Kind::Archive => ARCHIVES.contains(&mime),
         Kind::Document => mime.starts_with("text/") || mime == "application/pdf" || office,
         Kind::Folder => mime == "inode/directory",
@@ -278,6 +287,27 @@ mod tests {
         );
         assert!(nothing.is_empty());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn office_types_are_documents_and_binaries_are_applications_but_ms_named_ones_are_neither() {
+        for mime in [
+            "application/msword",
+            "application/vnd.ms-excel",
+            "application/vnd.oasis.opendocument.text",
+        ] {
+            assert!(is_kind(mime, Kind::Document), "{mime}");
+        }
+        for mime in [
+            "application/x-ms-dos-executable",
+            "application/vnd.ms-fontobject",
+            "application/x-ms-shortcut",
+        ] {
+            assert!(!is_kind(mime, Kind::Document), "{mime}");
+        }
+        for mime in ["application/x-pie-executable", "application/x-sharedlib"] {
+            assert!(is_kind(mime, Kind::Application), "{mime}");
+        }
     }
 
     #[test]
