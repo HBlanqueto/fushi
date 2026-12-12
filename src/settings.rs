@@ -145,6 +145,13 @@ pub struct Preferences {
     pub copy_pathname_quoted: bool,
     pub remove_old_trash_items: bool,
     pub folders_on_top: bool,
+    /// Settings ▸ Advanced «Keep folders on top: On Desktop».
+    pub desktop_folders_on_top: bool,
+    /// Settings ▸ General «Show these items on the desktop», Finder's `Show…OnDesktop` keys.
+    pub desktop_hard_disks: bool,
+    pub desktop_external_disks: bool,
+    pub desktop_removable_media: bool,
+    pub desktop_servers: bool,
     /// Finder's hidden `_FXShowPosixPathInTitle` and `PathBarRootAtHome`: set only in the settings file.
     pub show_posix_path_in_title: bool,
     pub path_bar_root_at_home: bool,
@@ -200,6 +207,12 @@ impl Default for Preferences {
             copy_pathname_quoted: false,
             remove_old_trash_items: false,
             folders_on_top: false,
+            desktop_folders_on_top: false,
+            // A new Mac's desktop shows external disks and removable media only (docs/desktop.md §1).
+            desktop_hard_disks: false,
+            desktop_external_disks: true,
+            desktop_removable_media: true,
+            desktop_servers: false,
             show_posix_path_in_title: false,
             path_bar_root_at_home: false,
             search_scope: THIS_COMPUTER,
@@ -281,6 +294,16 @@ impl Preferences {
             (true, _) => self.sidebar_connected_servers,
             (false, true) => self.sidebar_external_disks,
             (false, false) => self.sidebar_computer,
+        }
+    }
+
+    /// The desktop shows `volume` per Settings ▸ General; an optical drive (UDisks2's `sr` block) is removable media.
+    pub fn shows_on_desktop(&self, volume: &Volume) -> bool {
+        match (volume.id.is_empty(), volume.ejectable) {
+            (true, _) => self.desktop_servers,
+            _ if volume.id.contains("block_devices/sr") => self.desktop_removable_media,
+            (false, true) => self.desktop_external_disks,
+            (false, false) => self.desktop_hard_disks,
         }
     }
 
@@ -383,6 +406,15 @@ fn checkbox(label: impl Into<Cow<'static, str>>, key: &'static str, default: boo
     Checkbox::new(label, use_app_storage(key, default))
 }
 
+/// A desktop setting: it acts only where Fushi draws the desktop (not on macOS, where Finder does).
+fn desktop_checkbox(
+    label: impl Into<Cow<'static, str>>,
+    key: &'static str,
+    default: bool,
+) -> Checkbox {
+    checkbox(label, key, default).disabled(!platform::OWNS_DESKTOP)
+}
+
 /// A pane of Finder's settings, `width` wide (each tab sizes the window), with `top` below the toolbar and `bottom`
 /// above the window's edge (docs/finder-behavior/settings.md).
 fn pane(width: f32, top: f32, bottom: f32) -> VStack {
@@ -401,7 +433,7 @@ fn row(height: f32, x: f32, control: impl IntoElement) -> Rect {
         .child(control)
 }
 
-/// A Finder setting Fushi has no service behind yet (a desktop, network browsing, optical media):
+/// A Finder setting Fushi has no service behind yet (network browsing, optical media):
 /// drawn disabled in Finder's place and state, storing nothing, until the feature exists.
 fn unavailable(label: impl Into<Cow<'static, str>>, checked: bool) -> Checkbox {
     Checkbox::new(label, use_state(|| checked)).disabled(true)
@@ -553,17 +585,45 @@ impl Component for General {
         }
         .item(tr!("other-folder"))
         .width(Size::px(284.0));
-        // The desktop items wait, disabled, for Fushi's desktop; iCloud Desktop & Documents sync and Suggest file names
-        // have no Linux side, so they are left out and the next setting moves up.
+        // iCloud Desktop & Documents sync and Suggest file names have no Linux side, so they are left out and the next
+        // setting moves up.
         pane(377.0, 16.0, 16.0)
             .child(row(24.0, 30.0, heading(tr!("show-on-desktop"))))
-            .child(row(22.0, 48.0, unavailable(tr!("hard-disks"), false)))
-            .child(row(22.0, 48.0, unavailable(tr!("external-disks"), true)))
-            .child(row(22.0, 48.0, unavailable(tr!("cds-dvds-ipods"), true)))
+            .child(row(
+                22.0,
+                48.0,
+                desktop_checkbox(
+                    tr!("hard-disks"),
+                    "desktop_hard_disks",
+                    defaults.desktop_hard_disks,
+                ),
+            ))
+            .child(row(
+                22.0,
+                48.0,
+                desktop_checkbox(
+                    tr!("external-disks"),
+                    "desktop_external_disks",
+                    defaults.desktop_external_disks,
+                ),
+            ))
+            .child(row(
+                22.0,
+                48.0,
+                desktop_checkbox(
+                    tr!("cds-dvds-ipods"),
+                    "desktop_removable_media",
+                    defaults.desktop_removable_media,
+                ),
+            ))
             .child(row(
                 39.5,
                 48.0,
-                unavailable(tr!("connected-servers"), false),
+                desktop_checkbox(
+                    tr!("connected-servers"),
+                    "desktop_servers",
+                    defaults.desktop_servers,
+                ),
             ))
             .child(row(24.5, 30.0, heading(tr!("new-windows-show"))))
             .child(row(52.8, 48.0, popup))
@@ -1481,7 +1541,15 @@ fn advanced_pane() -> VStack {
                 d.folders_on_top,
             ),
         ))
-        .child(row(34.0, 50.0, unavailable(tr!("on-desktop"), false)))
+        .child(row(
+            34.0,
+            50.0,
+            desktop_checkbox(
+                tr!("on-desktop"),
+                "desktop_folders_on_top",
+                d.desktop_folders_on_top,
+            ),
+        ))
         .child(row(24.0, 27.0, heading(tr!("when-performing-search"))))
         .child(row(26.0, 50.0, search))
 }

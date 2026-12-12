@@ -3,6 +3,7 @@ mod batch_rename;
 mod clipboard;
 mod connect;
 mod customize;
+mod desktop;
 mod edit_tags;
 mod folder;
 mod folder_style;
@@ -38,17 +39,20 @@ mod zip;
 
 use std::sync::OnceLock;
 
-use bk::app::{Instance, Launch, Settings, WindowGroup, launch};
+use bk::app::{Instance, Launch, Settings, Window, WindowGroup, launch};
 use bk::platform::PanelBehavior;
 use bk::prelude::*;
 
 use crate::info::{
     INSPECTOR_ID, Info, InfoWindow, Inspector, InspectorWindow, Summary, SummaryWindow,
 };
+use crate::location::Location;
+use crate::places::PlaceKind;
 use crate::settings::SettingsView;
 use crate::window::{FOLDER_WINDOW, FinderWindow, Open};
 
 const ID: &str = "org.malaysia.Fushi";
+const DESKTOP_ID: &str = "desktop";
 // Finder's windows stop at 280 pt high (measured 2026-11-27): BK's min_size counts below the 52 pt bar, and its split view keeps the width.
 const FOLDER_WINDOW_MIN_SIZE: (u32, u32) = (0, 228);
 
@@ -78,7 +82,7 @@ fn main() -> Result<(), RunError> {
         // Without a session bus Fushi runs as a process of its own.
         Err(_) => {}
     }
-    Application::new(ID)
+    let app = Application::new(ID)
         .window("Fushi", || FinderWindow(None))
         .options(|window| {
             window
@@ -214,6 +218,27 @@ fn main() -> Result<(), RunError> {
             ]
             .into_iter()
             .filter(|id| *id != menus::NETWORK.id || platform::BROWSES_NETWORK),
-        )
-        .run()
+        );
+    match platform::OWNS_DESKTOP {
+        true => app.scene(desktop_scene()),
+        false => app,
+    }
+    .run()
+}
+
+/// Finder's desktop: `~/Desktop` and the volumes on a grid above the wallpaper, one per screen (docs/desktop.md).
+fn desktop_scene() -> Window {
+    let home = window::home();
+    let folder = sidebar::place_of(&platform::places(&home), PlaceKind::Desktop)
+        .unwrap_or_else(|| home.join("Desktop"));
+    let open = Open {
+        folder: Location::Local(folder),
+        select: Vec::new(),
+        smart_folder: false,
+        desktop: true,
+    };
+    Window::new(DESKTOP_ID, localize::tr!("desktop"), move || {
+        FinderWindow(Some(open.clone()))
+    })
+    .options(|window| window.level(WindowLevel::DesktopIcon))
 }

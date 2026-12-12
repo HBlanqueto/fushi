@@ -23,6 +23,7 @@ fn a_first_run_hides_the_path_bar_and_each_view_goes_up_back_and_forward_without
         folder: Location::Local(folder.clone()),
         select: Vec::new(),
         smart_folder: false,
+        desktop: false,
     };
     let app = Application::new(crate::ID)
         .window("Fushi", move || FinderWindow(Some(open.clone())))

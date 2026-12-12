@@ -13,7 +13,7 @@ use bk::controls::ScrollGeometry;
 use bk::drag::{DragPayload, use_drag_source};
 use bk::menu::{CheckState, MenuIcon, MenuItem};
 use bk::prelude::*;
-use bk::styles::{StateValue, TokenFieldStyle};
+use bk::styles::{ShadowStyle, StateValue, TokenFieldStyle};
 use bk::token_field::TokenField;
 use bk::views::collection::{
     self as collection, COLLECTION, CollectionView, FieldEditor, select, type_select,
@@ -184,13 +184,21 @@ pub fn content(
     match mode {
         ViewMode::Icons => {
             let menu = menu.clone();
-            let view = icon_view(items, selection, open, icon_size, grouping, options)
-                .on_selection_frame(selection_frame)
-                .context_menu(move |targets| menu(targets), on_action)
-                .rename_action(on_start_rename)
-                .draggable(drag_payload(items))
-                .drag_preview(drag_preview(items, icon_size))
-                .drop_destination(accepts_drops(items), drop_action(items, current, drop_into));
+            let view = icon_view(
+                items,
+                selection,
+                open,
+                icon_size,
+                grouping,
+                options,
+                place.desktop,
+            )
+            .on_selection_frame(selection_frame)
+            .context_menu(move |targets| menu(targets), on_action)
+            .rename_action(on_start_rename)
+            .draggable(drag_payload(items))
+            .drag_preview(drag_preview(items, icon_size))
+            .drop_destination(accepts_drops(items), drop_action(items, current, drop_into));
             let view = match free {
                 Some(free) => {
                     let names: Vec<String> = items.iter().map(position_key).collect();
@@ -554,6 +562,7 @@ fn quick_actions(items: &[Item], on_action: Callback<String, ()>, rotates_right:
         sort: None,
         snaps: false,
         preview: true,
+        desktop: false,
     };
     // Finder's band, left to right: Rotate Left (⌥ Rotate Right) for pictures it can turn, then More…
     // (column-view.md "Quick Actions by file type"); Markup and Create PDF are Apple's own.
@@ -1069,7 +1078,7 @@ pub struct Arrangement {
 }
 
 // shortcut: a rename or a non-UTF-8 name loses the item's position (it takes the next free cell); Finder keeps it.
-fn position_key(item: &Item) -> String {
+pub fn position_key(item: &Item) -> String {
     item.path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -1110,21 +1119,26 @@ pub fn is_clean_up_by(id: &str) -> bool {
 /// View ▸ Clean Up By: the items laid out once in that order, `columns` to a row, and left free,
 /// as Finder's.
 pub fn clean_up_by(id: &str, items: &[Item], columns: usize) -> Positions {
+    let columns = columns.max(1);
+    sorted_names(id, items)
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let cell = ((index % columns) as f32, (index / columns) as f32);
+            (name, cell)
+        })
+        .collect()
+}
+
+/// The position names of `items` in Clean Up By `id`'s order.
+pub fn sorted_names(id: &str, items: &[Item]) -> Vec<String> {
     let order = CLEAN_UP_ORDERS
         .iter()
         .find(|(action, _)| action.id == id)
         .and_then(|(_, by)| sort_for(by.id));
     let mut sorted = items.to_vec();
     sort(&mut sorted, order);
-    let columns = columns.max(1);
-    sorted
-        .iter()
-        .enumerate()
-        .map(|(index, item)| {
-            let cell = ((index % columns) as f32, (index / columns) as f32);
-            (position_key(item), cell)
-        })
-        .collect()
+    sorted.iter().map(position_key).collect()
 }
 
 /// The icon view's grid pitch at `icon_size` and the columns that fit `width`, as it lays them out.
@@ -1265,6 +1279,8 @@ pub struct MenuPlace {
     pub sort: Option<SortOrder>,
     pub snaps: bool,
     pub preview: bool,
+    /// The desktop's grid: its own menus and Finder's desktop names (docs/desktop.md).
+    pub desktop: bool,
 }
 
 // Finder's item menu for `chosen`, with Open With when apps are known.
@@ -1485,10 +1501,15 @@ fn background_menu(
         GET_INFO.item(true),
         alternate(SHOW_INSPECTOR, true),
         MenuItem::Separator,
-        MenuItem::submenu(tr!("view"), views),
-        groups,
-        MenuItem::submenu(tr!("sort-by"), sort_checked(icons, free, place)),
     ]);
+    // The desktop is always icons, ungrouped.
+    if !place.desktop {
+        menu.extend([MenuItem::submenu(tr!("view"), views), groups]);
+    }
+    menu.push(MenuItem::submenu(
+        tr!("sort-by"),
+        sort_checked(icons, free, place),
+    ));
     if icons && has_items {
         let orders = CLEAN_UP_ORDERS
             .iter()
@@ -1542,6 +1563,28 @@ fn grid_pitch(icon_size: f32, options: Options) -> (f32, f32) {
     )
 }
 
+// Finder's desktop names: white over a soft dark shadow (measured on macOS 27.2.1, docs/desktop.md §7).
+// shortcut: blur and alpha are fitted by eye to one capture; they become ctdesign tokens with step 4's measurement.
+const DESKTOP_LABEL: Rgba = Rgba {
+    r: 1.0,
+    g: 1.0,
+    b: 1.0,
+    a: 1.0,
+};
+const DESKTOP_LABEL_SHADOW: ShadowStyle = ShadowStyle {
+    color: Rgba {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.5,
+    },
+    x: 0.0,
+    y: 1.0,
+    blur: 3.0,
+    spread: 0.0,
+    inner: false,
+};
+
 fn icon_view(
     items: &[Item],
     selection: State<Vec<usize>>,
@@ -1549,6 +1592,7 @@ fn icon_view(
     icon_size: f32,
     grouping: Option<GroupBy>,
     options: Options,
+    desktop: bool,
 ) -> CollectionView {
     let (tile_width, tile_height) = grid_pitch(icon_size, options);
     let mut group = None;
@@ -1568,11 +1612,13 @@ fn icon_view(
                     false => Edge::Bottom,
                 },
                 label: match options.background {
+                    _ if desktop => StateValue::new(ShapeStyle::Color(DESKTOP_LABEL)),
                     Some(background) => {
                         StateValue::new(ShapeStyle::Color(view_options::ink_on(background)))
                     }
                     None => style.label,
                 },
+                label_shadow: desktop.then_some(DESKTOP_LABEL_SHADOW),
                 ..style
             }),
             |view, item| {
@@ -3048,6 +3094,7 @@ mod tests {
             sort: None,
             snaps: false,
             preview: false,
+            desktop: false,
         }
     }
 

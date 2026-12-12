@@ -32,6 +32,7 @@ use crate::batch_rename;
 use crate::clipboard;
 use crate::connect;
 use crate::customize;
+use crate::desktop;
 use crate::edit_tags;
 use crate::folder::{self, Item};
 use crate::go_to;
@@ -84,6 +85,8 @@ pub struct Open {
     pub select: Vec<PathBuf>,
     /// New Smart Folder's window, which opens on a search over the whole computer with a Kind row.
     pub smart_folder: bool,
+    /// The desktop, on `~/Desktop`: no window chrome, Finder's desktop grid and look (docs/desktop.md).
+    pub desktop: bool,
 }
 
 /// A Finder window: on `Open`'s folder, or on the start's folder or the New Window setting's place.
@@ -229,6 +232,7 @@ impl Component for FinderWindow {
         let sidebar_width = use_app_storage("sidebar_width", 229.0f32);
         let search = use_state(String::new);
         let smart_start = opened.as_ref().is_some_and(|open| open.smart_folder);
+        let desktop = opened.as_ref().is_some_and(|open| open.desktop);
         let search_presented = use_state(|| smart_start);
         // The criteria rows under the scope bar (search.md): their keywords join the typed text.
         let criteria = use_state(|| match smart_start {
@@ -453,8 +457,20 @@ impl Component for FinderWindow {
             let order = *listed_order.read();
             views::sort(&mut items, order);
             let by_name = order.is_none_or(|order| order.column == views::NAME);
-            if preferences.read().folders_on_top && by_name {
+            let folders_on_top = match desktop {
+                true => preferences.read().desktop_folders_on_top,
+                false => preferences.read().folders_on_top,
+            };
+            if folders_on_top && by_name {
                 items.sort_by_key(|item| !item.is_dir);
+            }
+            if desktop {
+                let preferences = preferences.read();
+                let shown = volumes.read();
+                let disks = shown
+                    .iter()
+                    .filter(|volume| preferences.shows_on_desktop(volume));
+                items.splice(0..0, disks.filter_map(volume_item));
             }
             items
         });
@@ -586,8 +602,13 @@ impl Component for FinderWindow {
             "folder_views",
             BTreeMap::<PathBuf, views::FolderView>::new(),
         );
+        // The desktop keeps its view and positions apart from a window on ~/Desktop, as Finder's DesktopViewSettings.
+        let (views_key, positions_key) = match desktop {
+            true => ("desktop_views", "desktop_positions"),
+            false => ("folder_views_v2", "folder_positions_v2"),
+        };
         let folder_views = use_app_storage(
-            "folder_views_v2",
+            views_key,
             location::migrated(old_folder_views.peek().clone()),
         );
         // Free icon positions per folder (Sort By None), by file name; never `.DS_Store` files.
@@ -596,7 +617,7 @@ impl Component for FinderWindow {
             BTreeMap::<PathBuf, views::Positions>::new(),
         );
         let folder_positions = use_app_storage(
-            "folder_positions_v2",
+            positions_key,
             location::migrated(old_folder_positions.peek().clone()),
         );
         // The other pane lists its folder with the look that folder was left in.
@@ -661,7 +682,7 @@ impl Component for FinderWindow {
             // While each Split View pane has its own view, the active pane's folder takes that pane's.
             let pane = split_view.read().shown.then_some(focus.read().active);
             let view = views::stored_view(&folder_views.peek(), &folder)
-                .unwrap_or(preferences.default_view(pane));
+                .unwrap_or(desktop::default_view(&preferences, pane, desktop));
             let (mut mode, mut sort_order) = (mode, sort_order);
             let (mut icon_size, mut grouping) = (icon_size, grouping);
             mode.set_if_modified(view.mode);
@@ -697,7 +718,7 @@ impl Component for FinderWindow {
             // Showing the defaults, or the view a folder above browses in, does not give a folder a view of its own.
             let stored = views::stored_view(&folder_views.peek(), &folder);
             let pane = split_view.peek().shown.then_some(focus.peek().active);
-            if stored.unwrap_or(preferences.peek().default_view(pane)) != view {
+            if stored.unwrap_or(desktop::default_view(&preferences.peek(), pane, desktop)) != view {
                 let mut folder_views = folder_views;
                 folder_views.write().insert(folder, view);
             }
@@ -728,7 +749,7 @@ impl Component for FinderWindow {
                 view_options::Change::Own(false) => {
                     folder_views.write().remove(&folder);
                     let pane = split_view.peek().shown.then_some(focus.peek().active);
-                    preferences.peek().default_view(pane)
+                    desktop::default_view(&preferences.peek(), pane, desktop)
                 }
             };
             let (mut mode, mut sort_order, mut arrangement) = (mode, sort_order, arrangement);
@@ -1211,9 +1232,10 @@ impl Component for FinderWindow {
                 selection.set(vec![at.saturating_add_signed(by).min(last)]);
             }
         });
-        // A second `fushi <path>`, FileManager1 and `Application.Open` hand their files over through BK's `launch`.
+        // A second `fushi <path>`, FileManager1 and `Application.Open` hand their files over through BK's `launch`; the
+        // desktop takes none, so they open a window.
         use_hook(|| {
-            if let Some(instance) = crate::INSTANCE.get() {
+            if let Some(instance) = crate::INSTANCE.get().filter(|_| !desktop) {
                 instance.listen();
             }
         });
@@ -1276,7 +1298,7 @@ impl Component for FinderWindow {
             let held = bk::platform::modifier_flags();
             let command = held.contains(Modifiers::CONTROL);
             let since_press = last_press.get().map(|at| at.elapsed());
-            let shows_toolbar = *toolbar_shown.peek();
+            let shows_toolbar = *toolbar_shown.peek() && !desktop;
             if !opens_apart(command, since_press, shows_toolbar) {
                 // Folders open in place here, so the window goes once a file opens from it.
                 let file = rows.iter().any(|index| {
@@ -1405,6 +1427,13 @@ impl Component for FinderWindow {
                         false => {
                             views::clean_up(&listed, &stored.unwrap_or_default(), &cleaned, pitch)
                         }
+                        true if desktop => {
+                            let rows = desktop::rows(*content_size.peek(), pitch);
+                            Some(desktop::clean_up_by(
+                                &views::sorted_names(id, &listed),
+                                rows,
+                            ))
+                        }
                         true => Some(views::clean_up_by(id, &listed, columns)),
                     };
                     if let Some(arranged) = arranged {
@@ -1457,6 +1486,7 @@ impl Component for FinderWindow {
                     folder: history.read().current().clone(),
                     select: Vec::new(),
                     smart_folder: true,
+                    desktop: false,
                 }),
                 _ if id == BACK.id => history.write().back(),
                 _ if id == FORWARD.id => history.write().forward(),
@@ -1754,6 +1784,7 @@ impl Component for FinderWindow {
                             folder: Location::Local(parent.to_path_buf()),
                             select: vec![current.clone()],
                             smart_folder: false,
+                            desktop: false,
                         });
                         dismiss.dismiss();
                     }
@@ -1765,6 +1796,7 @@ impl Component for FinderWindow {
                             folder: Location::Local(parent.to_path_buf()),
                             select: vec![current.clone()],
                             smart_folder: false,
+                            desktop: false,
                         });
                     }
                 }
@@ -2303,6 +2335,7 @@ impl Component for FinderWindow {
                                 folder: Location::Local(parent.to_path_buf()),
                                 select: vec![path.clone()],
                                 smart_folder: false,
+                                desktop: false,
                             });
                         }
                     }
@@ -2384,14 +2417,39 @@ impl Component for FinderWindow {
             && !searching)
             .then(|| {
                 let folder = location.clone();
+                let stored = folder_positions
+                    .read()
+                    .get(&location)
+                    .cloned()
+                    .unwrap_or_default();
+                // The desktop stores columns from the right and fills Finder's way; the view counts from the left.
+                let grid = desktop.then(|| {
+                    let (pitch, columns) = views::icon_grid(
+                        *icon_size.read(),
+                        *view_settings.read(),
+                        content_size.read().0,
+                    );
+                    (columns, desktop::rows(*content_size.read(), pitch))
+                });
+                let positions = match grid {
+                    Some((columns, rows)) => {
+                        let names: Vec<String> =
+                            items.read().iter().map(views::position_key).collect();
+                        desktop::fill(&stored, &names, rows)
+                            .into_iter()
+                            .map(|(name, cell)| (name, desktop::on_screen(cell, columns)))
+                            .collect()
+                    }
+                    None => stored,
+                };
                 views::Arrangement {
-                    positions: folder_positions
-                        .read()
-                        .get(&location)
-                        .cloned()
-                        .unwrap_or_default(),
+                    positions,
                     snaps: *snaps_to_grid.read(),
                     on_move: Callback::new(move |moved: views::Positions| {
+                        let moved = moved.into_iter().map(|(name, cell)| match grid {
+                            Some((columns, _)) => (name, desktop::on_screen(cell, columns)),
+                            None => (name, cell),
+                        });
                         let mut folder_positions = folder_positions;
                         let mut stored = folder_positions.write();
                         stored.entry(folder.clone()).or_default().extend(moved);
@@ -2408,6 +2466,7 @@ impl Component for FinderWindow {
             sort: shown_sort,
             snaps: *snaps_to_grid.read(),
             preview: preview_on(),
+            desktop,
         };
         let content = views::content(
             *mode.read(),
@@ -2494,7 +2553,7 @@ impl Component for FinderWindow {
             )
         };
         // With the toolbar hidden Finder moves the status bar to the top, under the title (Apple's «Toolbar»).
-        let status_on_top = *status_bar_shown.read() && !*toolbar_shown.read();
+        let status_on_top = *status_bar_shown.read() && !*toolbar_shown.read() && !desktop;
         let content = match status_on_top {
             true => rect()
                 .width(Size::fill())
@@ -2518,18 +2577,22 @@ impl Component for FinderWindow {
                 // Finder's status bar meets the path bar with no gap.
                 VStack::new()
                     .spacing(0.0)
-                    .maybe_child((*path_bar_shown.read() || *option_held.read()).then(|| {
-                        bars::path_bar(
-                            &location,
-                            trail.clone(),
-                            &volumes.read(),
-                            history,
-                            path_menu.clone(),
-                            drop_on.clone(),
-                            path_root.as_deref(),
-                        )
-                    }))
-                    .maybe_child((*status_bar_shown.read() && !status_on_top).then(status_bar)),
+                    .maybe_child(
+                        (!desktop && (*path_bar_shown.read() || *option_held.read())).then(|| {
+                            bars::path_bar(
+                                &location,
+                                trail.clone(),
+                                &volumes.read(),
+                                history,
+                                path_menu.clone(),
+                                drop_on.clone(),
+                                path_root.as_deref(),
+                            )
+                        }),
+                    )
+                    .maybe_child(
+                        (!desktop && *status_bar_shown.read() && !status_on_top).then(status_bar),
+                    ),
             );
         let panes = match split_shown {
             false => live_pane.into_element(),
@@ -2579,6 +2642,7 @@ impl Component for FinderWindow {
                             sort: None,
                             snaps: false,
                             preview: false,
+                            desktop: false,
                         },
                         Callback::new(|_: Area| ()),
                         view.options.with_columns(preferences.read().column_view),
@@ -2633,198 +2697,197 @@ impl Component for FinderWindow {
             }
         };
         // Finder's toolbar and bottom bars float over the views, which scroll behind them blurred.
-        let detail = rect()
-            .width(Size::fill())
-            .height(Size::fill())
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .height(Size::fill())
-                    .on_global_pointer_down(move |_| {
-                        pressed_at.set(Some(std::time::Instant::now()))
-                    })
-                    .on_global_file_hover({
-                        let origin = drag_origin.clone();
-                        move |_| {
-                            let mut origin = origin.borrow_mut();
-                            if origin.is_none() {
-                                *origin = Some(history.peek().current().clone());
-                            }
+        let detail = rect().width(Size::fill()).height(Size::fill()).child(
+            rect()
+                .width(Size::fill())
+                .height(Size::fill())
+                .on_global_pointer_down(move |_| pressed_at.set(Some(std::time::Instant::now())))
+                .on_global_file_hover({
+                    let origin = drag_origin.clone();
+                    move |_| {
+                        let mut origin = origin.borrow_mut();
+                        if origin.is_none() {
+                            *origin = Some(history.peek().current().clone());
                         }
-                    })
-                    .on_file_drop({
-                        let dropped = dropped_here.clone();
-                        move |_| dropped.set(true)
-                    })
-                    .on_global_file_hover_cancelled(move |_| {
-                        let origin = drag_origin.borrow_mut().take();
-                        if let Some(origin) = origin.filter(|_| !dropped_here.replace(false)) {
-                            let mut history = history;
-                            spring_return(&mut history.write(), &origin);
-                        }
-                    })
-                    .on_key_down({
-                        let toggle_quick_look = toggle_quick_look.clone();
-                        move |event: Event<KeyboardEventData>| {
-                            let plain = !event
-                                .modifiers
-                                .intersects(Modifiers::META | Modifiers::CONTROL | Modifiers::ALT);
-                            let typing = files.renaming.peek().is_some();
-                            if matches!(&event.key, Key::Character(typed) if typed == " ")
-                                && plain
-                                && !typing
-                            {
-                                toggle_quick_look();
-                            }
-                            // ⌥Space types a no-break space on macOS, so the key is matched by its code.
-                            let option_only = event.modifiers.contains(Modifiers::ALT)
-                                && !event
-                                    .modifiers
-                                    .intersects(Modifiers::META | Modifiers::CONTROL);
-                            let selected = files.selected();
-                            if event.code == Code::Space
-                                && option_only
-                                && !typing
-                                && !selected.is_empty()
-                            {
-                                quick_look::full_screen(&space_opener, quick_look_key, selected);
-                            }
-                        }
-                    })
-                    // Finder's hidden ⇧⌘. shows and hides the dot files in every view; it is no menu item.
-                    // shortcut: an ⌥ released while another window has the focus leaves the path bar up until the next key.
-                    .on_global_key_up(move |event: Event<KeyboardEventData>| {
-                        if event.key == Key::Named(NamedKey::Alt) {
-                            let mut option_held = option_held;
-                            option_held.set_if_modified(false);
-                        }
-                    })
-                    .on_global_key_down(move |event: Event<KeyboardEventData>| {
-                        let held = event.modifiers;
-                        let mut option_held = option_held;
-                        option_held.set_if_modified(
-                            held.contains(Modifiers::ALT) || event.key == Key::Named(NamedKey::Alt),
-                        );
-                        let command = held.intersects(Modifiers::META | Modifiers::CONTROL);
-                        if command && held.contains(Modifiers::SHIFT) && event.code == Code::Period
+                    }
+                })
+                .on_file_drop({
+                    let dropped = dropped_here.clone();
+                    move |_| dropped.set(true)
+                })
+                .on_global_file_hover_cancelled(move |_| {
+                    let origin = drag_origin.borrow_mut().take();
+                    if let Some(origin) = origin.filter(|_| !dropped_here.replace(false)) {
+                        let mut history = history;
+                        spring_return(&mut history.write(), &origin);
+                    }
+                })
+                .on_key_down({
+                    let toggle_quick_look = toggle_quick_look.clone();
+                    move |event: Event<KeyboardEventData>| {
+                        let plain = !event
+                            .modifiers
+                            .intersects(Modifiers::META | Modifiers::CONTROL | Modifiers::ALT);
+                        let typing = files.renaming.peek().is_some();
+                        if matches!(&event.key, Key::Character(typed) if typed == " ")
+                            && plain
+                            && !typing
                         {
-                            let shown = !*show_hidden.peek();
-                            let _ = set_default(ID, "show_hidden_files", &shown);
+                            toggle_quick_look();
                         }
-                        // Finder's ⌃1–⌃7 toggle the File menu's tag dots and ⌃0 removes every tag; the kit reads the
-                        // Mac's Control as Super.
-                        let only_control = held.contains(Modifiers::META)
-                            && !held
-                                .intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT);
-                        if let Some(key) = tag_key(event.code).filter(|_| only_control) {
-                            key_handle(key);
+                        // ⌥Space types a no-break space on macOS, so the key is matched by its code.
+                        let option_only = event.modifiers.contains(Modifiers::ALT)
+                            && !event
+                                .modifiers
+                                .intersects(Modifiers::META | Modifiers::CONTROL);
+                        let selected = files.selected();
+                        if event.code == Code::Space
+                            && option_only
+                            && !typing
+                            && !selected.is_empty()
+                        {
+                            quick_look::full_screen(&space_opener, quick_look_key, selected);
                         }
-                        // Finder's hidden ⌥⌘S hides and shows the sidebar, as View ▸ ⌃⌘S does.
-                        let option_command = command
-                            && held.contains(Modifiers::ALT)
-                            && !held.intersects(Modifiers::META | Modifiers::SHIFT);
-                        if option_command && event.code == Code::KeyS {
-                            key_handle(TOGGLE_SIDEBAR.id);
+                    }
+                })
+                // Finder's hidden ⇧⌘. shows and hides the dot files in every view; it is no menu item.
+                // shortcut: an ⌥ released while another window has the focus leaves the path bar up until the next key.
+                .on_global_key_up(move |event: Event<KeyboardEventData>| {
+                    if event.key == Key::Named(NamedKey::Alt) {
+                        let mut option_held = option_held;
+                        option_held.set_if_modified(false);
+                    }
+                })
+                .on_global_key_down(move |event: Event<KeyboardEventData>| {
+                    let held = event.modifiers;
+                    let mut option_held = option_held;
+                    option_held.set_if_modified(
+                        held.contains(Modifiers::ALT) || event.key == Key::Named(NamedKey::Alt),
+                    );
+                    let command = held.intersects(Modifiers::META | Modifiers::CONTROL);
+                    if command && held.contains(Modifiers::SHIFT) && event.code == Code::Period {
+                        let shown = !*show_hidden.peek();
+                        let _ = set_default(ID, "show_hidden_files", &shown);
+                    }
+                    // Finder's ⌃1–⌃7 toggle the File menu's tag dots and ⌃0 removes every tag; the kit reads the
+                    // Mac's Control as Super.
+                    let only_control = held.contains(Modifiers::META)
+                        && !held.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT);
+                    if let Some(key) = tag_key(event.code).filter(|_| only_control) {
+                        key_handle(key);
+                    }
+                    // Finder's hidden ⌥⌘S hides and shows the sidebar, as View ▸ ⌃⌘S does.
+                    let option_command = command
+                        && held.contains(Modifiers::ALT)
+                        && !held.intersects(Modifiers::META | Modifiers::SHIFT);
+                    if option_command && event.code == Code::KeyS {
+                        key_handle(TOGGLE_SIDEBAR.id);
+                    }
+                    // Finder's hidden ⌥⌘F (Set Focus to Search Field) puts the cursor in the search field.
+                    if option_command && event.code == Code::KeyF {
+                        key_handle(SEARCH.id);
+                    }
+                    // Finder's hidden ⌘+ and ⌘− (Increase / Decrease Icon Size) step the icon view's size, which
+                    // the slider and View Options write too.
+                    let bigger = match &event.key {
+                        Key::Character(typed) if command && (typed == "+" || typed == "=") => {
+                            Some(true)
                         }
-                        // Finder's hidden ⌥⌘F (Set Focus to Search Field) puts the cursor in the search field.
-                        if option_command && event.code == Code::KeyF {
-                            key_handle(SEARCH.id);
-                        }
-                        // Finder's hidden ⌘+ and ⌘− (Increase / Decrease Icon Size) step the icon view's size, which
-                        // the slider and View Options write too.
-                        let bigger = match &event.key {
-                            Key::Character(typed) if command && (typed == "+" || typed == "=") => {
-                                Some(true)
+                        Key::Character(typed) if command && typed == "-" => Some(false),
+                        _ => None,
+                    };
+                    if let Some(bigger) = bigger.filter(|_| *mode.peek() == ViewMode::Icons) {
+                        let mut size = icon_size;
+                        let next = icon_step(*size.peek(), bigger);
+                        size.set_if_modified(next);
+                    }
+                })
+                .on_sized(move |event: Event<SizedEventData>| {
+                    let mut content_size = content_size;
+                    content_size.set_if_modified((event.area.width(), event.area.height()));
+                })
+                .child(views::CoveredWidth(covered))
+                .child(panes),
+        );
+        // The desktop has no window chrome: its grid is the whole surface.
+        let detail = match desktop {
+            true => detail.into_element(),
+            false => detail
+                .safe_area_bar(
+                    VerticalEdge::Top,
+                    toolbar::toolbar(
+                        match searching {
+                            true if saved_title.read().is_some() => {
+                                saved_title.read().clone().unwrap_or_default()
                             }
-                            Key::Character(typed) if command && typed == "-" => Some(false),
-                            _ => None,
-                        };
-                        if let Some(bigger) = bigger.filter(|_| *mode.peek() == ViewMode::Icons) {
-                            let mut size = icon_size;
-                            let next = icon_step(*size.peek(), bigger);
-                            size.set_if_modified(next);
-                        }
-                    })
-                    .on_sized(move |event: Event<SizedEventData>| {
-                        let mut content_size = content_size;
-                        content_size.set_if_modified((event.area.width(), event.area.height()));
-                    })
-                    .child(views::CoveredWidth(covered))
-                    .child(panes),
-            )
-            .safe_area_bar(
-                VerticalEdge::Top,
-                toolbar::toolbar(
-                    match searching {
-                        true if saved_title.read().is_some() => {
-                            saved_title.read().clone().unwrap_or_default()
-                        }
-                        true if *smart_folder.read() && search.read().is_empty() => {
-                            tr!("new-smart-folder").to_owned()
-                        }
-                        true => tr!(
-                            "searching-in",
-                            scope = match in_folder {
-                                true => platform::display_name(&current),
-                                false => platform::this_computer_labels().0.to_string(),
+                            true if *smart_folder.read() && search.read().is_empty() => {
+                                tr!("new-smart-folder").to_owned()
                             }
-                        ),
-                        false => match (
-                            preferences.read().show_posix_path_in_title,
-                            titled.as_local(),
-                        ) {
-                            (true, Some(path)) => path.display().to_string(),
-                            _ => sidebar::location_name(&places, &titled),
+                            true => tr!(
+                                "searching-in",
+                                scope = match in_folder {
+                                    true => platform::display_name(&current),
+                                    false => platform::this_computer_labels().0.to_string(),
+                                }
+                            ),
+                            false => match (
+                                preferences.read().show_posix_path_in_title,
+                                titled.as_local(),
+                            ) {
+                                (true, Some(path)) => path.display().to_string(),
+                                _ => sidebar::location_name(&places, &titled),
+                            },
                         },
-                    },
-                    history,
-                    *mode.read(),
-                    toolbar::Chosen {
-                        items: selected.clone(),
-                        open_with: open_with_items(&apps),
-                        writable: real_folder && !in_trash,
-                        pasteable,
-                        folder: platform::display_name(&current),
-                        tags_anchor,
-                        share_anchor,
-                    },
-                    on_action,
-                    *toolbar_shown.read(),
-                    search,
-                    *grouping.read(),
-                    search_presented,
-                    (
-                        tokens,
-                        search::suggestions(
-                            &search.read(),
-                            &preferences
-                                .read()
-                                .tags
-                                .iter()
-                                .map(|tag| tag.name.clone())
-                                .collect::<Vec<_>>(),
+                        history,
+                        *mode.read(),
+                        toolbar::Chosen {
+                            items: selected.clone(),
+                            open_with: open_with_items(&apps),
+                            writable: real_folder && !in_trash,
+                            pasteable,
+                            folder: platform::display_name(&current),
+                            tags_anchor,
+                            share_anchor,
+                        },
+                        on_action,
+                        *toolbar_shown.read(),
+                        search,
+                        *grouping.read(),
+                        search_presented,
+                        (
+                            tokens,
+                            search::suggestions(
+                                &search.read(),
+                                &preferences
+                                    .read()
+                                    .tags
+                                    .iter()
+                                    .map(|tag| tag.name.clone())
+                                    .collect::<Vec<_>>(),
+                            ),
+                            Callback::new(move |id: String| {
+                                let text = search.peek().clone();
+                                if let Some((label, keyword)) = search::token(&id, &text) {
+                                    let (mut tokens, mut keywords, mut search) =
+                                        (tokens, token_keywords, search);
+                                    tokens.write().push(label);
+                                    keywords.write().push(keyword);
+                                    search.set(String::new());
+                                }
+                            }),
                         ),
-                        Callback::new(move |id: String| {
-                            let text = search.peek().clone();
-                            if let Some((label, keyword)) = search::token(&id, &text) {
-                                let (mut tokens, mut keywords, mut search) =
-                                    (tokens, token_keywords, search);
-                                tokens.write().push(label);
-                                keywords.write().push(keyword);
-                                search.set(String::new());
-                            }
-                        }),
-                    ),
-                    drop_on.clone(),
+                        drop_on.clone(),
+                    )
+                    // The mockup names the active pane beside the title while Split View shows.
+                    .maybe(split_shown, |bar| {
+                        bar.subtitle(match focus.read().active {
+                            PaneId::A => tr!("left-pane"),
+                            PaneId::B => tr!("right-pane"),
+                        })
+                    }),
                 )
-                // The mockup names the active pane beside the title while Split View shows.
-                .maybe(split_shown, |bar| {
-                    bar.subtitle(match focus.read().active {
-                        PaneId::A => tr!("left-pane"),
-                        PaneId::B => tr!("right-pane"),
-                    })
-                }),
-            );
+                .into_element(),
+        };
 
         rect()
             .width(Size::fill())
@@ -2832,8 +2895,9 @@ impl Component for FinderWindow {
             .on_global_pointer_down(move |event: Event<PointerEventData>| {
                 pressing.set(event.global_location());
             })
-            .child(
-                SplitView::new(sidebar, detail)
+            .child(match desktop {
+                true => detail.into_element(),
+                false => SplitView::new(sidebar, detail)
                     .style(|style| SplitViewStyle {
                         inspector_width: views::PREVIEW_PANE_WIDTH,
                         ..style
@@ -2856,8 +2920,9 @@ impl Component for FinderWindow {
                     .inspector(
                         preview_pane,
                         preview_on() && *mode.read() != ViewMode::Columns,
-                    ),
-            )
+                    )
+                    .into_element(),
+            })
             .on_open_url(opened)
             .sheet(rename_shown, move || {
                 batch_rename::RenamePanel {
@@ -3399,6 +3464,7 @@ fn open_folder(open_window: &OpenWindowAction, folder: Location, tabbed: bool) {
         folder,
         select: Vec::new(),
         smart_folder: false,
+        desktop: false,
     };
     match tabbed {
         true => open_window.open_value_in_tab(open),
@@ -4340,6 +4406,7 @@ impl Files {
                             folder: Location::Local(folder),
                             select: Vec::new(),
                             smart_folder: false,
+                            desktop: false,
                         }),
                     }
                 }
@@ -4362,6 +4429,7 @@ impl Files {
                             folder: Location::Local(folder),
                             select,
                             smart_folder: false,
+                            desktop: false,
                         }),
                     }
                 }

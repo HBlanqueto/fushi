@@ -1711,6 +1711,9 @@ fn gvfs_shares() -> Vec<String> {
 /// Fushi shows a Network place: GVfs's `network:///`.
 pub const BROWSES_NETWORK: bool = true;
 
+/// Fushi draws the desktop on Linux (docs/desktop.md).
+pub const OWNS_DESKTOP: bool = true;
+
 /// Delete Immediately takes Shift+Delete, as Nautilus and Dolphin do: Finder's ⌥⌘⌫ would be Ctrl+Alt+Backspace, which
 /// ends a Malaysia session (linux-integration.md, «Trash»).
 pub const DELETE_IMMEDIATELY_SHORTCUT: bk::app::Shortcut = bk::app::Shortcut::new(

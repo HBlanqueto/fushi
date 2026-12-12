@@ -421,6 +421,9 @@ pub fn display_name(path: &Path) -> String {
 /// Finder browses the network on macOS, so Fushi's Network place is Linux's alone (finder-menus.md, «Left out»).
 pub const BROWSES_NETWORK: bool = false;
 
+/// Finder owns the desktop on macOS; Fushi runs on top of it and never draws one (docs/desktop.md).
+pub const OWNS_DESKTOP: bool = false;
+
 /// /Applications is a folder on macOS, so Fushi lists no apps of its own.
 pub const LISTS_APPLICATIONS: bool = false;
 
