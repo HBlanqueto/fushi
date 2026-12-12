@@ -2607,7 +2607,9 @@ fn column_view(
     })
 }
 
-// Finder's preview column: the preview, then the Quick Actions band at its foot, as the preview pane's.
+// Finder's preview column: the preview, then the Quick Actions band at its foot, as the preview pane's. Between the
+// window's bars the preview scrolls and its picture shrinks with the column, the band stays (VL6: at a 436 pt window
+// the scroll area is 297 pt, the picture 191 pt, the band the column's last 70 pt).
 // shortcut: Option does not turn Rotate Left into Rotate Right here, as it does in the pane.
 #[derive(PartialEq)]
 struct ColumnPreview {
@@ -2622,18 +2624,30 @@ impl Component for ColumnPreview {
             preview_options::kind_of(&self.items),
             preview_options::QUICK_ACTIONS,
         );
+        let insets = use_safe_area_insets();
+        let mut viewport = use_state(|| f32::INFINITY);
         VStack::new()
             .expanded()
             .spacing(0.0)
             .content(Content::flex())
-            .child(rect().width(Size::fill()).height(Size::flex(1.0)).child(
-                ScrollView::new().expanded().child(preview(
-                    &self.items,
-                    (PREVIEW_SIZE, COLUMN_PICTURE),
-                    f32::INFINITY,
-                    COLUMN_FONTS,
-                )),
-            ))
+            // The scroll view pads its content below the toolbar itself; the band stands above the path bar.
+            // shortcut: the scroll view also pads the content's end by the path bar, so it ends that much above the
+            // band once scrolled down; give ScrollView a way to drop the bottom inset if that shows.
+            .padding(Gaps::new(0.0, 0.0, insets.bottom, 0.0))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .height(Size::flex(1.0))
+                    .on_sized(move |event: Event<SizedEventData>| {
+                        viewport.set_if_modified(event.area.height() - insets.top);
+                    })
+                    .child(ScrollView::new().expanded().child(preview(
+                        &self.items,
+                        (PREVIEW_SIZE, COLUMN_PICTURE),
+                        *viewport.read(),
+                        COLUMN_FONTS,
+                    ))),
+            )
             .maybe_child(band.then(|| quick_actions(&self.items, self.on_action.clone(), false)))
     }
 }

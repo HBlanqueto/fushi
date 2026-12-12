@@ -119,6 +119,8 @@ The column has the default column width (245). When scrolled to the end, it show
 
 - The text view is framed: a 2 px rgb(41,41,41) line with corners of radius ≈5, 1 px outside the AX frame (x 869–1073, y 61–331), the text 9 px in from the line's outer edge, and an always-shown scroller track (x 1059–1069). Source: raw pixels of `rt-dark-3columns-finder.png` (2026-12-10 captures).
 
+- In a short window the band stays and the rest scrolls. At a 920 × 436 pt window, the column's scroll area is (680,52) 240 × 297: the column's 367 pt minus the 70 pt Quick Actions band pinned at its foot (buttons at y 363–364). The picture box shrinks to 203 × 191 at (690,62), the pane's rule ([preview-pane.md](preview-pane.md)) with a 297 pt viewport; the name follows at y 279 and «Información» at y 325, and the rows scroll under the band (scroller (902,51) 19 × 267). Source: `ax tree` of the lab window `vo-lab` with `imagen.png` selected, 2026-12-12 (`fushi-lab/scratch/vo-finder/vl6-tree.txt`, `vl6-b.png`).
+
 Metadata rows: «Creación» (Created, `3le-R7-Qpt`), «Modificación» (Modified, `QS2-p8-Khf`) and «Última apertura» (Last opened, `Vn0-3M-3gY`) for every file. Apps add «Versión» (Version, `lph-Ck-t1E`), «1.0». After «Mostrar más», images add «Creación del contenido» (Content Created; read from AX, no Finder key found).
 
 - Values use the width-adaptive date formatter from [list-view.md](list-view.md). The 149 pt Created field shows «15 ene 2025, 12:00 pm». The 113 pt Last opened field shows «15/01/25, 12:00 pm».
