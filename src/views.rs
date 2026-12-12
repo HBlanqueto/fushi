@@ -200,6 +200,7 @@ pub fn content(
             .draggable(drag_payload(items))
             .drag_preview(drag_preview(items, icon_size))
             .drop_destination(accepts_drops(items), drop_action(items, current, drop_into));
+            let leading = free.as_ref().map_or(0.0, |free| free.leading);
             let view = match free {
                 Some(free) => {
                     let names: Vec<String> = items.iter().map(position_key).collect();
@@ -225,6 +226,13 @@ pub fn content(
                     .width(Size::fill())
                     .height(Size::fill())
                     .background_style(ShapeStyle::Color(Rgba::rgba8(r, g, b, a as f32 / 255.0)))
+                    .padding(Gaps::new(0.0, 0.0, 0.0, leading))
+                    .child(view)
+                    .into_element(),
+                None if leading > 0.0 => rect()
+                    .width(Size::fill())
+                    .height(Size::fill())
+                    .padding(Gaps::new(0.0, 0.0, 0.0, leading))
                     .child(view)
                     .into_element(),
                 None => view.into_element(),
@@ -1095,6 +1103,8 @@ pub struct Arrangement {
     pub positions: Positions,
     pub snaps: bool,
     pub on_move: Callback<Positions, ()>,
+    /// The width left of the first column: the desktop's grid hangs from the right edge, as Finder's.
+    pub leading: f32,
 }
 
 // shortcut: a rename or a non-UTF-8 name loses the item's position (it takes the next free cell); Finder keeps it.

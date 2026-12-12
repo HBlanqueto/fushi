@@ -2452,10 +2452,11 @@ impl Component for FinderWindow {
                         *view_settings.read(),
                         content_size.read().0,
                     );
-                    (columns, desktop::rows(*content_size.read(), pitch))
+                    let leading = desktop::leading(content_size.read().0, pitch, columns);
+                    (columns, desktop::rows(*content_size.read(), pitch), leading)
                 });
                 let positions = match grid {
-                    Some((columns, rows)) => {
+                    Some((columns, rows, _)) => {
                         let names: Vec<String> =
                             items.read().iter().map(views::position_key).collect();
                         desktop::fill(&stored, &names, rows)
@@ -2470,13 +2471,14 @@ impl Component for FinderWindow {
                     snaps: *snaps_to_grid.read(),
                     on_move: Callback::new(move |moved: views::Positions| {
                         let moved = moved.into_iter().map(|(name, cell)| match grid {
-                            Some((columns, _)) => (name, desktop::on_screen(cell, columns)),
+                            Some((columns, _, _)) => (name, desktop::on_screen(cell, columns)),
                             None => (name, cell),
                         });
                         let mut folder_positions = folder_positions;
                         let mut stored = folder_positions.write();
                         stored.entry(folder.clone()).or_default().extend(moved);
                     }),
+                    leading: grid.map_or(0.0, |(_, _, leading)| leading),
                 }
             });
         // The context menus' place: the Trash puts back and deletes for good; a folder does everything.

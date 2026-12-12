@@ -22,6 +22,14 @@ pub fn rows((_, height): (f32, f32), pitch: (f32, f32)) -> usize {
     (((height - 2.0 * COLLECTION.inset) / pitch.1).floor() as usize).max(1)
 }
 
+/// The width the grid's `columns` leave over, which Finder puts left of the first column, not right of the last.
+// Floored so the grid, laid out in what is left, still fits `columns`.
+pub fn leading(width: f32, pitch: (f32, f32), columns: usize) -> f32 {
+    (width - 2.0 * COLLECTION.inset - columns as f32 * pitch.0)
+        .floor()
+        .max(0.0)
+}
+
 /// A stored cell in the view's columns, or a view's cell back in stored ones: the same mirror both ways.
 pub fn on_screen((column, row): (f32, f32), columns: usize) -> (f32, f32) {
     ((columns.max(1) - 1) as f32 - column, row)
@@ -89,6 +97,14 @@ mod tests {
         assert_eq!(filled.len(), 2);
         assert_eq!(filled["kept"], (0.0, 0.0));
         assert_eq!(filled["new"], (0.0, 1.0));
+    }
+
+    #[test]
+    fn the_grid_hangs_from_the_right_edge_as_finders() {
+        let (pitch, columns) = ((112.0, 112.0), 16);
+        let leading = leading(1920.0, pitch, columns);
+        let last_centre = leading + COLLECTION.inset + (columns as f32 - 0.5) * pitch.0;
+        assert_eq!(1920.0 - last_centre, 66.0);
     }
 
     #[test]
