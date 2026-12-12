@@ -123,8 +123,10 @@ is not merged.
 ## 6. Decisions
 
 1. **Surface: wlr-layer-shell, layer Bottom**, namespace `desktop`, anchored
-   to all four edges, exclusive zone 0 (it then avoids the menu bar's
-   exclusive zone by itself), keyboard `on_demand`, one surface per output.
+   to all four edges, exclusive zone −1 with a top margin of
+   `ctdesign::MENUBAR_HEIGHT` (it reaches under the Dock, as Finder's desktop
+   window covers the screen, and stops at the menu bar), keyboard
+   `on_demand`, one surface per output.
    `malaysia-wallpaper` stays alone on Background. Why: xfdesktop and COSMIC
    do exactly this, it needs no new protocol, and it works on sway, niri and
    labwc too. A private `limitless` role would buy nothing today; the one
