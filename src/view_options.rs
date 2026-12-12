@@ -25,10 +25,10 @@ use crate::ID as APP;
 use crate::bars::ICON_SIZES;
 use crate::folder::Item;
 use crate::localize::tr;
-use crate::menus::{SHOW_VIEW_OPTIONS, SORT_BY_NONE};
+use crate::menus::{SHOW_VIEW_OPTIONS, SNAP_TO_GRID, SORT_ATTRIBUTES, SORT_BY_NONE};
 use crate::panels;
 use crate::settings::Preferences;
-use crate::views::{self, FolderView, ViewMode};
+use crate::views::{self, FolderView, GroupBy, ViewMode};
 use crate::{format, platform};
 
 pub const ID: &str = "view-options";
@@ -532,6 +532,7 @@ fn adopted(defaults: FolderView, view: FolderView) -> FolderView {
             defaults.snaps_to_grid
         },
     );
+    adopted.group_by_tags = view.group_by_tags;
     adopted.options = view.options;
     adopted
 }
@@ -548,15 +549,17 @@ fn with_sorts(
         view.grouped,
         view.snaps_to_grid,
     );
+    sorted.group_by_tags = view.group_by_tags;
     sorted.options = view.options;
     sorted
 }
 
+/// The place of `order`'s key among Finder's sort keys.
 fn sort_index(order: Option<SortOrder>) -> Option<usize> {
     let column = order?.column;
-    views::SORT_MENU
+    SORT_ATTRIBUTES
         .iter()
-        .position(|(_, item)| item.column == column)
+        .position(|action| views::sort_for(action.id).is_some_and(|key| key.column == column))
 }
 
 /// A control's value: it follows the active window, and each change made here is asked of that window.
@@ -584,13 +587,49 @@ fn use_mirror<T: Clone + PartialEq + Default + 'static>(
 }
 
 const MARGIN: f32 = 19.0;
+// Finder's pictures of a small and a large icon and grid, sized to the glyphs it draws: 12 × 14 and 22 × 28 pt pages,
+// 12 and 24 pt grids.
+const DOC_SMALL: (Symbol, f32) = (Symbol::DocumentFill, 17.0);
+const DOC_LARGE: (Symbol, f32) = (Symbol::DocumentFill, 33.0);
+const GRID_SMALL: (Symbol, f32) = (Symbol::SquareGrid, 16.0);
+const GRID_LARGE: (Symbol, f32) = (Symbol::SquareGrid3x3, 30.0);
 const POPUP_WIDTH: f32 = 173.0;
 pub const TEXT_SIZES: [&str; 7] = ["10", "11", "12", "13", "14", "15", "16"];
 
+/// The panel's content starts under AppKit's 24-point utility title bar, whose line covers the content's first row.
+const TITLE_BAR: f32 = 24.0;
+
+/// `child` at Finder's frame origin, read through Accessibility from the panel's top-left corner, title bar included.
 fn at(x: f32, y: f32, child: impl IntoElement) -> Rect {
     rect()
-        .position(Position::new_absolute().left(x).top(y))
+        .position(Position::new_absolute().left(x).top(y - TITLE_BAR))
         .child(child)
+}
+
+/// AppKit's Accessibility frame of a label, checkbox, radio button or pop-up is 1 pt larger than what it draws.
+const AX_INSET: f32 = 1.0;
+
+/// A label, checkbox or radio button at Finder's Accessibility frame origin.
+fn control_at(x: f32, y: f32, child: impl IntoElement) -> Rect {
+    at(x + AX_INSET, y + AX_INSET, child)
+}
+
+/// A pop-up at Finder's Accessibility frame origin: its bezel is as wide as the frame, 2 pt shorter.
+fn popup_at(x: f32, y: f32, child: impl IntoElement) -> Rect {
+    at(x, y + AX_INSET, child)
+}
+
+/// Finder's picture at its Accessibility frame: `symbol` at `glyph` points, centred in a square of `side`.
+fn picture(x: f32, y: f32, side: f32, symbol: Symbol, glyph: f32) -> Rect {
+    at(
+        x,
+        y,
+        rect()
+            .width(Size::px(side))
+            .height(Size::px(side))
+            .center()
+            .child(Image::system(symbol).size(glyph)),
+    )
 }
 
 fn line(y: f32, width: f32) -> Rect {
@@ -659,7 +698,7 @@ fn text_size(selection: State<usize>) -> PopUpButton {
 fn check_rows(rows: Vec<Checkbox>, y: f32) -> impl Iterator<Item = Element> {
     rows.into_iter()
         .enumerate()
-        .map(move |(index, row)| at(MARGIN, y + 20.0 * index as f32, row).into_element())
+        .map(move |(index, row)| control_at(MARGIN, y + 20.0 * index as f32, row).into_element())
 }
 
 /// «Abrir siempre en…» and «Explorar con…», and the line under them.
@@ -673,58 +712,90 @@ fn opens_in(shown: State<Option<Shown>>, mode: ViewMode, width: f32) -> [Element
         ViewMode::Gallery => "gallery",
     };
     [
-        at(MARGIN, 10.0, check(tr!("always-open-in", view = name), own)).into_element(),
-        at(
+        control_at(MARGIN, 35.0, check(tr!("always-open-in", view = name), own)).into_element(),
+        control_at(
             29.0,
-            32.0,
+            57.0,
             check(tr!("browse-in", view = name), browses_in).disabled(!*own.read()),
         )
         .into_element(),
-        line(54.0, width).into_element(),
+        line(79.0, width).into_element(),
     ]
 }
 
-/// «Agrupar por:», by kind only, as Fushi's views group.
+/// «Agrupar por:»'s items after «Ninguno» that Fushi's views group by.
+const GROUP_KIND: usize = 2;
+const GROUP_TAGS: usize = 9;
+
+/// «Agrupar por:» with Finder's keys in its order; Fushi groups by kind and by tags, so the others are dimmed.
 fn group_by(shown: State<Option<Shown>>, width: f32) -> [Element; 2] {
     let grouped = use_mirror(
         shown,
-        |shown| shown.view.grouped as usize,
+        |shown| match shown.view.grouping() {
+            None => 0,
+            Some(GroupBy::Kind) => GROUP_KIND,
+            Some(GroupBy::Tags) => GROUP_TAGS,
+        },
         |shown, index| {
             let mut view = shown.view;
-            view.grouped = index == 1;
+            view.grouped = index == GROUP_KIND || index == GROUP_TAGS;
+            view.group_by_tags = index == GROUP_TAGS;
             Change::View(view)
         },
     );
+    let keys = [
+        tr!("name"),
+        tr!("kind"),
+        tr!("application"),
+        tr!("date-last-opened"),
+        tr!("date-added"),
+        tr!("date-modified"),
+        tr!("date-created"),
+        tr!("size"),
+        tr!("tags"),
+    ];
+    let start = popup(tr!("group-by-label"), grouped, POPUP_WIDTH)
+        .item(SORT_BY_NONE.title())
+        .separator();
+    let items = keys
+        .into_iter()
+        .zip(1..)
+        .fold(start, |popup, (key, index)| match index {
+            GROUP_KIND | GROUP_TAGS => popup.item(key),
+            _ => popup.disabled_item(key),
+        });
     [
-        at(MARGIN, 66.0, label(tr!("group-by-label"), true)).into_element(),
-        at(
-            width - MARGIN - POPUP_WIDTH,
-            63.0,
-            popup(tr!("group-by-label"), grouped, POPUP_WIDTH)
-                .item(SORT_BY_NONE.title())
-                .separator()
-                .item(tr!("kind")),
-        )
-        .into_element(),
+        control_at(MARGIN, 91.0, label(tr!("group-by-label"), true)).into_element(),
+        popup_at(width - MARGIN - POPUP_WIDTH, 88.0, items).into_element(),
     ]
 }
 
-/// «Ordenar por:» at `y`: icon view's arrangement, «Ninguno» first; the other views' sort.
+/// «Ordenar por:» at `y` with Finder's keys, those Fushi cannot sort by dimmed: icon view's arrangement, after
+/// «Ninguno» and «Alinear con cuadrícula»; the other views' sort.
 fn sort_by(shown: State<Option<Shown>>, icons: bool, y: f32, width: f32) -> [Element; 2] {
     let sort = match icons {
         true => use_mirror(
             shown,
-            |shown| sort_index(shown.view.arrangement()).map_or(0, |index| index + 1),
+            |shown| match shown.view.arrangement() {
+                None => usize::from(shown.view.snaps_to_grid),
+                order => sort_index(order).map_or(0, |index| index + 2),
+            },
             |shown, index| {
-                let arrangement = index.checked_sub(1).map(|index| views::SORT_MENU[index].1);
-                Change::View(with_sorts(shown.view, shown.view.sort_order(), arrangement))
+                let arrangement = index
+                    .checked_sub(2)
+                    .and_then(|index| views::sort_for(SORT_ATTRIBUTES[index].id));
+                let mut view = with_sorts(shown.view, shown.view.sort_order(), arrangement);
+                if index < 2 {
+                    view.snaps_to_grid = index == 1;
+                }
+                Change::View(view)
             },
         ),
         false => use_mirror(
             shown,
             |shown| sort_index(shown.view.sort_order()).unwrap_or(0),
             |shown, index| {
-                let sort = Some(views::SORT_MENU[index].1);
+                let sort = views::sort_for(SORT_ATTRIBUTES[index].id);
                 Change::View(with_sorts(shown.view, sort, shown.view.arrangement()))
             },
         ),
@@ -732,15 +803,21 @@ fn sort_by(shown: State<Option<Shown>>, icons: bool, y: f32, width: f32) -> [Ele
     let start = match icons {
         true => popup(tr!("sort-by-label"), sort, POPUP_WIDTH)
             .item(SORT_BY_NONE.title())
+            .separator()
+            .item(SNAP_TO_GRID.title())
             .separator(),
         false => popup(tr!("sort-by-label"), sort, POPUP_WIDTH),
     };
-    let items = views::SORT_MENU
-        .iter()
-        .fold(start, |popup, (action, _)| popup.item(action.title()));
+    let items =
+        SORT_ATTRIBUTES
+            .iter()
+            .fold(start, |popup, action| match views::sort_for(action.id) {
+                Some(_) => popup.item(action.title()),
+                None => popup.disabled_item(action.title()),
+            });
     [
-        at(MARGIN, y + 3.0, label(tr!("sort-by-label"), true)).into_element(),
-        at(width - MARGIN - POPUP_WIDTH, y, items).into_element(),
+        control_at(MARGIN, y + 3.0, label(tr!("sort-by-label"), true)).into_element(),
+        popup_at(width - MARGIN - POPUP_WIDTH, y, items).into_element(),
     ]
 }
 
@@ -782,7 +859,7 @@ impl Component for IconOptions {
         let width = size.0;
         let opens = opens_in(shown, ViewMode::Icons, width);
         let groups = group_by(shown, width);
-        let sorts = sort_by(shown, true, 91.0, width);
+        let sorts = sort_by(shown, true, 116.0, width);
         let icon_size = use_mirror(
             shown,
             |shown| shown.view.icon_size,
@@ -795,18 +872,29 @@ impl Component for IconOptions {
         let spacing = option_mirror!(shown, grid_spacing);
         let text = text_size_mirror!(shown, icon_text_size);
         let preview = option_mirror!(shown, icon_preview);
-        let slider_width = width - 102.0;
-        // Finder's end glyphs stand 10 pt from the track, a small and a large one (c15 panel capture).
-        let slider = |text: &'static str, value: State<f32>, glyph: Symbol, large: f32| {
-            Slider::new(text, value)
-                .style(move |style: SliderStyle| SliderStyle {
-                    width: slider_width,
-                    label_gap: 10.0,
-                    ..style
-                })
-                .minimum_value_label(Image::system(glyph).size(12.0))
-                .maximum_value_label(Image::system(glyph).size(large))
+        // Finder's ticked slider: a 4 pt track 1 pt inside its frame, a 10 × 18 knob, 2 pt ticks 3 pt below, and the
+        // fill of a panel that never takes the keyboard.
+        let slider = |text: &'static str, value: State<f32>| {
+            Slider::new(text, value).style(move |style: SliderStyle| SliderStyle {
+                width: width - 104.0,
+                track_height: 4.0,
+                knob_size: (10.0, 18.0),
+                tick_size: 2.0,
+                tick_gap: 3.0,
+                fill: StateValue::new(ShapeStyle::Role(Role::AccentInactive)),
+                tick: StateValue::new(ShapeStyle::Role(Role::TertiaryLabel)),
+                ..style
+            })
         };
+        // The small and the large picture at each end of a slider whose frame is at `y`; Finder's small glyphs sit
+        // 1 pt above the centre of their frame.
+        let ends =
+            |y: f32, (small, small_size): (Symbol, f32), (large, large_size): (Symbol, f32)| {
+                [
+                    picture(MARGIN, y, 18.0, small, small_size).into_element(),
+                    picture(width - 53.0, y - 7.0, 34.0, large, large_size).into_element(),
+                ]
+            };
         let position = use_mirror(
             shown,
             |shown| shown.view.options.label_right as usize,
@@ -862,90 +950,103 @@ impl Component for IconOptions {
         let picture = use_state(|| 1usize);
         rect()
             .width(Size::px(width))
-            .height(Size::px(size.1))
+            .height(Size::px(size.1 - TITLE_BAR))
             .children(opens)
             .children(groups)
             .children(sorts)
-            .child(line(119.0, width))
-            .child(at(MARGIN, 128.0, label(tr!("icon-size-label"), true)))
-            .child(at(
+            .child(line(144.0, width))
+            .child(control_at(
+                MARGIN,
+                153.0,
+                label(tr!("icon-size-label"), true),
+            ))
+            .child(control_at(
                 126.0,
-                128.0,
+                153.0,
                 Text::new(tr!(
                     "icon-size-value",
                     size = (icon_size.read().round() as u32)
                 ))
                 .font(SUBHEADLINE),
             ))
+            .children(ends(170.0, DOC_SMALL, DOC_LARGE))
             .child(at(
-                21.0,
-                145.0,
-                slider(tr!("icon-size-label"), icon_size, Symbol::Document, 24.0)
+                44.0,
+                171.0,
+                slider(tr!("icon-size-label"), icon_size)
                     .range(ICON_SIZES)
                     .number_of_tick_marks(9),
             ))
-            .child(at(MARGIN, 173.0, label(tr!("grid-spacing"), true)))
+            .child(control_at(MARGIN, 198.0, label(tr!("grid-spacing"), true)))
+            .children(ends(215.0, GRID_SMALL, GRID_LARGE))
             .child(at(
-                21.0,
-                190.0,
-                slider(tr!("grid-spacing"), spacing, Symbol::SquareGrid, 22.0)
+                44.0,
+                216.0,
+                slider(tr!("grid-spacing"), spacing)
                     .range(1.0..=100.0)
                     .number_of_tick_marks(8),
             ))
-            .child(line(223.0, width))
-            .child(at(MARGIN, 235.0, label(tr!("text-size"), true)))
-            .child(at(121.0, 232.0, text_size(text)))
-            .child(at(MARGIN, 260.0, label(tr!("label-position"), true)))
-            .child(at(
+            .child(line(248.0, width))
+            .child(control_at(MARGIN, 260.0, label(tr!("text-size"), true)))
+            .child(popup_at(121.0, 257.0, text_size(text)))
+            .child(control_at(
                 MARGIN,
-                281.0,
+                285.0,
+                label(tr!("label-position"), true),
+            ))
+            .child(control_at(
+                MARGIN,
+                306.0,
                 RadioGroup::new(tr!("label-position"), position)
                     .size(ControlSize::Small)
                     .style(|style: RadioGroupStyle| RadioGroupStyle {
                         axis: Axis::Horizontal,
-                        spacing: 6.0,
+                        spacing: 8.0,
                         ..style
                     })
                     .option(tr!("label-bottom"))
                     .option(tr!("label-right")),
             ))
-            .child(line(303.0, width))
+            .child(line(328.0, width))
             .children(check_rows(
                 vec![
                     check(tr!("show-item-info"), info),
                     check(tr!("show-icon-preview"), preview),
                 ],
-                312.0,
+                337.0,
             ))
-            .child(line(374.0, width))
-            .child(at(MARGIN, 383.0, label(tr!("background"), true)))
-            .child(at(
+            .child(line(399.0, width))
+            .child(control_at(MARGIN, 408.0, label(tr!("background"), true)))
+            .child(control_at(
                 MARGIN,
-                400.0,
+                425.0,
                 RadioGroup::new(tr!("background"), background)
                     .size(ControlSize::Small)
                     .style(|style: RadioGroupStyle| RadioGroupStyle {
-                        spacing: 2.0,
+                        spacing: 4.0,
                         ..style
                     })
                     .option(tr!("background-default"))
                     .option(tr!("background-color")),
             ))
-            .child(at(
-                90.0,
-                416.0,
-                ColorPicker::new(tr!("background-color"), color).disabled(*background.read() == 0),
-            ))
+            // Finder shows «Color»'s well only while «Color» is chosen.
+            .maybe_child((*background.read() == 1).then(|| {
+                at(
+                    90.0,
+                    441.0,
+                    ColorPicker::new(tr!("background-color"), color),
+                )
+            }))
             // A picture behind the icons is not drawn yet.
-            .child(at(
+            .child(control_at(
                 MARGIN,
-                436.0,
+                461.0,
                 RadioGroup::new(tr!("background-picture"), picture)
                     .size(ControlSize::Small)
                     .option(tr!("background-picture"))
                     .disabled(true),
             ))
-            .child(line(458.0, width))
+            .child(line(483.0, width))
             .child(use_as_defaults(shown, size))
     }
 }
@@ -962,7 +1063,7 @@ impl Component for ListOptions {
         let width = size.0;
         let opens = opens_in(shown, ViewMode::List, width);
         let groups = group_by(shown, width);
-        let sorts = sort_by(shown, false, 91.0, width);
+        let sorts = sort_by(shown, false, 116.0, width);
         let icons = use_mirror(
             shown,
             |shown| shown.view.options.list_large_icons as usize,
@@ -972,6 +1073,22 @@ impl Component for ListOptions {
                 Change::View(view)
             },
         );
+        // Finder's small and large icon over their radios: pressing one chooses its size; the small glyph sits 1 pt
+        // above its frame's centre, as icon view's.
+        let pictures = [
+            (142.0, 168.0, 18.0, DOC_SMALL),
+            (179.0, 153.0, 34.0, DOC_LARGE),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (x, y, side, (symbol, glyph)))| {
+            picture(x, y, side, symbol, glyph)
+                .on_press(move |_| {
+                    let mut icons = icons;
+                    icons.set_if_modified(index);
+                })
+                .into_element()
+        });
         let text = text_size_mirror!(shown, list_text_size);
         let relative = option_mirror!(shown, relative_dates);
         let preview = option_mirror!(shown, list_icon_preview);
@@ -1012,40 +1129,45 @@ impl Component for ListOptions {
         });
         rect()
             .width(Size::px(width))
-            .height(Size::px(size.1))
+            .height(Size::px(size.1 - TITLE_BAR))
             .children(opens)
             .children(groups)
             .children(sorts)
-            .child(line(119.0, width))
-            .child(at(MARGIN, 146.0, label(tr!("icon-size-label"), true)))
-            .child(at(
+            .child(line(144.0, width))
+            .child(control_at(
+                MARGIN,
+                171.0,
+                label(tr!("icon-size-label"), true),
+            ))
+            .children(pictures)
+            .child(control_at(
                 143.0,
-                168.0,
+                193.0,
                 RadioGroup::new(tr!("icon-size-label"), icons)
                     .size(ControlSize::Small)
                     .style(|style: RadioGroupStyle| RadioGroupStyle {
                         axis: Axis::Horizontal,
-                        spacing: 29.0,
+                        spacing: 31.0,
                         label_position: None,
                         ..style
                     })
                     .option(tr!("icon-size-small"))
                     .option(tr!("icon-size-large")),
             ))
-            .child(at(MARGIN, 195.0, label(tr!("text-size"), true)))
-            .child(at(121.0, 192.0, text_size(text)))
-            .child(at(MARGIN, 220.0, label(tr!("show-columns"), true)))
-            .children(check_rows(columns.into(), 238.0))
-            .child(line(420.0, width))
+            .child(control_at(MARGIN, 220.0, label(tr!("text-size"), true)))
+            .child(popup_at(121.0, 217.0, text_size(text)))
+            .child(control_at(MARGIN, 245.0, label(tr!("show-columns"), true)))
+            .children(check_rows(columns.into(), 263.0))
+            .child(line(445.0, width))
             .children(check_rows(
                 vec![
                     check(tr!("use-relative-dates"), relative),
                     check(tr!("calculate-all-sizes"), sizes),
                     check(tr!("show-icon-preview"), preview),
                 ],
-                429.0,
+                454.0,
             ))
-            .child(line(511.0, width))
+            .child(line(size.1 - 50.0, width))
             .child(use_as_defaults(shown, size))
     }
 }
@@ -1062,7 +1184,7 @@ impl Component for ColumnOptions {
         let width = size.0;
         let opens = opens_in(shown, ViewMode::Columns, width);
         let groups = group_by(shown, width);
-        let sorts = sort_by(shown, false, 91.0, width);
+        let sorts = sort_by(shown, false, 116.0, width);
         // Finder's column view options are the app's: they are saved under `column_view`, which every window reads.
         let stored = use_app_storage("column_view", ColumnView::default());
         let start = *stored.peek();
@@ -1084,13 +1206,13 @@ impl Component for ColumnOptions {
         });
         rect()
             .width(Size::px(width))
-            .height(Size::px(size.1))
+            .height(Size::px(size.1 - TITLE_BAR))
             .children(opens)
             .children(groups)
             .children(sorts)
-            .child(line(119.0, width))
-            .child(at(MARGIN, 131.0, label(tr!("text-size"), true)))
-            .child(at(121.0, 128.0, text_size(text)))
+            .child(line(144.0, width))
+            .child(control_at(MARGIN, 156.0, label(tr!("text-size"), true)))
+            .child(popup_at(121.0, 153.0, text_size(text)))
             .children(check_rows(
                 vec![
                     check(tr!("show-icons"), icons),
@@ -1098,7 +1220,7 @@ impl Component for ColumnOptions {
                     check(tr!("show-preview-column"), preview_column),
                     check(tr!("resize-columns-to-fit"), fits_names),
                 ],
-                156.0,
+                181.0,
             ))
     }
 }
@@ -1117,7 +1239,7 @@ impl Component for GalleryOptions {
         let (shown, size) = (self.shown, self.size);
         let width = size.0;
         let opens = opens_in(shown, ViewMode::Gallery, width);
-        let sorts = sort_by(shown, false, 63.0, width);
+        let sorts = sort_by(shown, false, 88.0, width);
         let gap = (width - 2.0 * MARGIN - THUMBNAILS.iter().map(|(w, _)| w).sum::<f32>()) / 2.0;
         let lefts = THUMBNAILS.iter().scan(MARGIN, |left, (w, _)| {
             let at = *left;
@@ -1154,10 +1276,19 @@ impl Component for GalleryOptions {
             .enumerate()
             .flat_map(|(index, ((left, (w, h)), title))| {
                 [
-                    at(left, 176.0 - h, Image::system(Symbol::Photo).size(w)).into_element(),
                     at(
+                        left,
+                        201.0 - h,
+                        rect()
+                            .width(Size::px(w))
+                            .height(Size::px(h))
+                            .center()
+                            .child(Image::system(Symbol::Photo).size(w * 1.04)),
+                    )
+                    .into_element(),
+                    control_at(
                         left + w / 2.0 - 8.0,
-                        182.0,
+                        207.0,
                         RadioGroup::new(title, picks[index])
                             .size(ControlSize::Small)
                             .style(|style: RadioGroupStyle| RadioGroupStyle {
@@ -1172,34 +1303,35 @@ impl Component for GalleryOptions {
             .collect::<Vec<_>>();
         rect()
             .width(Size::px(width))
-            .height(Size::px(size.1))
+            .height(Size::px(size.1 - TITLE_BAR))
             .children(opens)
             .children(sorts)
-            .child(line(91.0, width))
-            .child(at(MARGIN, 100.0, label(tr!("thumbnail-size"), true)))
+            .child(line(116.0, width))
+            .child(control_at(
+                MARGIN,
+                125.0,
+                label(tr!("thumbnail-size"), true),
+            ))
             .children(thumbnails)
-            .child(line(204.0, width))
+            .child(line(229.0, width))
             .children(check_rows(
                 vec![
                     check(tr!("show-preview-column"), gallery_preview),
                     check(tr!("show-icon-preview"), preview),
                     check(tr!("show-filename"), filenames),
                 ],
-                213.0,
+                238.0,
             ))
             .child(use_as_defaults(shown, size))
     }
 }
 
-/// The panel's size for `mode` below its title bar, from Finder's AX frames minus its 25-point title bar.
-// shortcut: Finder grew its panel to 344 × 646 before column and gallery view could be seen alone; their heights are
-// the last row plus Finder's bottom margin until a fresh Finder is measured.
+/// The panel's frame for `mode`, title bar included. Finder's opens 632 tall in every view but list, whose three iCloud
+/// rows make it 646 (Fushi leaves them out); column view's longest checkbox widens it from 286 to 344.
 fn natural_size(mode: ViewMode) -> (f32, f32) {
     match mode {
-        ViewMode::Icons => (286.0, 607.0),
-        ViewMode::List => (286.0, 561.0),
-        ViewMode::Columns => (344.0, 251.0),
-        ViewMode::Gallery => (286.0, 345.0),
+        ViewMode::Columns => (344.0, 632.0),
+        _ => (286.0, 632.0),
     }
 }
 

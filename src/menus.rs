@@ -230,20 +230,23 @@ pub fn sort_items(icons: bool) -> Vec<MenuItem> {
     items
 }
 
+/// Finder's sort keys in its order, as View ▸ Sort By and View Options' «Ordenar por» list them.
+pub const SORT_ATTRIBUTES: [Action; 8] = [
+    SORT_BY_NAME,
+    SORT_BY_KIND,
+    SORT_BY_LAST_OPENED,
+    SORT_BY_ADDED,
+    SORT_BY_MODIFIED,
+    SORT_BY_CREATED,
+    SORT_BY_SIZE,
+    SORT_BY_TAGS,
+];
+
 fn sort_attributes() -> Vec<MenuItem> {
-    [
-        SORT_BY_NAME,
-        SORT_BY_KIND,
-        SORT_BY_LAST_OPENED,
-        SORT_BY_ADDED,
-        SORT_BY_MODIFIED,
-        SORT_BY_CREATED,
-        SORT_BY_SIZE,
-        SORT_BY_TAGS,
-    ]
-    .iter()
-    .map(|action| action.item(false))
-    .collect()
+    SORT_ATTRIBUTES
+        .iter()
+        .map(|action| action.item(false))
+        .collect()
 }
 
 // Finder's Option, Control and Shift alternates (docs/finder-menus.md); each replaces the item above it while held.
